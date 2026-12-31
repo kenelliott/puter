@@ -20,6 +20,8 @@ Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-
 
 ## A sale from the seller's perspective
 
+Use the [photo-to-listing implementation checklist](listing-pipeline.md) to track capture, research, pricing, agent knowledge, shipping, approval and publication.
+
 1. **Capture a batch.** On the phone, take or select multiple pictures, reorder them, choose a cover, and tap **Next item** to keep groups separate. Autosave each group. Add short notes such as “battery missing” and an optional private shelf or bin location. Resume failed uploads without duplicating items.
 2. **Review a draft.** Show photos beside an editable title, description, category, condition, defects, included parts, suggested price and unanswered questions. Flag uncertain model numbers and claims such as “tested.” Label unsupported price suggestions as estimates. Ask for better photos or manual input when needed.
 3. **Approve terms.** Pick channels, review each public preview, set asking price and private minimum, and choose fulfillment. For shipping, confirm weight, dimensions, service, who pays and returns. For pickup, select a general area and available windows. Show estimated proceeds at asking price and at the minimum. Block publishing with missing required facts or a minimum above the asking price.
