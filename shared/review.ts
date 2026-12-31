@@ -12,7 +12,7 @@ const dimension = z.number().min(0).max(200, 'Use 200 inches or less.')
 
 const comparableSchema = z.strictObject({
   source: label.min(1), date: z.iso.date(), kind: z.enum(['Sold', 'Asking', 'Retail']),
-  price, shipping: nonnegative, condition: label.min(1),
+  price, shipping: nonnegative.nullable(), condition: label.min(1),
   match: z.enum(['Exact', 'Similar', 'Exclude']),
   url: z.union([z.string().refine((url) => sampleListings.some((sample) => sample.url === url)),
     z.url({ protocol: /^https$/ }).max(2048)

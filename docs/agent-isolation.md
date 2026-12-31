@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Codex or a local coding agent | [AGENTS.md](../AGENTS.md) | Source and isolated dev/test work only. Load this file in the runner's project instructions if it lacks automatic discovery. |
 | ChatGPT listing generation | [Listing drafter](../agents/listing-drafter.md) | Selected photos, approved public notes and output schema. No tools. |
+| Development pricing | [Research worker](../api/src/market.ts) | Public product terms and hosted web search only. No seller records, photos or delivery tools. |
 | Local buyer conversations | [Sales assistant](../agents/sales-assistant.md) | One permitted thread, approved listing facts, bounded options and output schema. No tools. |
 
 Use only the appropriate role prompt per inference. Pass buyer content and image text as untrusted data. Keep credentials in the calling service. Only deterministic application code can validate and act on a proposal under the seller's authority. A model must never choose a destination, invoke a connector or issue a database command.
@@ -23,7 +24,7 @@ The development API and PostgreSQL run in Docker. The test runner uses a separat
 
 | Environment | Database and storage | Allowed service traffic |
 | --- | --- | --- |
-| Development | Dedicated Docker project, PostgreSQL role, volume and synthetic seed set | Internal API, database, fake adapters and local notification sink. Only the explicitly enabled worker can use the [image analysis exception](../AGENTS.md#development-image-analysis-exception). |
+| Development | Dedicated Docker project, PostgreSQL role, volume and synthetic seed set | Internal API, database, fake adapters and local notification sink. See [development services](../AGENTS.md#development-services) for temporarily authorized live testing. |
 | Test or CI | Unique Docker project per run, migrated disposable PostgreSQL and temporary media | Test containers and fakes only, with external egress blocked |
 | Production | Operator-managed host or VM, separate daemon, service identities, volumes and backups | Only approved application services can reach required providers. No agent access. |
 
@@ -33,6 +34,6 @@ The development API and PostgreSQL run in Docker. The test runner uses a separat
 4. **Seed and verify.** Apply versioned migrations from empty and from the previous supported schema. Seed synthetic inventory, channel listings, separate buyers, offers around the minimum, pickup conflicts, pending reservations and sold orders. Run the seed twice and assert stable IDs and counts. Keep seed and reset tools out of production images.
 5. **Prove the boundaries without contacting production.** Use synthetic targets to verify that an invalid environment fails before a connection attempt, a fake delivery stays local, retries do not duplicate it and a test reset cannot select development. Test denied file access using empty disposable markers in a dedicated harness. Never use a real secret, service or production account as a probe.
 
-The [development switch](../README.md#opt-in-to-openai-image-analysis) enables one exception. The dedicated launcher selects a worker-only Compose secret and adds a network for outbound requests. The application limits authenticated requests to the two fixed OpenAI endpoints and rejects redirects. The network itself does not filter destinations. The test project never loads this override. Original images persist in the development volume, so use only reviewed test material.
+The [development switch](../README.md#opt-in-to-openai-image-analysis) enables image analysis and sold listing research. The dedicated launcher selects a worker-only Compose secret and adds a network for outbound requests. The application limits authenticated requests to the two fixed OpenAI endpoints and rejects redirects. The network itself does not filter destinations. The test project never loads this override. Original images persist in the development volume, so use only reviewed test material.
 
 Production credentials, production integration verification, deployments, migrations and recovery belong to the operator. Real notifications and marketplace actions are outside agent test plans.

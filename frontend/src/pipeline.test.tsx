@@ -108,7 +108,7 @@ it('shows the external analysis disclosure and submits only reviewed photos in t
   check(/agree to send them to OpenAI/)
   click('Generate listing')
   await screen.findByText(/analysis settings or draft changed/)
-  expect(lastBody()).toMatchObject({ openai: true, reviewed: true, photos: [digest('first')] })
+  expect(lastBody()).toMatchObject({ openai: true, webPricing: true, reviewed: true, photos: [digest('first')] })
   expect(api).toHaveBeenCalledTimes(2)
 })
 
@@ -424,6 +424,43 @@ const sale = {
   source: 'Camera kit', condition: 'Good', date: '2026-10-01', kind: 'Sold', match: 'Exact',
   price: 18000, shipping: 0, url: 'https://example.invalid/listings/134',
 } as const
+
+it('shows the filtered web median and keeps the excluded sale link available for inspection', () => {
+  const item = details()
+  const work = item.workflow!
+  work.webPricing = true
+  work.marketSearch = { status: 'complete', searches: 4, costCents: 7 }
+  work.research = [160, 170, 180, 190, 200, 950].map((amount, i) => ({
+    ...sale, match: 'Similar', shipping: null, price: amount * 100, source: 'Camera ' + i, url: sale.url + i,
+  }))
+  work.review.askingCents = 18000
+  editor(item)
+  expect(screen.getByText(/5 of 6 reported eBay sales/)).toBeTruthy()
+  expect(screen.getByText(/Price research · 4 searches · \$0.07/)).toBeTruthy()
+  expect(screen.getByText('$180 recommended')).toBeTruthy()
+  fireEvent.click(screen.getByText('More sales (2)'))
+  expect(screen.getByText('Outlier · excluded')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Camera 5' }).getAttribute('href')).toBe(sale.url + '5')
+  expect(screen.getAllByText(/Shipping unknown/)).toHaveLength(6)
+  input('Product or model', 'X')
+  expect(screen.getByText('$180 recommended')).toBeTruthy()
+  input('Category', 'Different')
+  expect(screen.queryByText('$180 recommended')).toBeNull()
+  expect(screen.queryByDisplayValue('180')).toBeNull()
+})
+
+it.each([
+  ['complete', /At least 3 comparable/], ['partial', /Some searches failed/], ['unavailable', /Price search unavailable/],
+  ['insufficient-identity', /Too little product information/],
+] as const)('keeps weak or unavailable web estimates blank (%s)', (status, message) => {
+  const item = details()
+  item.workflow!.marketSearch = { status, searches: 4, costCents: null }
+  if (status === 'complete') item.workflow!.research = [sale]
+  editor(item)
+  expect(screen.getByText(message)).toBeTruthy()
+  expect(screen.queryByText(/recommended/)).toBeNull()
+  expect(screen.getByText(/Cost unknown/)).toBeTruthy()
+})
 
 it.each([['1', 'Sold $160'], ['4', 'Asking $260']])('opens sample %s without loading private inventory', (id, price) => {
   const api = vi.fn()

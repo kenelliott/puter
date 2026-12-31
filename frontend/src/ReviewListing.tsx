@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button } from '@mui/material'
-import { limitMessages, photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
+import { limitMessages, matchesResearch, photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
 import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
 import { approvalSchema, draftSchema } from '../../shared/review'
@@ -107,6 +107,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   const disabled = work.openai && !item.openai
   const held = runs.reduce((sum, run) => sum + run.heldCents, 0)
   const [review, setReview] = useState(work.review)
+  const sameProduct = matchesResearch(work, review)
   const [amounts, setAmounts] = useState<Partial<Record<MoneyField, string>>>({})
   const [editing, setEditing] = useState(!work.approval)
   const [error, setError] = useState('')
@@ -137,8 +138,8 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   }, [attempt])
 
   const update = (fields: Partial<Review>) => {
-    // A sample price and package belong to the identified model.
-    const correctingModel = fields.model !== undefined && work.analysis?.model && review.model === work.analysis.model
+    const correctingModel = (fields.model !== undefined && work.analysis?.model && review.model === work.analysis.model) ||
+      (fields.category !== undefined && work.marketSearch && sameProduct)
     if ('askingCents' in fields || correctingModel) setAmounts({ ...amounts, askingCents: undefined })
     if (correctingModel) {
       setReview({ ...review, ...fields, askingCents: null, parcel: { ...review.parcel, confirmed: false },
@@ -214,6 +215,9 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
               </small>)}
             </details> : !work.openai && <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>}
             {held > 0 && <small>{money(held)} reserved for unconfirmed usage.</small>}
+            {work.marketSearch && <small>Price research · {work.marketSearch.searches} searches · {
+              work.marketSearch.costCents === null ? 'Cost unknown' : money(work.marketSearch.costCents) + ' estimated'
+            }</small>}
             {work.analysis && <span>Identification confidence · {work.analysis.confidence}</span>}
             {work.notes && <span>Notes · {work.notes}</span>}
           </div>
@@ -257,7 +261,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
             <label>Defects to disclose<textarea {...props} rows={2} value={review.defects} maxLength={500}
               onChange={(e) => update({ defects: e.target.value })} /></label>
           )}</Field>
-          <MarketPrices {...editor} research={work.analysis?.model === review.model ? work.research : []} />
+          <MarketPrices {...editor} research={sameProduct ? work.research : []} search={sameProduct ? work.marketSearch : undefined} />
           <Knowledge {...editor} />
           <Fulfillment {...editor} />
           {review.markets.length > 0 && <h3>Public previews</h3>}

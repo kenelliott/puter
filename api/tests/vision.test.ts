@@ -33,7 +33,10 @@ it('requires a full model citation consistent with the seller question before tr
     evidence: [{ photo: 1, detail: 'Model MX 42 on the housing.' }],
   }
   expect(prepareProposal(exact)).toEqual(exact)
+  expect(prepareProposal({ ...exact, model: 'Studio', evidence: [{ photo: 1, detail: 'Model: Studio' }] }).model)
+    .toBe('Studio')
   for (const change of [
+    { model: 'Studio', evidence: [{ photo: 1, detail: 'Studio marking on the trim.' }] },
     { evidence: [{ photo: 1, detail: 'Model MX-420' }] },
     { evidence: [{ photo: 1, detail: 'Metal housing' }] },
     { question: 'Please confirm the model number.' },

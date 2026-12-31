@@ -1,6 +1,6 @@
 import type { ChangeEventHandler } from 'react'
 import { ExternalLink } from 'lucide-react'
-import { pricing, proceeds, samplePostage, type Comparable, type Review } from '../../shared/listing'
+import { minimumWebSales, pricing, proceeds, saleBreakdown, samplePostage, type Comparable, type Review, type Workflow } from '../../shared/listing'
 import { money } from './listings'
 import { draftSchema, linkedResearch } from '../../shared/review'
 import { Field } from './ReviewField'
@@ -26,12 +26,33 @@ function Price({ name, label, amount, required = false }: {
   )
 }
 
-export function MarketPrices({ update, amount, research }: EditorProps & { research: Comparable[] }) {
+export function MarketPrices({ update, amount, research, search }: EditorProps & {
+  research: Comparable[]
+  search?: Workflow['marketSearch']
+}) {
   const listings = linkedResearch(research)
-  const estimate = pricing(listings)
+  const { sales, used, outliers } = saleBreakdown(listings)
+  const estimate = pricing(listings, search ? minimumWebSales : 1)
+  const evidence = listings.map((row, i) => (
+    <div key={i} className="evidence">
+      <span>
+        <a target="_blank" rel="noopener noreferrer" href={row.url}>
+          {row.source} <ExternalLink size={14} aria-hidden="true" />
+        </a>
+        <small>{row.date} · {row.condition} · {row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
+        {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded' : 'Excluded from estimate'}</small>}
+      </span>
+      <strong>{search ? 'Reported' : row.kind} {money(row.price)}</strong>
+    </div>
+  ))
   return (
     <section>
       <h3>Pricing research</h3>
+      {search?.status === 'partial' && <small>Some searches failed. Results may be incomplete.</small>}
+      {(search?.status === 'complete' || search?.status === 'partial') && <small>
+        {used.length} of {sales.length} reported eBay sales matched after filtering. Prices exclude shipping.
+        Two searches must agree on the listing, date and price. Displayed prices can differ from the final sale amount.
+      </small>}
       {estimate ? (
         <div className="estimate">
           <strong>{money(estimate.median)} recommended</strong>
@@ -44,18 +65,15 @@ export function MarketPrices({ update, amount, research }: EditorProps & { resea
             )}
           </div>
         </div>
-      ) : <p>No verified sales found for this item.</p>}
-      {listings.map((row, i) => (
-        <div key={i} className="evidence">
-          <span>
-            <a target="_blank" rel="noopener noreferrer" href={row.url}>
-              {row.source} <ExternalLink size={14} aria-hidden="true" />
-            </a>
-            <small>{row.date} · {row.condition} · {row.match} · Shipping {money(row.shipping)}</small>
-          </span>
-          <strong>{row.kind} {money(row.price)}</strong>
-        </div>
-      ))}
+      ) : <p>{!search ? 'No verified sales found for this item.' :
+        search.status === 'unavailable' ? 'Price search unavailable. You can still enter a price.' :
+        search.status === 'insufficient-identity' ? 'Too little product information to search for sales.' :
+        'At least ' + minimumWebSales + ' comparable sales are needed for a recommendation.'}</p>}
+      {evidence.slice(0, 4)}
+      {evidence.length > 4 && <details className="more-sales">
+        <summary>More sales ({evidence.length - 4})</summary>
+        {evidence.slice(4)}
+      </details>}
       <div className="field-row">
         <Price name="askingCents" label="Asking price ($)" amount={amount} />
         <Price name="minimumCents" label="Private minimum ($)" amount={amount} />

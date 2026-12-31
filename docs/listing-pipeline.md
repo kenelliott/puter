@@ -14,7 +14,7 @@ The development stack exercises all seven stages with synthetic inputs. The [wor
 | --- | --- | --- |
 | Capture | Multi-select, camera control, cover order, three-item batches, per-file retry and JPEG/PNG/WebP/HEIC normalization | Physical phone, authenticated private HTTPS, automatic detection of sensitive details, identification-only images and a retention policy for abandoned uploads |
 | Drafting | Tool-free request and validated response, deterministic fixtures, editable fallback, usage estimates, capped retries and separate operator evaluation code | Operator verification of recognition and billing, privacy review and authorized service rollout |
-| Research | Automatic sample listings with source links, deduplication, exact-match preference, range, median and illustrative ±10% strategies | Permitted historical and current market data, recency and condition weighting, own-sales matching |
+| Research | Linked eBay sales through opt-in web search, local fixtures, deduplication, exact-match preference, outlier filtering, median and illustrative ±10% strategies | Transaction feed, recency and condition weighting, own-sales matching |
 | Agent knowledge | One editable description and a separate snapshot of the approved text | Broader generated descriptions, sensitive-text screening and a local conversation agent using the approved snapshot |
 | Fulfillment | Confirmable package for the sample, recalculation after measurement changes, synthetic near/far estimates and seller-entered costs | Real packing recommendations, origin and service selection, carrier quotes and fee schedules |
 | Publishing | Separate previews, copy/download handoff, simulated eBay sink, direct URL confirmation and single-channel activation | Authorized marketplace integration, remote order reconciliation and durable per-channel publication history |
@@ -59,14 +59,20 @@ Follow the [image analysis plan](image-analysis.md) for the four-photo exercise,
 
 ### 3. Market research and pricing
 
-- [ ] Have application code query permitted sources after identification. Keep both model roles tool-free. Use only permitted product facts for searches and exclude private seller data.
+- [x] Run a [separate research stage](../api/src/market.ts) after identification. Both the listing drafter and buyer assistant stay tool-free. Search by brand, item type, supported model and selected specifications only.
 - [ ] Prefer recent completed sales of the same variant and condition, then comparable models and the seller's own sales. Show active asking prices and retail prices separately. Exclude mismatched bundles, parts-only listings and duplicate observations.
 - [x] Record source, date, currency, item price, shipping, condition and match rationale where permitted. Show the sample size, range, median, confidence and supporting links alongside the recommended ask.
 - [x] Accept comparable listings only from the research worker. Each result opens its source in a new tab. The demo links to [local sample listings](../shared/sampleListings.ts). Providers must supply the listing's HTTPS URL. The [upgrade](../api/prisma/migrations/0006_automatic_research/migration.sql) archives previous manual entries outside the pricing inputs and preserves the seller's selected price.
-- [ ] Verify access and permitted data use before enabling external research. See [eBay Product Research](https://www.ebay.com/help/selling/selling-tools/product-research?id=4853) and [Marketplace Insights API access](https://developer.ebay.com/api-docs/buy/static/ref-buy-browse-filters.html).
+- [ ] Verify access and permitted data use for a direct transaction feed before rollout. See [eBay Product Research](https://www.ebay.com/help/selling/selling-tools/product-research?id=4853) and [Marketplace Insights API access](https://developer.ebay.com/api-docs/buy/ref-buy-browse-filters.html).
 - [x] Label weak estimates and explain missing evidence. Leave the recommendation blank when unsupported. Keep money in integer USD cents and the seller's private minimum separate from research and model prompts.
 
-**Acceptance test** — Given synthetic sold prices of $160, $180 and $200, plus an active $260 listing, the sold median is $180. With no verified sales, the screen says so. A research failure still leaves an editable draft.
+**Development search** — Only new captures reviewed for both OpenAI analysis and pricing use [web search](https://developers.openai.com/api/docs/guides/tools-web-search). The worker issues four query variants in two pairs with one search per request and a 45-second timeout per request. It sends no images, notes, private minimum or buyer data in these queries. Web search is billed separately from the five-cent vision estimate. The review shows a rounded estimate using [standard pricing](https://developers.openai.com/api/docs/pricing) and reported token counts, or an unknown cost on incomplete usage.
+
+**Evidence** — The worker accepts only direct eBay item IDs present in the same search response's sources. At least two separate searches must agree on the item ID, date and price. It requires a dated sold banner from the last 730 days and a displayed USD item price. It rejects reported hidden offers, conflicting prices or dates, incompatible specifications and parts. Each item counts once. Repeated readings of a single page can repeat the same error. A listing can disappear or redirect. Confirming a transaction or a negotiated price would require a separate data source.
+
+**Recommendation** — [Pricing](../shared/listing.ts) uses item prices before shipping. With five or more exact matches, it uses that group alone. Otherwise it includes similar products. For five or more candidates it removes prices farther from the median than the larger of 4.5 median absolute deviations and 30% of the median. Exclusions remain linked in review. At least three surviving web sales are required. The suggested ask is the median, rounded to cents. Quick sale and higher ask are illustrative adjustments of 10% each way.
+
+**Acceptance test** — Given synthetic sold prices of $160, $180 and $200, plus an active $260 listing, the sold median is $180. A research failure still leaves an editable draft.
 
 ### 4. Agent knowledge
 
@@ -130,7 +136,7 @@ Track progress separately from inventory availability. A worker finishing a draf
 
 ## Verification for every phase
 
-Follow [agent isolation](agent-isolation.md). Use synthetic images, fixed data, fake model, research, rate and marketplace adapters, and an in-memory delivery sink. Keep all live integrations and production resources outside development and agent testing.
+Follow [agent isolation](agent-isolation.md). Automated tests use synthetic images, fixed data, fake model, research, rate and marketplace adapters, and an in-memory delivery sink. Run authorized [live development checks](../AGENTS.md#development-services) separately. Production resources remain off limits.
 
 - [x] Cover phone and desktop behavior, failure recovery and privacy boundaries. Add regression tests before fixes.
 - [x] Run API, worker and PostgreSQL tests only in disposable Docker resources. Verify blank migrations, upgrades, repeated seeds, route coverage, denied writes, concurrency and retries.

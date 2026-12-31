@@ -106,7 +106,7 @@ export function Capture({ children, done, openai }: Props) {
       setRequestId(id)
       const response = await fetch('/api/captures', {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai }),
+        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, webPricing: openai }),
       })
       if (response.status === 409) {
         setError('The analysis settings or draft changed. Reload and review the photos again.')
@@ -139,7 +139,8 @@ export function Capture({ children, done, openai }: Props) {
         <p>Choose photos of one item. The first photo is the cover.</p>
         {openai && <Alert severity="info">
           OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
-          Estimated limit $0.05 per listing. Pricing and shipping are still simulated.
+          Image analysis has a $0.05 estimated limit. Up to four additional paid web searches use product
+          details to find similar eBay sales. Shipping rates are simulated.
         </Alert>}
         <div className="pickers">
           <label><Camera size={22} />Take photos
@@ -180,7 +181,7 @@ export function Capture({ children, done, openai }: Props) {
             <label className="tick">
               <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
               I checked photos and notes for faces, addresses and serial numbers.
-              {openai ? ' I agree to send them to OpenAI for analysis.' : ' These are safe to share.'}
+              {openai ? ' I agree to send them to OpenAI for analysis and search by product details for prices.' : ' These are safe to share.'}
             </label>
             {!openai && <small>Local demo · Use synthetic photos only. Sample analysis and rates are simulated.</small>}
             {busy ? <span role="status">Saving photos · {count} of {files.length}. Keep this window open.</span> :

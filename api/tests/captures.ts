@@ -478,6 +478,64 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     })
   })
 
+  it('requires new consent, persists linked sales once and keeps them out of seller-only and public copy', async () => {
+    const request = reviewed(16, camera)
+    const granted = { ...request, payload: { ...request.payload, webPricing: true } }
+    expect((await app.inject({ ...granted, payload: { ...granted.payload, openai: false } })).statusCode).toBe(400)
+    expect((await enabled.inject(granted)).statusCode).toBe(201)
+    expect((await enabled.inject(granted)).statusCode).toBe(200)
+    expect((await enabled.inject(request)).statusCode).toBe(409)
+    expect((await enabled.inject(put(16, camera))).statusCode).toBe(204)
+    const items = [80,90,100,110,120,800].map((amount, i) => ({
+      title: 'KitchenAid Mixer', url: 'https://www.ebay.com/itm/10000000000' + i,
+      statusText: 'This listing sold on Tue, Oct 13 at 1:45 PM.', priceText: '$' + amount,
+      date: '2026-10-13', condition: 'Used', shipping: null, hasHiddenPrice: false, relevant: true,
+    }))
+    const send = vi.fn<Transport>(async (url, options) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      if (!JSON.parse(String(options.body)).tools) return analyzed()
+      return Response.json({
+        ...responseFor({ items }), usage: { input_tokens: 9000, output_tokens: 750 },
+        output: [{ type: 'web_search_call', status: 'completed', action: { sources: items } },
+          responseFor({ items }).output[1]],
+      })
+    })
+    const adapters = { research, vision: { settings, send }, today: '2026-12-31' }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(send).toHaveBeenCalledTimes(6)
+    for (const [, init] of send.mock.calls.slice(2)) {
+      expect(init.body).not.toMatch(/No box|image_url|agentDescription|minimumCents|Confirm operation/)
+    }
+    const item = await get(16)
+    expect(item.workflow.marketSearch).toEqual({ status: 'complete', searches: 4, costCents: 6 })
+    expect(item.workflow.research).toHaveLength(6)
+    expect(item.workflow.review.askingCents).toBe(10000)
+    expect(item.workflow.review.minimumCents).toBeNull()
+    expect(JSON.stringify(item.workflow.review)).not.toContain('ebay.com')
+    const review = { ...item.workflow.review, category: 'Camera', askingCents: 5000 }
+    expect((await enabled.inject(edit(16, item.revision, 'save', { review }))).statusCode).toBe(204)
+    expect((await get(16)).workflow.research).toEqual([])
+  })
+
+  it('keeps an editable draft and usage after all web searches fail, without replaying photos', async () => {
+    const request = reviewed(17, lamp)
+    expect((await enabled.inject({ ...request, payload: { ...request.payload, webPricing: true } })).statusCode).toBe(201)
+    expect((await enabled.inject(put(17, lamp))).statusCode).toBe(204)
+    const send = vi.fn<Transport>(async () => new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+    const adapters = { research, vision: { settings, send }, today: '2026-12-31' }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(send).toHaveBeenCalledTimes(6)
+    const item = await get(17)
+    expect(item).toMatchObject({
+      phase: 'needs-info', workflow: { attempts: 1, research: [], review: { askingCents: null },
+        marketSearch: { status: 'unavailable', searches: 4, costCents: null } },
+    })
+    const review = { ...item.workflow.review, askingCents: 15000 }
+    expect((await enabled.inject(edit(17, item.revision, 'save', { review }))).statusCode).toBe(204)
+    expect((await get(17)).workflow.review.askingCents).toBe(15000)
+  })
+
   it('recovers expired claims without duplicate inference or overwriting a newer seller revision', async () => {
     await uploadReviewed(10, lamp)
     let recovered = false

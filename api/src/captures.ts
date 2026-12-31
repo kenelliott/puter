@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import { publicPost, type Phase, type Workflow } from '../../shared/listing.ts'
+import { matchesResearch, publicPost, type Phase, type Workflow } from '../../shared/listing.ts'
 import { approvalSchema, draftSchema, market } from '../../shared/review.ts'
 import { initialReview } from './drafting.ts'
 import { params } from './inventory.ts'
@@ -15,7 +15,8 @@ const manifest = z.strictObject({
   notes: z.string().trim().max(500),
   reviewed: z.literal(true),
   openai: z.boolean().default(false),
-})
+  webPricing: z.boolean().default(false),
+}).refine((capture) => !capture.webPricing || capture.openai)
 const revision = z.int32().positive()
 const command = z.union([
   z.strictObject({ revision, action: z.literal('save'), review: draftSchema }),
@@ -64,11 +65,11 @@ function decide(item: Capture, change: Command) {
 export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>, openai: boolean) {
   registerPhotos(app, pool)
   app.post('/api/captures', async (request, reply) => {
-    const { id, photos, notes, openai: consent } = manifest.parse(request.body)
+    const { id, photos, notes, openai: consent, webPricing } = manifest.parse(request.body)
     if (consent !== openai) return reply.code(409).send({ error: 'Analysis mode changed' })
     const sku = 'CAP-' + id.toUpperCase()
     const work: Workflow = {
-      photos, notes, openai, attempts: 0, costCents: 0, analysis: null,
+      photos, notes, openai, webPricing, attempts: 0, costCents: 0, analysis: null,
       research: [], review: initialReview(), approval: null,
     }
     const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
@@ -76,7 +77,8 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     if (!created.rowCount) {
       const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
         workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3 AND
-        COALESCE(workflow->>'openai','false')=$4`, [sku, JSON.stringify(photos), notes, String(openai)])
+        COALESCE(workflow->>'openai','false')=$4 AND COALESCE(workflow->>'webPricing','false')=$5`,
+      [sku, JSON.stringify(photos), notes, String(openai), String(webPricing)])
       if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
     }
     return reply.code(created.rowCount ? 201 : 200).send({ sku })
@@ -97,7 +99,7 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     const work = item.workflow
     if ('review' in change) {
       work.review = change.review
-      if (work.analysis?.model !== change.review.model) work.research = []
+      if (!matchesResearch(work, change.review)) work.research = []
       work.approval = change.action === 'approve' ? {
         revision: item.revision + 1,
         agentDescription: change.review.agentDescription,

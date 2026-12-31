@@ -23,7 +23,9 @@ $env:PUTER_IMAGE_ANALYSIS = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. The estimated limit is five cents per listing. Review the [cost and privacy details](docs/image-analysis.md#processing-and-cost-controls) before use. Original photos remain in local PostgreSQL. Prices, shipping and publication have no live provider.
+Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. The five-cent [estimated limit](docs/image-analysis.md#processing-and-cost-controls) covers image analysis. Original photos remain in local PostgreSQL.
+
+New captures under this disclosure also use up to four separately billed OpenAI web searches for public eBay sales. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing) for the evidence rules. Open the linked listings to check the matches. The worker fills in the median when at least three sales qualify. You control the asking price and private minimum. Shipping rates and publication remain simulated.
 
 To return to the demo, run the following and reload the browser. The switch is read at stack startup. Leaving it unset also selects the demo. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
 

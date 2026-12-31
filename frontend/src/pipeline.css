@@ -167,12 +167,31 @@
   background: #f3f6fc;
   gap: 8px;
 }
+.evidence > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evidence strong {
+  white-space: nowrap;
+}
+.more-sales summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 600;
+}
+.more-sales .evidence {
+  margin-top: 14px;
+}
 .evidence a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-weight: 600;
   text-underline-offset: 3px;
+}
+.evidence svg {
+  flex-shrink: 0;
 }
 .estimate small, .evidence small {
   display: block;

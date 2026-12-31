@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Pool } from 'pg'
-import { pricing, type Phase, type Workflow } from '../../shared/listing.ts'
+import { minimumWebSales, pricing, type Phase, type Workflow } from '../../shared/listing.ts'
 import { linkedResearch } from '../../shared/review.ts'
 import { connect, target } from './database.ts'
 import { generate, identify, prepareProposal, research } from './drafting.ts'
 import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
+import { findSales, productTerms } from './market.ts'
 
-type Adapters = { research: typeof research } & ({ identify: typeof identify } | { vision: Provider })
+type Adapters = { research: typeof research; today?: string } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
   sku: string
   revision: number
@@ -80,6 +81,13 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
   if (job.phase === 'analyzing') return identifyItem(pool, job, id, adapters)
   const analysis = work.analysis!
   if (job.phase === 'researching') {
+    if (work.openai && work.webPricing) {
+      const send = 'vision' in adapters ? adapters.vision.send : undefined
+      const result = await findSales(send, productTerms(analysis), adapters.today ?? new Date().toISOString().slice(0, 10))
+      work.research = result.research
+      work.marketSearch = result.marketSearch
+      return 'generating'
+    }
     // Only product identity may enter a pricing query.
     const { brand, model, category, confidence, multiple } = analysis
     work.research = confidence === 'high' && model && !multiple
@@ -88,7 +96,7 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
     return 'generating'
   }
   const review = generate(work, analysis)
-  review.askingCents = pricing(work.research)?.median ?? null
+  review.askingCents = pricing(work.research, work.marketSearch ? minimumWebSales : 1)?.median ?? null
   work.review = review
   return analysis.question ? 'needs-info' : 'ready'
 }

@@ -43,11 +43,17 @@ export type VisionRun = {
 export type Workflow = {
   // Absent on older drafts. Only a capture reviewed for OpenAI can leave the dev stack.
   openai?: boolean
+  webPricing?: boolean
   photos: string[]
   notes: string
   review: Review
   analysis: Analysis | null
   research: Comparable[]
+  marketSearch?: {
+    status: 'complete' | 'partial' | 'unavailable' | 'insufficient-identity'
+    searches: number
+    costCents: number | null
+  }
   attempts: number
   costCents: number
   visionRuns?: VisionRun[]
@@ -75,10 +81,23 @@ export function suggestedCopy(analysis: Analysis | null, review: Review, notes: 
   return { title, description: [description, notes].filter(Boolean).join('\n') }
 }
 
-/** Use distinct sales, preferring exact matches. Asking prices never set a floor. */
-export function pricing(samples: Comparable[]) {
+function midpoint(sorted: number[]) {
+  const mid = Math.floor(sorted.length / 2)
+  return Math.round((sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2)
+}
+
+/** Broad category evidence remains useful when the seller fills an initially unknown model. */
+export function matchesResearch(work: Workflow, review: Review) {
+  const item = work.analysis
+  return item?.category === review.category && (item.model === review.model || (work.webPricing && !item.model))
+}
+
+export const minimumWebSales = 3
+
+/** Prefer a substantial exact group. Keep a sparse exact match from crowding out comparable models. */
+export function saleBreakdown(samples: Comparable[]) {
   const seen = new Set<string>()
-  const sales = samples.filter((row) => {
+  const sales = [...samples].sort((a, b) => Number(b.match === 'Exact') - Number(a.match === 'Exact')).filter((row) => {
     // Local sample pages identify each listing by query parameter.
     const key = row.url.startsWith('/') ? row.url : row.url.split(/[?#]/)[0]
     if (row.kind !== 'Sold' || row.match === 'Exclude' || seen.has(key)) return false
@@ -86,13 +105,27 @@ export function pricing(samples: Comparable[]) {
     return true
   })
   const exact = sales.filter((row) => row.match === 'Exact')
-  const amounts = (exact.length ? exact : sales).map((row) => row.price).sort((a, b) => a - b)
-  if (!amounts.length) return null
-  const mid = Math.floor(amounts.length / 2)
-  const median = Math.round((amounts[mid] + amounts[Math.floor((amounts.length - 1) / 2)]) / 2)
+  const candidates = exact.length >= 5 ? exact : sales
+  const outliers = new Set<Comparable>()
+  if (candidates.length >= 5) {
+    const median = midpoint(candidates.map((row) => row.price).sort((a, b) => a - b))
+    const mad = midpoint(candidates.map((row) => Math.abs(row.price - median)).sort((a, b) => a - b))
+    // About three robust standard deviations. A 30% cushion protects ordinary variation and ties.
+    const cutoff = Math.max(Math.round(4.5 * mad), Math.round(0.30 * median))
+    for (const sale of candidates) if (Math.abs(sale.price - median) > cutoff) outliers.add(sale)
+  }
+  return { sales, outliers, used: candidates.filter((sale) => !outliers.has(sale)) }
+}
+
+/** Use distinct sold item prices in cents, without shipping or asking prices. */
+export function pricing(samples: Comparable[], minimum = 1) {
+  const { used } = saleBreakdown(samples)
+  const amounts = used.map((row) => row.price).sort((a, b) => a - b)
+  if (!amounts.length || amounts.length < minimum) return null
+  const median = midpoint(amounts)
   return {
     count: amounts.length, low: amounts[0], high: amounts[amounts.length - 1], median,
-    confidence: exact.length >= 3 ? 'Moderate' : 'Low',
+    confidence: used.filter((row) => row.match === 'Exact').length >= 3 || amounts.length >= 8 ? 'Moderate' : 'Low',
     quick: Math.round(median * 0.9), highAsk: Math.round(median * 1.1),
   }
 }

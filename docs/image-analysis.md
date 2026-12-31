@@ -38,7 +38,7 @@ The following observations come from a visual review of the four test photos sor
 
 **Questions for the seller** — What model number is printed on the product label? Has the mixer been tested at each speed? Which bowl and attachments are included? A label photo should show only the model number, with serial numbers covered. Review reflections and background details before using the photos publicly.
 
-**Expected workflow** — Needs information. Leave the exact model and recommended price unset. With photo 3 removed, omit the capacity and power unless verified independently. With the front view alone, do not infer accessories or working condition. Reordering the photos should change evidence numbers without changing supported claims.
+**Expected workflow** — Needs information. Leave the exact model unset. Image analysis alone leaves the price blank. The optional [search stage](listing-pipeline.md#3-market-research-and-pricing) may estimate a price from similar products. With photo 3 removed, omit the capacity and power unless verified independently. With the front view alone, do not infer accessories or working condition. Reordering the photos should change evidence numbers without changing supported claims.
 
 ## Offline comparison
 
@@ -68,7 +68,7 @@ The seller selects 1–10 photos of one product, orders them and reviews any pub
 
 The [request builder and response parser](../api/src/vision.ts) validate completed structured output with Zod. Reject extra draft fields, invalid photo numbers, refusals, incomplete output and malformed JSON. Fail safely to a reviewable draft with bounded retries. The model cannot set prices, select destinations, authorize a sale or publish. Pricing uses independently linked evidence. Packed dimensions, fees and shipping require seller confirmation.
 
-The [worker's draft checks](../api/src/drafting.ts) require a full model match within a single evidence citation. A brand, category or family label such as “Architect Series” can stay in the public copy but cannot trigger exact-model pricing. An unsupported model or a follow-up that asks about the model lowers confidence and clears the model field. A citation still needs visual review because the same model writes the observation and the proposed identification.
+The [worker's draft checks](../api/src/drafting.ts) require a full model match within a single evidence citation. A name without digits must also follow an explicit model label in that citation. A brand, category or family label such as “Architect Series” can stay in the public copy but cannot trigger exact-model pricing. An unsupported model or a follow-up that asks about the model lowers confidence and clears the model field. A citation still needs visual review because the same model writes the observation and the proposed identification.
 
 The worker also filters common promises about included parts and operation from generated public copy and removes sentences that ask for serial numbers. These English phrase checks cannot catch every variation and may omit useful wording. Review the copy and the agent description before approval. Seller notes remain separate and unchanged.
 
@@ -91,7 +91,7 @@ For HTTP 429, open **Analysis usage**. Puter records which request failed and a 
 
 ## Operator evaluation
 
-The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. The standalone runner is operator-only. The agent exception covers a single development listing.
+The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. The standalone runner is operator-only. For live tests in the local app, follow [development services](../AGENTS.md#development-services).
 
 1. An authorized operator reviews the four photos for readable personal information, reflections, unique identifiers and background details. Redact or replace sensitive views. Confirm permission to transmit them for counting and inference and approve the cost ceiling.
 2. Use a separate operator-managed Docker job with the API image, no database access, no mounted photo directories and outbound access limited to the OpenAI API. Run `node src/evaluation.ts` in the image's API working directory. The job must provide the explicit runtime target `operator-evaluation` and server-only API authorization through its secret manager. Do not put credentials in arguments, standard input or the repository.

@@ -53,7 +53,12 @@ function citesModel(analysis: Analysis) {
   // A correctly transcribed family label is still insufficient for variant-specific prices.
   if (!name || /\b(?:series|family|collection)\b/.test(name) ||
       name === words(analysis.brand) || name === words(analysis.category)) return false
-  return analysis.evidence?.some(({ detail }) => (' ' + words(detail) + ' ').includes(' ' + name + ' '))
+  // A word on the trim may be the series name. Require an explicit model label for word-only identifiers.
+  return analysis.evidence?.some(({ detail }) => {
+    const citation = ' ' + words(detail) + ' '
+    if (/\d/.test(name)) return citation.includes(' ' + name + ' ')
+    return [' model ', ' model number ', ' model no '].some((label) => citation.includes(label + name + ' '))
+  })
 }
 
 const serial = /\b(?:serial\s*(?:numbers?|no\b|#)|s\/n\b)/i
