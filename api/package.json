@@ -1,0 +1,32 @@
+{
+  "name": "@puter/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "oxlint src tests vitest.config.ts",
+    "typecheck": "tsc --noEmit",
+    "db:status": "node ../scripts/compose.mjs status",
+    "db:migrate": "node ../scripts/compose.mjs migrate",
+    "db:seed": "node ../scripts/compose.mjs seed",
+    "db:setup": "node ../scripts/compose.mjs setup",
+    "db:diff": "node ../scripts/compose.mjs diff",
+    "db:generate": "node ../scripts/compose.mjs generate"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "@prisma/client-runtime-utils": "7.10.1",
+    "fastify": "^5.6.0",
+    "pg": "^8.16.3",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.15.5",
+    "@vitest/coverage-v8": "^5.1.2",
+    "oxlint": "^1.98.0",
+    "prisma": "^7.10.1",
+    "typescript": "~7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

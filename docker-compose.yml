@@ -1,0 +1,58 @@
+name: puter-dev
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: puter_dev
+      POSTGRES_PASSWORD: synthetic-dev-admin
+    volumes:
+      - inventory:/var/lib/postgresql/data
+      - ./api/bootstrap.sql:/docker-entrypoint-initdb.d/bootstrap.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "puter_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [database]
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      PUTER_TARGET: dev
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    networks: [database, backend]
+
+  frontend:
+    build:
+      context: .
+      target: web
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 3s
+      timeout: 5s
+      retries: 15
+    networks: [gateway, backend]
+
+volumes:
+  inventory:
+
+networks:
+  gateway: {}
+  backend:
+    internal: true
+  database:
+    internal: true

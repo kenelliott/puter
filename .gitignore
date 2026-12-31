@@ -23,6 +23,7 @@ uploads/
 *.sql.gz
 
 coverage/
+api/generated/
 playwright-report/
 test-results/
 node_modules

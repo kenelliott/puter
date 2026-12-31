@@ -1,6 +1,10 @@
 import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import config from '../vite.config.ts'
+
+// Keep the checks scoped to the whole repository when Vitest runs inside frontend/.
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 
 it('disables environment file loading in the frontend', () => {
   expect(config.envDir).toBe(false)
@@ -15,6 +19,7 @@ it('ignores sensitive filenames in the root and nested projects', () => {
   ]
   const ignored = execFileSync('git', ['check-ignore', '--no-index', '-z', '--stdin'], {
     input: paths.join('\0') + '\0',
+    cwd: repoRoot,
     encoding: 'utf8',
   })
   expect(ignored.split('\0').filter(Boolean)).toEqual(paths)
@@ -29,6 +34,6 @@ it('rejects private files forced into the Git index', () => {
   const matches = execFileSync('git', [
     'ls-files', '--cached', '-z', '--',
     ...protectedPatterns.map((pattern) => ':(glob,icase)**/' + pattern),
-  ])
+  ], { cwd: repoRoot })
   expect(matches.length, 'Remove sensitive paths from the Git index before continuing').toBe(0)
 })

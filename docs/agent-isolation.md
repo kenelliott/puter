@@ -19,7 +19,7 @@ Use only the appropriate role prompt per inference. Pass buyer content and image
 
 ## Isolation required before production
 
-The API, PostgreSQL, worker and containerized integration runner are planned. Apply the following controls before giving agents any access to infrastructure.
+The development API and PostgreSQL run in Docker. The test runner uses a separate project with a disposable database. Only use the scripts with a dedicated development Docker Desktop engine on Windows or a dedicated local Linux Docker engine. Workers and production deployment are future work. Apply the following controls before adding any production resources.
 
 | Environment | Database and storage | Allowed service traffic |
 | --- | --- | --- |

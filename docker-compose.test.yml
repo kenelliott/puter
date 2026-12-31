@@ -1,0 +1,31 @@
+# Standalone, never merged with the development stack.
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: puter_test
+      POSTGRES_PASSWORD: synthetic-test-admin
+    tmpfs:
+      - /var/lib/postgresql/data
+    volumes:
+      - ./api/bootstrap.sql:/docker-entrypoint-initdb.d/bootstrap.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "puter_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  tests:
+    build:
+      context: .
+      target: api
+    environment:
+      PUTER_TARGET: test
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["./node_modules/.bin/vitest", "run", "--coverage"]
+
+networks:
+  default:
+    internal: true

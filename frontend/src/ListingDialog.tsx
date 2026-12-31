@@ -1,0 +1,158 @@
+import { useState, type FormEvent } from 'react'
+import {
+  Alert,
+  Button,
+  CircularProgress,
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  IconButton,
+  TextField,
+} from '@mui/material'
+import { MessageSquare, X } from 'lucide-react'
+import { date, money, useResource, type Details } from './listings'
+
+type Close = { close: () => void }
+
+function Heading({ title, close }: Close & { title: string }) {
+  return (
+    <DialogTitle className="heading">
+      {title}
+      <IconButton aria-label="Close" onClick={close}>
+        <X size={20} />
+      </IconButton>
+    </DialogTitle>
+  )
+}
+
+export function ListingDialog({ sku, close }: Close & { sku: string }) {
+  const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku))
+  return (
+    <Dialog open onClose={close} fullWidth maxWidth="sm" aria-label="Listing details">
+      <Heading title="Listing details" close={close} />
+      <DialogContent>
+        {!item ? (
+          <CircularProgress />
+        ) : item === 'error' ? (
+          <Alert severity="error" action={<Button onClick={refresh}>Retry</Button>}>
+            Unable to load this listing.
+          </Alert>
+        ) : (
+          <>
+            <div className="detail">
+              {item.photo && <img src={item.photo} alt={item.title} />}
+              <div>
+                <span className={'status ' + item.status}>{item.status}</span>
+                <h2>{item.title}</h2>
+                <strong>{money(item.askingCents)}</strong>
+                <p>Minimum {money(item.minimumCents)}</p>
+              </div>
+            </div>
+            <p>{item.description}</p>
+            <div className="facts">
+              <span>
+                {item.sku} · {item.condition || 'Condition not set'}
+              </span>
+              <span>
+                {item.channels.join(' & ') || 'Unpublished'} · Created {date(item.createdAt, true)} CT
+              </span>
+              {item.eventAt && (
+                <strong>
+                  {item.status === 'pending' ? 'Pickup' : item.status === 'sold' ? 'Sold' : 'Removed'}{' '}
+                  {date(item.eventAt, true)} CT
+                  {item.agreedCents && ' · ' + money(item.agreedCents)}
+                </strong>
+              )}
+              {item.notes && <span>{item.notes}</span>}
+            </div>
+            <h3>
+              <MessageSquare size={18} /> Buyer conversations
+            </h3>
+            {!item.threads.length && <p>No messages yet.</p>}
+            {item.threads.map((thread) => (
+              <section className="thread" key={thread.id}>
+                <strong>
+                  {thread.buyer} · {thread.channel}
+                </strong>
+                {thread.messages.map((message) => (
+                  <div key={message.id} className={'bubble ' + message.sender}>
+                    {message.body}
+                    <small>
+                      {message.sender === 'seller' ? 'You' : thread.buyer} · {date(message.sentAt, true)} CT
+                    </small>
+                  </div>
+                ))}
+              </section>
+            ))}
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function NewDraft({ close, saved }: Close & { saved: () => void }) {
+  const [state, setState] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const cents = (name: string) => Math.round(Number(form.get(name)) * 100) || null
+    const askingCents = cents('price')
+    const minimumCents = cents('floor')
+    if (minimumCents && minimumCents > (askingCents ?? 0)) {
+      setState('Set an asking price at or above the minimum.')
+      return
+    }
+    setState('saving')
+    try {
+      const response = await fetch('/api/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Puter-Client': 'local' },
+        body: JSON.stringify({
+          sku: String(form.get('sku')).trim().toUpperCase(),
+          title: form.get('title'),
+          description: form.get('description'),
+          askingCents,
+          minimumCents,
+        }),
+      })
+      if (!response.ok) {
+        setState(response.status === 409 ? 'That SKU already exists.' : 'Check the listing fields.')
+        return
+      }
+      saved()
+    } catch {
+      setState('Unable to save. Check your connection.')
+    }
+  }
+  return (
+    <Dialog open onClose={close} fullWidth maxWidth="xs" aria-label="New listing">
+      <Heading title="New listing" close={close} />
+      <DialogContent>
+        <form className="draft" onSubmit={submit}>
+          <TextField required name="title" label="Title" slotProps={{ htmlInput: { maxLength: 150 } }} />
+          <TextField
+            required
+            name="sku"
+            label="SKU"
+            helperText="Letters, numbers, underscores and hyphens"
+          />
+          <TextField multiline rows={3} name="description" label="Description" />
+          {['price', 'floor'].map((name) => (
+            <TextField
+              key={name}
+              name={name}
+              type="number"
+              label={name === 'price' ? 'Asking price ($)' : 'Private minimum ($)'}
+              slotProps={{ htmlInput: { min: '0.01', step: '0.01' } }}
+            />
+          ))}
+          {state && state !== 'saving' && <Alert severity="error">{state}</Alert>}
+          <Button disabled={state === 'saving'} variant="contained" type="submit">
+            Save draft
+          </Button>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

@@ -1,0 +1,56 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Item {
+  sku          String   @id
+  title        String
+  description  String   @default("")
+  status       String   @default("draft")
+  revision     Int      @default(1)
+  askingCents  Int?     @map("asking_cents")
+  minimumCents Int?     @map("minimum_cents")
+  photo        String?
+  condition    String?
+  channels     String[] @default([])
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  eventAt      DateTime? @map("event_at") @db.Timestamptz(3)
+  agreedCents  Int?     @map("agreed_cents")
+  notes        String?
+  threads      Conversation[]
+  @@map("items")
+}
+
+model Conversation {
+  id        String @id
+  itemSku   String @map("item_sku")
+  item      Item   @relation(fields: [itemSku], references: [sku], onDelete: Cascade)
+  buyer     String
+  channel   String
+  messages  Message[]
+  @@index([itemSku])
+  @@map("conversations")
+}
+
+model Message {
+  id             String @id
+  conversationId String @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         String
+  body           String
+  sentAt         DateTime @map("sent_at") @db.Timestamptz(3)
+  offerCents     Int? @map("offer_cents")
+  unread         Boolean @default(false)
+  @@index([conversationId, sentAt])
+  @@map("messages")
+}
+
+model SeedHistory {
+  version Int @id
+  @@map("seed_history")
+}

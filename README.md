@@ -1,38 +1,80 @@
 # Puter
 
-Start with the [marketplace plan](docs/marketplace-plan.md), [engineering rules for all coding agents](AGENTS.md) and [agent access boundaries](docs/agent-isolation.md). The application roles have separate prompts for [listing drafts](agents/listing-drafter.md) and [buyer conversations](agents/sales-assistant.md).
+Puter is a local seller dashboard. Browse a photo grid or list, filter by channel or status, search titles and SKUs, and open a listing for pricing and conversations. Messages and Sales show synthetic buyer activity, pickup times and sale amounts. New listing saves an unpublished draft. All examples are local. The app cannot publish, send messages, verify payment or contact a sales channel.
 
-The current app is a React frontend. Run `pnpm dev` for local UI development and `pnpm check` for lint, tests, coverage, type checking and build. The planned API and PostgreSQL run exclusively in Docker.
+## Run the development stack
 
-## React + TypeScript + Vite
+Use Node 26, pnpm 12.31.0 and Docker Desktop with Linux containers on Windows, or a local Linux Docker engine with Compose. Use a dedicated development engine. No credentials or environment files are required.
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+```sh
+pnpm stack:up
+```
 
-Currently, two official plugins are available:
+Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5173/api/listings) or [health check](http://127.0.0.1:5173/api/health). The script builds [docker-compose.yml](docker-compose.yml), waits for readiness and leaves the stack running. Use `pnpm.cmd` on Windows if PowerShell blocks the script shim.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **frontend/** contains React, MUI, TypeScript and Vite. Nginx serves the built UI and routes `/api/` to Fastify. Only the loopback gateway publishes a host port.
+- **api/** contains Fastify, Zod validation, PostgreSQL, Prisma migrations and Docker integration tests. The API checks database identity, upgrades the original schema and seeds examples on first use.
+- **scripts/compose.mjs** pins the local development engine and project, disables implicit environment file loading and isolates each test run. Use this wrapper instead of an unqualified Compose command.
 
-## React Compiler
+| Command from the repository root | Effect |
+| --- | --- |
+| `pnpm stack:up` | Start or rebuild after changing code. |
+| `pnpm stack:down` | Stop development containers and preserve the PostgreSQL volume. |
+| `pnpm install --frozen-lockfile` | Install local dependencies for frontend development and static checks. |
+| `pnpm dev` | Optional frontend hot reload at http://127.0.0.1:5174 with the Compose stack running. |
+| `pnpm check` | Lint, test, measure coverage, type-check and build the frontend. |
+| `pnpm test:api` | Build and test the API inside a unique [Compose test project](docker-compose.test.yml) with temporary PostgreSQL storage and no external service network. |
+| `pnpm check:all` | Run both suites, as in CI. Each suite requires 90% lines, branches, statements and functions. |
+| `pnpm --filter @puter/frontend test:browser` | Run read-only desktop and phone tests against the running development gateway. Install the test browser once with `pnpm --filter @puter/frontend exec playwright install chromium --only-shell`. |
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Development database
 
-## Expanding the Oxlint configuration
+From the repository root use `pnpm --filter @puter/api db:status`, or run these scripts with pnpm from `api/`. Each command uses Docker. The scripts target only the local development database.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+| Script | Purpose |
+| --- | --- |
+| `db:generate` | Build the API image, generate Prisma Client and check types against the schema. |
+| `db:status` | Inspect applied and pending migrations. |
+| `db:diff` | Print proposed SQL from the current database to the checked-in schema without applying it. |
+| `db:migrate` | Apply pending versioned SQL migrations, preserving inventory. |
+| `db:seed` | Insert missing batches of synthetic listings and conversations. |
+| `db:setup` | Apply migrations and run the seed. Startup does this automatically. |
+
+For schema changes edit [schema.prisma](api/prisma/schema.prisma), inspect `db:diff` and put reviewed SQL in a new numbered `api/prisma/migrations/<number>_<name>/migration.sql`. Preserve constraints and data when renaming columns. Test the upgrade with `pnpm test:api` from the root before using `db:setup` and restarting via `pnpm stack:up`. The first two migrations retain the pre-Prisma SQL. Existing tables are baselined during upgrade.
+
+For another synthetic product, append a fixture with a unique integer ID above 12 to [seed.ts](api/src/seed.ts), supply the corresponding JPEG under [products](frontend/public/products), then run `pnpm stack:up`. Adjust inventory assertions when expanding the fixture set. IDs are stable. Replaying the seed preserves later edits and deletions. Only untouched original examples are enriched during upgrade.
+
+The original fixtures cover multiple platforms, a below-minimum camera offer, a chair pickup at the minimum, confirmed sales, an overdue pickup, removed items, empty conversations and an unpublished draft. Dates are fixed in December 2026, with times displayed in US Central time. Product photos are synthetic. See the [image generation prompt](docs/demo-photos.md).
+
+## Seller inventory API
+
+Use only synthetic data. These private development endpoints expose the seller's minimum price. There is no seller authentication yet. Keep the gateway local. The write header prevents simple cross-origin form submissions and is not a credential.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| GET | `/api/health` | Check database connectivity and the inventory table. |
+| GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
+| GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
+| GET | `/api/items` | List inventory ordered by SKU. |
+| GET | `/api/items/DEMO-1` | Return a single item or 404. |
+| POST | `/api/items` | Create a draft with a unique SKU. Returns 201 or 409 on a duplicate. |
+| PUT | `/api/items/:sku` | Replace a draft using its current revision. Omit the SKU from the body. |
+| DELETE | `/api/items/:sku?revision=1` | Delete only the matching draft. Returns 204 on success. |
+
+Send `X-Puter-Client: local` for writes and `Content-Type: application/json` for request bodies. An example POST body follows.
 
 ```json
 {
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  "sku": "DESK-01",
+  "title": "Solid oak desk",
+  "description": "Minor wear on the top.",
+  "askingCents": 12000,
+  "minimumCents": 9000
 }
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+SKUs use uppercase letters, digits, underscores and hyphens. Prices use positive integer USD cents. A minimum requires an asking price at least as high. For PUT, supply the current `revision` in place of `sku`. Omitted prices reset to null and an omitted description resets to an empty string. Refresh after a 409 because the draft may be missing, stale or no longer editable.
+
+## Project guidance
+
+See the [marketplace plan](docs/marketplace-plan.md), [engineering rules](AGENTS.md), [agent isolation](docs/agent-isolation.md), [listing drafter](agents/listing-drafter.md) and [sales assistant](agents/sales-assistant.md).
