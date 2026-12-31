@@ -29,8 +29,8 @@ const mixer = {
   evidence: [{ photo: 2, detail: 'Brand on front trim.' }, { photo: 3, detail: '5 QT and 325 W markings.' }],
   draft: {
     title: 'KitchenAid 5 Quart Tilt-Head Stand Mixer',
-    description: 'Metallic finish. The side is marked 325 W.',
-    condition: 'Used', defects: 'Surface marks on the housing.',
+    description: 'This KitchenAid has a tilt head and a metallic finish. It’s the 5-quart size, rated at 325 watts.',
+    condition: 'Used', defects: 'There are a few marks on the housing.',
     agentDescription: 'Confirm operation and which attachments are included.',
   },
 }
@@ -132,6 +132,12 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       expect(item.revision).toBe(4)
     }
     expect((await get(1)).workflow.analysis.question).toContain('X-T30 II')
+    expect((await get(1)).description).toBe('This Fujifilm camera has a silver top and a textured black body.\nNo box 1')
+    const sample = await get(2)
+    expect(sample.description).toBe('I’m selling a pair of Sony WH-1000XM5 headphones in black. ' +
+      'They fit over the ears and have a padded headband.\nNo box 2')
+    expect(sample.workflow.analysis.accessories).toBe('')
+    expect(JSON.stringify(sample.workflow.analysis.evidence)).not.toContain('carrying case')
     expect((await get(3)).phase).toBe('needs-info')
     const listings = (await app.inject('/api/listings')).json().listings
     expect(listings[0]).not.toHaveProperty('workflow')
@@ -180,6 +186,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     }
     for (let stage = 0; stage < 3; stage++) await processNext(pool, adapters)
     expect(requests).toHaveLength(1)
+    expect(requests[0].instructions).toContain('like a seller talking to one buyer')
+    expect(requests[0].instructions).toContain('Never invent a personal story')
     const content = requests[0].input[0].content
     expect(content[0]).toEqual({ type: 'input_text', text: 'No box 8' })
     expect(content).toHaveLength(5)

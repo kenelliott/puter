@@ -611,6 +611,21 @@ it('clears sample prices, packaging confirmation and observations after a model 
   expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value).toBe('')
 })
 
+it('regenerates the seller paragraph without repeating a heading, public notes or private advice', () => {
+  const item = details()
+  const paragraph = 'This Fujifilm has a silver top and a textured black body.'
+  const work = item.workflow!
+  work.notes = 'Lens only.\nNo box.'
+  work.analysis!.draft = {
+    title: 'Fujifilm Camera', description: 'Fujifilm Camera\n\n' + paragraph + '\n' + work.notes,
+    condition: '', defects: 'Small scratch on the dial.', agentDescription: 'Confirm the model.',
+  }
+  const { api } = editor(item)
+  click('Regenerate description')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Description').value).toBe(paragraph + '\n' + work.notes)
+  expect(api).not.toHaveBeenCalled()
+})
+
 it('shows observations for the selected photo and only reuses proposed copy for the original identity', () => {
   const item = details()
   item.workflow!.analysis!.evidence = [{ photo: 2, detail: 'Silver finish.' }]

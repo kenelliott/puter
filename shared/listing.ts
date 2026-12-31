@@ -82,7 +82,11 @@ export function suggestedAgentDescription(analysis: Analysis) {
 export function suggestedCopy(analysis: Analysis | null, review: Review, notes: string) {
   const draft = analysis?.model === review.model && analysis.category === review.category ? analysis.draft : undefined
   const title = draft?.title || [analysis?.brand, review.model, review.category].filter(Boolean).join(' ').slice(0, 150)
-  const description = draft?.description || [title, analysis?.observation].filter(Boolean).join('\n')
+  // Strip only whole lines repeated by the drafter. Leave the seller's wording intact.
+  let description = draft?.description?.trim() ?? ''
+  if (title && description.startsWith(title + '\n')) description = description.slice(title.length).trimStart()
+  if (!description) description = [title, analysis?.observation].filter(Boolean).join('\n')
+  if (notes && (description === notes || description.endsWith('\n' + notes))) return { title, description }
   return { title, description: [description, notes].filter(Boolean).join('\n') }
 }
 

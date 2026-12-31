@@ -23,16 +23,20 @@ export function identify(ids: string[], request: ReturnType<typeof visionRequest
     brand: known ? 'Sony' : ambiguous ? 'Fujifilm' : '',
     model: known ? 'WH-1000XM5' : '',
     category: known ? 'Headphones' : ambiguous ? 'Camera' : '',
-    accessories: known ? 'Carrying case' : '',
-    observation: known ? 'Black over-ear headphones.' : '',
+    accessories: '',
+    observation: known ? 'Black over-ear headphones.' : ambiguous ? 'Silver top and textured black body.' : '',
     question: known ? '' : question,
     confidence: known ? 'high' : 'low',
-    evidence: known ? [{ photo: ids.indexOf(headphones) + 1, detail: 'Black over-ear headphones with a carrying case.' }] : [],
+    evidence: known ? [{ photo: ids.indexOf(headphones) + 1, detail: 'Black over-ear headphones with a padded headband.' }] : [],
     draft: {
-      title: '', description: '', condition: '', defects: '',
+      title: '',
+      description: known
+        ? 'I’m selling a pair of Sony WH-1000XM5 headphones in black. They fit over the ears and have a padded headband.'
+        : ambiguous ? 'This Fujifilm camera has a silver top and a textured black body.' : '',
+      condition: '', defects: '',
       agentDescription: known
         ? 'The sample specification lists up to 30 hours of battery life. Actual battery life is untested. ' +
-          'A carrying case is visible in the photos. Confirm it is included before promising it to a buyer.'
+          'Confirm whether a carrying case is included before promising it to a buyer.'
         : '',
     },
   }

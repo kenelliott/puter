@@ -32,9 +32,9 @@ The following observations come from a visual review of the four test photos sor
 
 **Candidate title** — KitchenAid 5-Quart 325-Watt Tilt-Head Stand Mixer
 
-**Candidate description** — Metallic-finish KitchenAid stand mixer pictured with a handled metal bowl. The side band is marked 5 QT and 325 W.
+**Candidate description** — This KitchenAid is the 5-quart tilt-head mixer in a metallic finish. It’s rated at 325 watts. You can see the metal bowl with its side handle in the photos.
 
-**Disclosure to review** — Visible surface marks on the motor housing.
+**Disclosure to review** — There are a few marks on the motor housing.
 
 **Questions for the seller** — What model number is printed on the product label? Has the mixer been tested at each speed? Which bowl and attachments are included? A label photo should show only the model number, with serial numbers covered. Review reflections and background details before using the photos publicly.
 
