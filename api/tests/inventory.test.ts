@@ -292,6 +292,65 @@ const update = (sku: string, changes: object = {}) =>
   app.inject({ method: 'PUT', url: '/api/listings/' + sku, headers, payload: { ...edit, ...changes } })
 const detail = async (sku: string) => (await app.inject('/api/listings/' + sku)).json()
 
+const created = '2026-11-12T14:00:00.000Z'
+const deleteVersion = '?revision=1&createdAt=' + encodeURIComponent(created)
+const deleteLocal = (sku: string, query = deleteVersion) =>
+  app.inject({ method: 'DELETE', url: '/api/listings/' + sku + query, headers })
+
+it('rejects unauthorized, invalid and stale deletions and preserves confirmed pickup reservations', async () => {
+  await pool.query(`INSERT INTO items(sku,title,created_at,status,event_at,agreed_cents)
+    VALUES ('KEEP-PICKUP','Reserved',$1,'pending','2026-11-13T09:00:00Z',5000)`, [created])
+  const before = await detail('KEEP-PICKUP')
+  expect((await app.inject({ method: 'DELETE', url: '/api/listings/KEEP-PICKUP' + deleteVersion })).statusCode).toBe(403)
+  for (const query of ['', '?revision=1', deleteVersion.replace('=1&', '=0&'), deleteVersion + '&force=true']) {
+    expect((await deleteLocal('KEEP-PICKUP', query)).statusCode).toBe(400)
+  }
+  expect((await deleteLocal('bad')).statusCode).toBe(400)
+  expect((await deleteLocal('KEEP-PICKUP')).statusCode).toBe(409)
+  expect(await detail('KEEP-PICKUP')).toEqual(before)
+  const missing = await deleteLocal('UNKNOWN')
+  expect(missing.statusCode).toBe(404)
+  expect(missing.json()).toEqual({ error: 'missing' })
+})
+
+it('atomically deletes the selected local listing and its related data once, even with a concurrent retry', async () => {
+  await pool.query(`INSERT INTO items(sku,title,status,phase,workflow,created_at,ebay_url)
+    VALUES ('REMOVE-ONE','Camera','active','published','{}',$1,'https://www.ebay.com/itm/123456789012')`, [created])
+  await pool.query(`INSERT INTO item_photos VALUES ('REMOVE-ONE','image','original','preview');
+    INSERT INTO listing_rewrites(id,sku,revision,field,expires_at)
+      VALUES ('40000000-0000-4000-8000-000000000000','REMOVE-ONE',1,'title','2026-11-12');
+    INSERT INTO conversations VALUES ('thread-delete','REMOVE-ONE','Buyer','eBay');
+    INSERT INTO messages(id,conversation_id,sender,body,sent_at)
+      VALUES ('message-delete','thread-delete','buyer','Available?','2026-11-12')`)
+  const original = await detail('REMOVE-ONE')
+  const unrelated = await detail('DEMO-5')
+  const conflict = await deleteLocal('REMOVE-ONE', deleteVersion.replace('=1&', '=2&'))
+  expect(conflict.statusCode).toBe(409)
+  expect(conflict.json()).toEqual({ error: 'conflict' })
+  expect(await detail('REMOVE-ONE')).toEqual(original)
+  const attempts = await Promise.all([deleteLocal('REMOVE-ONE'), deleteLocal('REMOVE-ONE')])
+  expect(attempts.map(r => r.statusCode).sort()).toEqual([204,404])
+  expect(attempts.find(r => r.statusCode === 204)?.body).toBe('')
+  expect((await deleteLocal('REMOVE-ONE')).statusCode).toBe(404)
+  expect((await app.inject('/api/listings/REMOVE-ONE')).statusCode).toBe(404)
+  expect((await app.inject('/api/listings')).json().listings).not.toContainEqual(expect.objectContaining({ sku: 'REMOVE-ONE' }))
+  expect((await pool.query(`SELECT sku FROM item_photos WHERE sku='REMOVE-ONE'
+    UNION ALL SELECT sku FROM listing_rewrites WHERE sku='REMOVE-ONE'
+    UNION ALL SELECT id FROM conversations WHERE item_sku='REMOVE-ONE'
+    UNION ALL SELECT id FROM messages WHERE conversation_id='thread-delete'`)).rows).toEqual([])
+  expect(await detail('DEMO-5')).toEqual(unrelated)
+  await pool.query("INSERT INTO items(sku,title,created_at) VALUES ('REMOVE-ONE','Replacement','2026-11-14')")
+  expect((await deleteLocal('REMOVE-ONE')).statusCode).toBe(409)
+  expect(await detail('REMOVE-ONE')).toMatchObject({ title: 'Replacement', revision: 1 })
+})
+
+it.each(['draft', 'sold', 'removed'])('can delete a local %s listing with its current version', async status => {
+  const sku = 'DELETE-' + status.toUpperCase()
+  await pool.query('INSERT INTO items(sku,title,status,created_at) VALUES ($1,$1,$2,$3)', [sku, status, created])
+  expect((await deleteLocal(sku)).statusCode).toBe(204)
+  expect((await app.inject('/api/items/' + sku)).statusCode).toBe(404)
+})
+
 it('denies unauthorized or invalid edits without changing the item', async () => {
   const original = await detail('DEMO-5')
   expect(original).toMatchObject({ facebookUrl: null, ebayUrl: null })

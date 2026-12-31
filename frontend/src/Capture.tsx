@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, CircularProgress } from '@mui/material'
 import { ArrowLeft, ArrowRight, Camera, Images, X } from 'lucide-react'
-import { draftAiLimitCents, photoPath } from '../../shared/listing'
-import { money, type Details } from './listings'
+import { photoPath } from '../../shared/listing'
+import { sampleProduct } from '../../shared/sampleListings'
+import type { Details } from './listings'
 import './pipeline.css'
 
 type Selection = { file: File; url: string }
@@ -14,10 +15,15 @@ async function digest(file: File) {
   return Array.from(new Uint8Array(bytes), (n) => n.toString(16).padStart(2, '0')).join('')
 }
 
-async function send(sku: string, id: string, file: File) {
+class UnreadablePhoto extends Error {}
+
+async function send(sku: string, id: string, file: File, position: number) {
   const result = await fetch(photoPath(sku, id), {
     method: 'PUT', headers: { ...headers, 'Content-Type': 'application/octet-stream' }, body: file,
   })
+  if (result.status === 400 && (await result.json())?.error === 'Invalid image or dimensions') {
+    throw new UnreadablePhoto(`Photo ${position} could not be processed. Try a JPEG copy up to 10,000 pixels per side.`)
+  }
   if (!result.ok) throw new Error('Upload failed')
 }
 
@@ -71,9 +77,9 @@ export function Capture({ children, done, openai, comps }: Props) {
   async function sample() {
     setBusy(true)
     try {
-      const response = await fetch('/products/headphones.jpg')
+      const response = await fetch('/products/' + sampleProduct.image)
       if (!response.ok) throw new Error('Sample missing')
-      add([new File([await response.blob()], 'headphones.jpg', { type: 'image/jpeg' })])
+      add([new File([await response.blob()], sampleProduct.image, { type: 'image/jpeg' })])
     } catch {
       setError('Sample unavailable. Try again or select a local example.')
     } finally {
@@ -115,7 +121,7 @@ export function Capture({ children, done, openai, comps }: Props) {
       if (!response.ok) throw new Error('Capture unavailable')
       const { sku } = await response.json()
       for (let i = count; i < files.length; i++) {
-        await send(sku, photos[i], files[i].file)
+        await send(sku, photos[i], files[i].file, i + 1)
         setCount(i + 1)
       }
       if (another) {
@@ -126,8 +132,9 @@ export function Capture({ children, done, openai, comps }: Props) {
         setSuccess(true)
       }
       done(another)
-    } catch {
-      setError('Upload interrupted. Check the files and connection, then retry. Saved photos stay in Drafts.')
+    } catch (error) {
+      setError(error instanceof UnreadablePhoto ? error.message :
+        'Upload interrupted. Check the files and connection, then retry. Saved photos stay in Drafts.')
     } finally {
       setBusy(false)
     }
@@ -137,12 +144,6 @@ export function Capture({ children, done, openai, comps }: Props) {
     <>
       <div className="capture">
         <p>Choose photos of one item. The first photo is the cover.</p>
-        {openai && <Alert severity="info">
-          OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
-          Image analysis and rewrites share an estimated limit of {money(draftAiLimitCents)} per draft. {comps
-            ? 'Pricing uses CompsAPI sales cached for seven days. If fewer than three sales qualify, we broaden the search. Up to three requests send only product terms. Local Qwen3 compares sold titles with the proposed listing when available.'
-            : 'Automatic pricing is off. Enter your asking price during review.'} Shipping rates are simulated.
-        </Alert>}
         <div className="pickers">
           <label><Camera size={22} />Take photos
             <input type="file" accept={types} capture="environment" onChange={(e) => pick(e.currentTarget)} disabled={busy} />
@@ -215,13 +216,14 @@ export function Resume({ item, reload }: { item: Details; reload: () => void }) 
       for (const file of files) {
         const id = await digest(file)
         if (!remaining.includes(id)) continue
-        await send(item.sku, id, file)
+        await send(item.sku, id, file, item.workflow!.photos.indexOf(id) + 1)
         matched = true
       }
       if (matched) reload()
       else setMessage('Choose the missing original photos for this item.')
-    } catch {
-      setMessage('Upload interrupted. Retry with the original files.')
+    } catch (error) {
+      setMessage(error instanceof UnreadablePhoto ? error.message + ' Start a new listing to use a different file.' :
+        'Upload interrupted. Retry with the original files.')
     } finally {
       setBusy(false)
     }

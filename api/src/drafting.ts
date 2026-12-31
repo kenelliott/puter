@@ -3,41 +3,34 @@ import { readAnalysis, type visionRequest } from './vision.ts'
 import type { Analysis, Comparable, Review, Workflow } from '../../shared/listing.ts'
 import { fingerprint } from './photos.ts'
 import { suggestedAgentDescription, suggestedCopy } from '../../shared/listing.ts'
-import { sampleListings } from '../../shared/sampleListings.ts'
+import { demoProducts } from './demo-products.ts'
 
-const example = (name: string) => fingerprint(readFileSync('fixtures/' + name + '.jpg'))
-const headphones = example('headphones')
-const camera = example('camera')
+const fixtures = demoProducts.map(product => ({
+  product, digest: fingerprint(readFileSync('fixtures/' + product.image)),
+}))
 
 /** The fake recognizes only repository fixtures. Its identifiers never enter the request. */
 export function identify(ids: string[], request: ReturnType<typeof visionRequest>): Analysis {
   if (request.input[0].content.length !== ids.length + 1) throw new Error('Incomplete image set')
-  const mixed = ids.includes(headphones) && ids.includes(camera)
-  const known = !mixed && ids.includes(headphones)
-  const ambiguous = !mixed && ids.includes(camera)
+  const matches = fixtures.filter(example => ids.includes(example.digest))
+  const mixed = matches.length > 1
+  const sample = mixed ? undefined : matches[0]
+  const product = sample?.product
   const question = mixed ? 'Multiple products detected. Start a separate capture for each item.'
-    : ambiguous ? 'Is this the X-T30 or X-T30 II? Check the model label.'
-    : 'What is the product and model? Enter a name or confirm that the model is unknown.'
+    : product?.question ?? (product?.model ? '' : 'What is the product and model? Enter a name or confirm that the model is unknown.')
   const answer = {
     multiple: mixed,
-    brand: known ? 'Sony' : ambiguous ? 'Fujifilm' : '',
-    model: known ? 'WH-1000XM5' : '',
-    category: known ? 'Headphones' : ambiguous ? 'Camera' : '',
+    brand: product?.brand ?? '',
+    model: product?.model ?? '',
+    category: product?.category ?? '',
     accessories: '',
-    observation: known ? 'Black over-ear headphones.' : ambiguous ? 'Silver top and textured black body.' : '',
-    question: known ? '' : question,
-    confidence: known ? 'high' : 'low',
-    evidence: known ? [{ photo: ids.indexOf(headphones) + 1, detail: 'Black over-ear headphones with a padded headband.' }] : [],
+    observation: product?.observation ?? '',
+    question,
+    confidence: product?.model ? 'high' : 'low',
+    evidence: sample && product?.evidence ? [{ photo: ids.indexOf(sample.digest) + 1, detail: product.evidence }] : [],
     draft: {
-      title: '',
-      description: known
-        ? 'I’m selling a pair of Sony WH-1000XM5 headphones in black. They fit over the ears and have a padded headband.'
-        : ambiguous ? 'This Fujifilm camera has a silver top and a textured black body.' : '',
-      condition: '', defects: '',
-      agentDescription: known
-        ? 'The sample specification lists up to 30 hours of battery life. Actual battery life is untested. ' +
-          'Confirm whether a carrying case is included before promising it to a buyer.'
-        : '',
+      title: '', description: product?.description ?? '', condition: '', defects: '',
+      agentDescription: product?.agentDescription ?? '',
     },
   }
   return readAnalysis({
@@ -47,7 +40,8 @@ export function identify(ids: string[], request: ReturnType<typeof visionRequest
 }
 
 export function research(product: Pick<Analysis, 'brand' | 'model' | 'category'>): Comparable[] {
-  return product.model === 'WH-1000XM5' ? sampleListings : []
+  return demoProducts.find(example => example.brand === product.brand && example.model === product.model &&
+    example.category === product.category)?.sales ?? []
 }
 
 // Require a complete identifier in a single photo citation. A prefix such as AB12 must not match AB123.
@@ -121,8 +115,9 @@ export function generate(work: Workflow, analysis: Analysis): Review {
   review.condition = analysis.draft?.condition ?? ''
   review.defects = analysis.draft?.defects ?? ''
   review.agentDescription = suggestedAgentDescription(analysis)
-  if (!work.visionRuns?.length && analysis.model === 'WH-1000XM5') {
-    review.parcel = { length: 12, width: 10, height: 5, weightOz: 32, confirmed: false }
+  if (!work.openai && !work.visionRuns?.length && !analysis.multiple) {
+    const sample = fixtures.find(example => work.photos.includes(example.digest))
+    if (sample?.product.parcel) review.parcel = { ...sample.product.parcel }
   }
   return { ...review, ...suggestedCopy(analysis, review, work.notes) }
 }

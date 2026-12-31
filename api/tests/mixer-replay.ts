@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { compareMixer } from '../src/evaluation.ts'
+import { compareMixer } from './evaluation.ts'
 import { visionSettings, type Transport } from '../src/openai.ts'
 
 // Expected positions are independent of the evaluator's plan. Check both serialized requests.

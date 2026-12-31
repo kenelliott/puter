@@ -142,7 +142,7 @@ export async function recoverCachedPrices(pool: Pool, today: string) {
       AND workflow #>> '{analysis,model}' <> ''
       AND jsonb_typeof(workflow -> 'research')='array'
       AND ((asking_cents IS NULL AND NOT (workflow -> 'marketSearch' ? 'cachedPages'))
-        OR (asking_cents IS NOT NULL AND workflow #>> '{analysis,category}' ILIKE '%mixer%'))`)
+        OR (asking_cents IS NOT NULL AND NOT jsonb_path_exists(workflow, '$.research[*].rating')))`)
   for (const { sku, revision, workflow } of rows) {
     if (!workflow.analysis || workflow.webPricing) continue
     const product = productTerms(workflow.analysis)

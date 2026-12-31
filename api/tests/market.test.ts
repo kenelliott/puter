@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { productTerms } from '../src/market.ts'
+import { conflictingVariant, matchesVariant, productTerms, saleSubject } from '../src/market.ts'
 import { pricing, saleBreakdown, type Comparable } from '../../shared/listing.ts'
 
 const product = { brand: 'TestCo', model: 'XM5', category: 'Stand mixer', specs: ['5 QT','325 W','tilt-head'] }
@@ -16,6 +16,22 @@ it('searches with public identifiers and normalized specs, discarding private fi
   expect(productTerms({ ...identity, category: 'Unknown' })).toBeNull()
   expect(productTerms({ ...identity, multiple: true })).toBeNull()
   expect(productTerms({ ...identity, model: 'serial 1234567890' })?.model).toBe('')
+})
+
+it('uses labeled design evidence across categories and ignores incidental hyphens', () => {
+  const result = productTerms({ ...identity, category: 'Tent', evidence: [
+    { photo: 1, detail: 'Variant: double wall. Separate layers are visible.' },
+    { photo: 2, detail: 'Close-up of the water-resistant fabric.' },
+  ] })!
+  expect(result.specs).toEqual(['double wall'])
+  expect(matchesVariant(result.specs, 'TestCo double-wall tent')).toBe(true)
+  expect(matchesVariant(result.specs, 'TestCo single wall tent')).toBe(false)
+  const target = { ...result, variant: 'double-wall' }
+  expect(conflictingVariant('TestCo AB100 single-wall tent', target)).toBe(true)
+  expect(conflictingVariant('TestCo AB100 dark blue tent', target)).toBe(false)
+  expect(conflictingVariant('TestCo tent', target)).toBe(false)
+  expect(saleSubject('Sander', 'TestCo sanding disc AB100 orbital sander')).toBeNull()
+  expect(saleSubject('Drill', 'TestCo 120 W drill with bits')).toContain('drill')
 })
 
 function samples(values: number[]): Comparable[] {

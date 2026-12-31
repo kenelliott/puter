@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Pool } from 'pg'
 import { cachedPage, readCachedPage, type SoldPage } from './comps-cache.ts'
 import { distinctSales, minimumLiveSales, saleBreakdown, type Comparable, type Workflow } from '../../shared/listing.ts'
-import { conflictingModel, hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, saleSubject, type Product } from './market.ts'
+import { conflictingModel, conflictingVariant, hasSpecification, incompatible, includesModel, listingUrl, matchesVariant, modelFamily, saleSubject, type Product } from './market.ts'
 import type { saleScorer } from './sale-scoring.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
@@ -82,19 +82,18 @@ function searchPlan(product: Product) {
   if (family) queries.set('Family', product.brand + ' ' + family.name)
   queries.set('Similar', [product.brand, product.category, spec].filter(Boolean).join(' '))
   const brand = product.brand.replace(/([a-z])([A-Z])/g, '$1 $2')
-  const checks = product.mechanism ? [...product.specs, product.mechanism] : product.specs
-  return { product, family, spec, queries, brand, checks }
+  return { product, family, spec, queries, brand }
 }
 
-function matchTitle(source: string, plan: ReturnType<typeof searchPlan>, scope: Scope): Scope | null {
+function matchTitle(source: string, plan: ReturnType<typeof searchPlan>, scope: Scope, allowAmbiguous = false): Scope | null {
   const { product, family, spec } = plan
-  const title = saleSubject(product.category, source)
-  if (!title || !includesModel(title, plan.brand) || incompatible(plan.checks, source)
+  const title = saleSubject(product.category, source, allowAmbiguous)
+  if (!title || !includesModel(title, plan.brand) || incompatible(product.specs, source) || conflictingVariant(title, product)
     || conflictingModel(title, product.model)) return null
 
   // A broad page can still contain an exact sale. Classify by the title, not the query.
   if (product.model && includesModel(title, product.model)) return 'Exact'
-  if (scope === 'Exact' || !matchesMechanism(product.specs, title)) return null
+  if (scope === 'Exact' || !matchesVariant(product.specs, title)) return null
   if (family?.matches.test(title)) return 'Family'
   if (scope !== 'Similar' || !includesModel(title, product.category)) return null
   if (spec && !hasSpecification(title, spec)) return null
@@ -102,10 +101,10 @@ function matchTitle(source: string, plan: ReturnType<typeof searchPlan>, scope: 
 }
 
 function comparable(row: SoldPage['items'][number], plan: ReturnType<typeof searchPlan>, scope: Scope,
-  today: string): Comparable | null {
+  today: string, allowAmbiguous: boolean): Comparable | null {
   const { url, date, title, price, shipping } = row
   if (date > today || Date.parse(today) - Date.parse(date) > days * 86400000) return null
-  const match = matchTitle(title, plan, scope)
+  const match = matchTitle(title, plan, scope, allowAmbiguous)
   return match && { source: title, url, price, date, shipping, kind: 'Sold', condition: 'Used', match }
 }
 
@@ -137,11 +136,15 @@ async function collect(product: Product, today: string, marketSearch: Search,
       }
       marketSearch.returned = (marketSearch.returned ?? 0) + result.page.returned
       for (const item of result.page.items) {
-        const match = comparable(item, plan, scope, today)
+        const match = comparable(item, plan, scope, today, !!score)
         if (match && (!cacheOnly || match.match !== 'Similar')) research.push(match)
       }
       research = distinctSales(research)
-      await score?.(research)
+      if (score) {
+        await score(research)
+        // If the local model timed out or exhausted its budget, keep only unambiguous rule matches.
+        research = research.filter(row => row.rating?.method === 'Qwen3' || saleSubject(product.category, row.source))
+      }
       marketSearch.status = 'complete'
       if (saleBreakdown(research).used.length >= minimumLiveSales) {
         if (!score || scope !== 'Family') break

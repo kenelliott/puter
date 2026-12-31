@@ -1,6 +1,21 @@
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import { cents, fields } from './inventory.ts'
+import { cents, deleteQuery, fields } from './inventory.ts'
+
+// A seller may reuse a SKU. The creation time prevents a delayed retry from
+// deleting a replacement listing that also starts at revision one.
+export const listingDeletion = deleteQuery.extend({ createdAt: z.iso.datetime({ precision: 3 }) })
+
+/** Delete the local listing and its dependent records together. Never release a pending pickup here. */
+export async function deleteListing(pool: Pool, sku: string, expected: z.infer<typeof listingDeletion>) {
+  const deleted = await pool.query(
+    `DELETE FROM items WHERE sku=$1 AND revision=$2 AND created_at=$3 AND status <> 'pending'`,
+    [sku, expected.revision, expected.createdAt],
+  )
+  if (deleted.rowCount) return 'ok'
+  const current = await pool.query('SELECT 1 FROM items WHERE sku=$1', [sku])
+  return current.rowCount ? 'conflict' : 'missing'
+}
 
 // Accept direct item links, never arbitrary redirects or credential-bearing URLs.
 // Remove tracking parameters without fetching anything from the marketplace.

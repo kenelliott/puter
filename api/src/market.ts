@@ -1,18 +1,25 @@
 import type { Analysis } from '../../shared/listing.ts'
 
-export type Product = { brand: string; category: string; model: string; specs: string[]; mechanism?: string }
+export type Product = { brand: string; category: string; model: string; specs: string[]; variant?: string }
 const label = /^[\p{L}\d][\p{L}\d &+'-]{0,49}$/u
 const safe = (text: string) => label.test(text) && !/\d{7}|\b(serial|unknown|unsure|unidentified)\b/i.test(text)
-const units = /\b(?:\d{1,4}(?:\.\d)?[ -]?(?:qt|quarts?|watts?|w|gb|tb|inch|mm|oz|ml|liters?)|tilt[ -]head|bowl[ -]lift)\b/gi
+const units = /\b\d{1,4}(?:\.\d)?[ -]?(?:qt|quarts?|watts?|w|gb|tb|inch|mm|oz|ml|liters?)\b/gi
+const compound = /\b[a-z]{3,}-[a-z]{3,}\b/i
 
 /** Extract public search terms locally. Never serialize the analysis, notes or photo captions. */
 export function productTerms({ brand, category, multiple, confidence, model, evidence, draft }: Analysis): Product | null {
   if (multiple || !safe(brand) || !safe(category)) return null
-  const specs = [...new Set(evidence?.flatMap(({ detail }) => detail.match(units) ?? []))].slice(0, 5)
+  const specs = [...new Set(evidence?.flatMap(({ detail }) => {
+    const numbers = detail.match(units) ?? []
+    // Older evidence sometimes ends a list of ratings with a compound design term.
+    // Do not interpret every hyphenated phrase in a photo caption as a required feature.
+    const variant = /^variant:\s*([a-z]+(?:[ -][a-z]+){0,2})(?:[.;]|$)/i.exec(detail)?.[1]
+      ?? (numbers.length ? /\b([a-z]{3,}-[a-z]{3,})\.?$/i.exec(detail)?.[1] : undefined)
+    return variant ? [...numbers, variant] : numbers
+  }))].slice(0, 5)
   const exact = confidence === 'high' && safe(model) ? model : ''
-  // Proposed copy can rule out an explicit conflict without requiring the term in every title.
-  const mechanism = draft?.title.match(/\b(?:tilt[ -]head|bowl[ -]lift)\b/i)?.[0]
-  return { brand, category, model: exact, specs, ...(mechanism && { mechanism }) }
+  const variant = draft?.title.match(compound)?.[0]
+  return { brand, category, model: exact, specs, ...(variant && { variant }) }
 }
 
 export function listingUrl(raw: string) {
@@ -22,45 +29,80 @@ export function listingUrl(raw: string) {
 
 function feature(value: string) {
   const key = value.toLowerCase().replace(/[ -]/g, '').replace(/quarts?$/, 'qt').replace(/watts?$/, 'w')
-  return { key, unit: /^(tilthead|bowllift)$/.test(key) ? 'mechanism' : key.replace(/^[\d.]+/, '') }
+  return { key, unit: key.replace(/^[\d.]+/, '') }
 }
 
 export function hasSpecification(title: string, spec: string) {
+  if (!/\d/.test(spec)) return !!includesModel(title, spec)
   const expected = feature(spec).key
   return (title.match(units) ?? []).some((term) => feature(term).key === expected)
 }
 
 export function incompatible(specs: string[], title: string) {
   const available = (title.match(units) ?? []).map(feature)
-  return specs.map(feature).some(({ unit, key }) =>
+  return specs.filter(spec => /\d/.test(spec)).map(feature).some(({ unit, key }) =>
     available.some((entry) => entry.unit === unit) && !available.some((entry) => entry.key === key))
 }
 
-/** With no exact model, require positive evidence of a known mechanism in the sold title. */
-export function matchesMechanism(specs: string[], title: string) {
-  return specs.filter((spec) => feature(spec).unit === 'mechanism').every((spec) => hasSpecification(title, spec))
+/** A non-exact match must mention the distinguishing design identified in the photo evidence. */
+export function matchesVariant(specs: string[], title: string) {
+  return specs.filter(spec => !/\d/.test(spec)).every(spec => hasSpecification(title, spec))
 }
 
-const mixerPart = /\b(?:bowls?(?![ -]?lift\b)|beaters?|whisks?|whips?|hooks?|shields?|attachments?|accessor(?:y|ies)|covers?|bases?|housings?|gears?|cords?|mixer motor|motor assembly|speed control board)\b/i
-const includedExtras = /\bwith\b|\bw\s*\/|\s\+|(?:,|\bw)\s+(?=(?:bowl(?![ -]?lift)|attachment|whisk|beater|case|cable))/i
-const accessoryPart = /\b(case|cover|charger|adapter|cable|strap|manual|battery|accessory|bag|ear[ -]?pads?|ear[ -]?cups?|ear cushions?|headband|hinges?)\b(?=\s*(?:$|for\b|[.,!-]))/i
+const extras = /\bwith\b|\bw\s*\/|\s\+|(?<!\d)\sw\s+|,\s+/i
+const word = /[\p{L}\d]+/gu
+const singular = (value: string) => value.toLowerCase().replace(/([^s])s$/, '$1')
 
-/** A model on a compatible bowl identifies the mixer it fits, not the item sold.
- * Match identity on the main product, before any list of included accessories. */
-export function saleSubject(category: string, title: string) {
-  if (/\b(?:empty box|box only|packaging only|missing motor)\b/i.test(title)) return null
-  const [subject] = title.split(includedExtras, 1)
-  const accessory = accessoryPart.exec(subject)
-  if (accessory && !includesModel(category, accessory[1])) return null
-  if (!/^(?:mixers?|.*\b(?:stand|food|kitchen|tilt[ -]?head|bowl[ -]?lift)[ -]+mixers?)$/i.test(category)) return title
-  if (!/\bmixers?\b/i.test(subject) || mixerPart.test(subject) || /\b(?:knobs?|decals?|stickers?)\b/i.test(subject)) return null
+// Sellers append model codes, measurements, colors and condition notes after
+// the product name. An unexplained noun there may instead name a component.
+const annotation = /^(?:in|model|no|series|size|feet|inches|new|used|tested|working|works|excellent|great|good|refurbished|mint|read|see|free)$/i
+const color = /\b(?:black|white|gray|grey|silver|gold|red|orange|yellow|green|blue|purple|pink|brown|beige|metallic)\b/i
+
+/** Identify the primary item using the seller's category, independently of the brand and model.
+ * A compatibility reference or an included extra cannot establish what was sold. */
+export function saleSubject(category: string, title: string, allowAmbiguous = false) {
+  if (/\b(?:empty box|box only|packaging only|missing)\b/i.test(title)) return null
+  const [subject] = title.split(extras, 1)
+  const [primary] = subject.split(/\bfor\b/i, 1)
+  const head = category.match(word)?.at(-1)
+  if (!head) return null
+  const tokens = [...primary.matchAll(word)]
+  const words = tokens.map(token => token[0])
+  const index = words.findLastIndex(token => singular(token) === singular(head))
+  if (index < 0) return null
+  const after = words.slice(index + 1)
+  const code = /^[A-Z]{1,3} \d/.test(after.slice(0, 2).join(' '))
+  if (after.length && !code && !/\d/.test(after[0]) && !annotation.test(after[0]) &&
+      !color.test(after.slice(0, 3).join(' '))) {
+    // Detached labels and compound modifiers can describe a variant or
+    // name a part. Let the local judge resolve those ambiguities.
+    const suffix = primary.slice(tokens[index].index + words[index].length)
+    const detached = /^\s+[-–—]\s+/.test(suffix)
+    const descriptive = suffix.match(units) && /\b[a-z]+\d/i.test(suffix)
+    const shortModifier = after.length <= 3 && compound.test(suffix)
+    if (!allowAmbiguous || !(detached || descriptive || shortModifier)) return null
+  }
+
+  // A gerund followed by another noun can name a separate item made for
+  // the same activity (e.g. a sanding disc sold under a sander's model).
+  const stem = singular(head).replace(/er$/, '')
+  if (stem.length >= 3 && words.some((token, i) => i + 1 !== index && i + 1 < words.length &&
+    token.toLowerCase() === stem + 'ing')) return null
   return subject
 }
 
 export function includesModel(title: string, model: string) {
-  // Match WH-1000XM5 across spacing differences without accepting WH-1000XM50.
+  // Ignore spacing differences but keep complete token boundaries.
   const parts = model.toLowerCase().match(/[\p{L}\d]+/gu)
   return parts && new RegExp('(?:^|[^\\p{L}\\d])' + parts.join('[ -]*') + '(?![\\p{L}\\d])', 'u').test(title.toLowerCase())
+}
+
+/** Omitted design details are fine. A competing modifier in the same position is ambiguous. */
+export function conflictingVariant(title: string, product: Product) {
+  if (!product.variant || includesModel(title, product.variant)) return false
+  const beforeType = title.toLowerCase().split(product.category.toLowerCase())[0]
+  const modifier = /\b[a-z]+\d+[a-z\d]*\s+([a-z]{3,}[ -][a-z]{3,})\s+$/i.exec(beforeType)
+  return beforeType.length < title.length && !!modifier && !color.test(modifier[1])
 }
 
 // Only shorten a trailing letter variant. Keep every digit and never infer a

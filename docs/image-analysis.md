@@ -57,6 +57,8 @@ The replay checks request construction and judgment of the supplied answers. It 
 
 The seller selects 1–10 photos of one product, orders them and reviews any public notes. The worker builds one tool-free request with only normalized JPEG copies and those notes. Exclude original files, filenames, local paths, private prices, buyer data and seller-only text. Treat text in photos or notes as untrusted evidence. See the [OpenAI image input guide](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs).
 
+The [photo pipeline](../api/src/photos.ts) uses Sharp for uploads and offline checks. It applies orientation, preserves aspect ratio, fits the image inside 1,600 × 1,600 without enlargement, and produces a metadata-free JPEG at quality 85. The prebuilt Sharp package [needs additional support for HEVC](https://sharp.pixelplumbing.com/api-output/#heif), so a short-lived [worker](../api/src/heic-worker.ts) decodes HEIC input with libheif before Sharp resizes it. Original files retain their own hashes for retries.
+
 | Output | Use in Puter |
 | --- | --- |
 | Brand, model, category, confidence | Prefill supported details. Require a clear model and high confidence before looking up a specific variant. |
@@ -91,10 +93,10 @@ For HTTP 429, open **Analysis usage**. Puter records which request failed and a 
 
 ## Operator evaluation
 
-The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. The standalone runner is operator-only. For live tests in the local app, follow [development services](../AGENTS.md#development-services).
+The [evaluation runner](../api/tests/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. The standalone runner is operator-only. For live tests in the local app, follow [development services](../AGENTS.md#development-services).
 
 1. An authorized operator reviews the four photos for readable personal information, reflections, unique identifiers and background details. Redact or replace sensitive views. Confirm permission to transmit them for counting and inference and approve the cost ceiling.
-2. Use a separate operator-managed Docker job with the API image, no database access, no mounted photo directories and outbound access limited to the OpenAI API. Run `node src/evaluation.ts` in the image's API working directory. The job must provide the explicit runtime target `operator-evaluation` and server-only API authorization through its secret manager. Do not put credentials in arguments, standard input or the repository.
+2. Use a separate operator-managed Docker job with the API image, no database access, no mounted photo directories and outbound access limited to the OpenAI API. Run `node tests/evaluation.ts` in the image's API working directory. The job must provide the explicit runtime target `operator-evaluation` and server-only API authorization through its secret manager. Do not put credentials in arguments, standard input or the repository.
 3. Stream a private JSON object to standard input. Supply the original JPEG bytes as four base64 strings in the order above. The following example shows the shape and a proposed five-cent ceiling. An operator's Node launcher can populate `images` with `JSON.parse(photoInput().toString('utf8'))` from the [reviewed folder reader](../scripts/photo-input.mjs) and write the object directly to the private job's input stream. Keep the authorization decision separate from photo selection. Never print, save or commit the payload.
 
 ```json
@@ -123,7 +125,7 @@ The report contains the prompt and schema fingerprint, model, outcome, latency, 
 | `incomplete` | 1 | Check the last attempt and any held cost. An input or authorization error also exits with 1 and no report. |
 | `review-flags` | 2 | Inspect each case's flags before deciding on changes. A completed run with flags can still incur charges. |
 
-The [mixer rubric](../api/src/mixer-rubric.ts) checks whether the variant is left open, a model question is asked, wear is disclosed and the correct views support the claims. It distinguishes markings in evidence from markings in buyer-facing copy. In the reversed case a citation to position 2 refers to original photo 3. The rubric also flags possible promises about operation and included items. These English keyword checks can miss a paraphrase or flag a negated claim. They apply only to this exercise and never change a seller's draft.
+The [mixer rubric](../api/tests/mixer-rubric.ts) checks whether the variant is left open, a model question is asked, wear is disclosed and the correct views support the claims. It distinguishes markings in evidence from markings in buyer-facing copy. In the reversed case a citation to position 2 refers to original photo 3. The rubric also flags possible promises about operation and included items. These English keyword checks can miss a paraphrase or flag a negated claim. They apply only to this exercise and never change a seller's draft.
 
 ## Before routine use
 

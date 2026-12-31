@@ -1,9 +1,9 @@
 import { json } from 'node:stream/consumers'
 import { z } from 'zod'
-import { analyze, authenticatedTransport, committedCents, visionSettings, type Provider, type Transport } from './openai.ts'
+import { analyze, authenticatedTransport, committedCents, visionSettings, type Provider, type Transport } from '../src/openai.ts'
 import { inspectMixer } from './mixer-rubric.ts'
-import { prepareCopies } from './photos.ts'
-import { visionRequest } from './vision.ts'
+import { prepareCopies } from '../src/photos.ts'
+import { visionRequest } from '../src/vision.ts'
 import type { VisionRun } from '../../shared/listing.ts'
 
 const evaluation = z.strictObject({

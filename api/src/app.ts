@@ -3,7 +3,7 @@ import type { Pool } from 'pg'
 import { ZodError } from 'zod'
 import { client } from './database.ts'
 import { createBody, deleteQuery, inventory, params, replaceBody } from './inventory.ts'
-import { listingEdit, saveListing, withChannels } from './listing.ts'
+import { deleteListing, listingDeletion, listingEdit, saveListing, withChannels } from './listing.ts'
 import { demoPublisher, registerCaptures } from './captures.ts'
 import { registerEvents } from './events.ts'
 
@@ -74,6 +74,13 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
     if (result === 'ok') return reply.code(204).send()
     const status = result === 'missing' ? 404 : result === 'invalid' ? 400 : 409
     return reply.code(status).send({ error: result })
+  })
+
+  app.delete('/api/listings/:sku', async (request, reply) => {
+    const { sku } = params.parse(request.params)
+    const result = await deleteListing(pool, sku, listingDeletion.parse(request.query))
+    if (result === 'ok') return reply.code(204).send()
+    return reply.code(result === 'missing' ? 404 : 409).send({ error: result })
   })
 
   app.get('/api/items', async () => ({ items: await items.list() }))

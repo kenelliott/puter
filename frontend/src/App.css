@@ -466,9 +466,18 @@ main.wrap {
   margin: 2px 0;
   color: var(--secondary);
 }
+.heading .dialog-heading {
+  margin-right: auto;
+}
 .heading .edit-action {
-  margin-left: auto;
-  margin-right: 8px;
+  gap: 6px;
+  min-width: 40px;
+  min-height: 40px;
+}
+@media (max-width: 460px) {
+  .heading .edit-action span {
+    display: none;
+  }
 }
 .description {
   white-space: pre-wrap;

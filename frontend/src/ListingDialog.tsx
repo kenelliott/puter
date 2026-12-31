@@ -4,12 +4,14 @@ import {
   Button,
   CircularProgress,
   Dialog,
+  DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   IconButton,
   TextField,
 } from '@mui/material'
-import { ExternalLink, Link2, MessageSquare, Pencil, Plus, X } from 'lucide-react'
+import { ExternalLink, Link2, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { date, money, phaseNames, processing, useResource, type Channel, type Details } from './listings'
 import { EditListing } from './EditListing'
 import { Capture, Resume } from './Capture'
@@ -19,19 +21,72 @@ const Gallery = lazy(async () => ({ default: (await import('./ReviewListing')).G
 
 type Close = { close: () => void }
 
-function Heading({ title, close, edit }: Close & { title: string; edit?: () => void }) {
+function Heading({ title, close, edit, remove }: Close & { title: string; edit?: () => void; remove?: () => void }) {
   return (
     <DialogTitle className="heading">
-      {title}
+      <span className="dialog-heading">{title}</span>
       {edit && (
-        <Button className="edit-action" startIcon={<Pencil size={16} />} onClick={edit}>
-          Edit listing
+        <Button className="edit-action" aria-label="Edit listing" onClick={edit}>
+          <Pencil size={16} /><span>Edit listing</span>
         </Button>
+      )}
+      {remove && (
+        <IconButton aria-label="Delete listing" title="Delete listing" color="error" onClick={remove}>
+          <Trash2 size={19} />
+        </IconButton>
       )}
       <IconButton aria-label="Close" onClick={close}>
         <X size={20} />
       </IconButton>
     </DialogTitle>
+  )
+}
+
+function DeleteListing({ item, cancel, deleted }: { item: Details; cancel: () => void; deleted: () => void }) {
+  const [state, setState] = useState<'ready' | 'deleting' | 'changed' | 'error'>('ready')
+  const busy = state === 'deleting'
+
+  async function confirm() {
+    setState('deleting')
+    const version = new URLSearchParams({ revision: String(item.revision), createdAt: item.createdAt })
+    try {
+      const response = await fetch('/api/listings/' + encodeURIComponent(item.sku) + '?' + version, {
+        method: 'DELETE', headers: { 'X-Puter-Client': 'local' },
+      })
+      // A retry after a lost response may find the listing already gone.
+      if (response.status === 204 || response.status === 404) deleted()
+      else setState(response.status === 409 ? 'changed' : 'error')
+    } catch {
+      setState('error')
+    }
+  }
+
+  return (
+    <Dialog open fullWidth maxWidth="xs" aria-labelledby="delete-title" aria-describedby="delete-impact"
+      onClose={busy ? undefined : cancel}>
+      <DialogTitle id="delete-title">Delete listing?</DialogTitle>
+      <DialogContent>
+        <DialogContentText id="delete-impact" sx={{ overflowWrap: 'anywhere' }}>
+          This permanently deletes <strong>{item.title}</strong> ({item.sku}) from Puter, including its photos,
+          notes and buyer conversations. {item.status === 'sold' && 'The sale will also disappear from Sales. '}
+          This cannot be undone.
+        </DialogContentText>
+        {processing(item.phase) && <DialogContentText sx={{ mt: 1 }}>Requests already sent may still finish.</DialogContentText>}
+        <DialogContentText sx={{ mt: 1 }}>Any eBay or Facebook Marketplace posts will stay live.</DialogContentText>
+        {state === 'changed' && <Alert severity="warning" sx={{ mt: 2 }}>
+          This listing changed. Close and reopen it to review the latest version before deleting.
+        </Alert>}
+        {state === 'error' && <Alert severity="error" sx={{ mt: 2 }}>
+          Unable to confirm deletion. Check your connection and try again.
+        </Alert>}
+      </DialogContent>
+      <DialogActions sx={{ px: 3, pb: 2 }}>
+        <Button autoFocus disabled={busy} onClick={cancel}>Cancel</Button>
+        <Button variant="contained" color="error" disableElevation disabled={busy || state === 'changed'} onClick={confirm}>
+          {busy ? 'Deleting…' : 'Delete permanently'}
+        </Button>
+      </DialogActions>
+    </Dialog>
   )
 }
 
@@ -62,10 +117,15 @@ function MarketplaceLinks({ item, add }: { item: Details; add: (channel: Channel
 
 export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
   const [editing, setEditing] = useState<Channel | 'details' | null>(null)
-  // Keep the original revision while editing so a concurrent save still conflicts.
+  // Hold the version the seller chose even if a socket refresh changes the underlying listing.
+  const [deleting, setDeleting] = useState<Details>()
   const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku), sku,
     (current) => !editing && (!current.workflow || current.phase === 'published' ||
       current.phase === 'uploading' || processing(current.phase)))
+  const remove = item && item !== 'error' && item.status !== 'pending' ? () => setDeleting(item) : undefined
+  const confirmation = deleting && (
+    <DeleteListing item={deleting} cancel={() => setDeleting(undefined)} deleted={() => { close(); saved() }} />
+  )
   function reload() {
     setEditing(null)
     refresh()
@@ -74,7 +134,8 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
   if (item && item !== 'error' && item.workflow && item.phase && item.phase !== 'published') {
     return (
       <Dialog open onClose={close} fullWidth maxWidth="sm" aria-label="Review listing">
-        <Heading title="Review listing" close={close} />
+        <Heading title="Review listing" close={close} remove={remove} />
+        {confirmation}
         <DialogContent>
           {item.phase === 'uploading' ? <Resume item={item} reload={reload} /> :
             processing(item.phase) ? <p role="status">{phaseNames[item.phase]} · Photos saved. You can close this window.</p> :
@@ -99,7 +160,9 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
         title="Listing details"
         close={close}
         edit={item && item !== 'error' ? () => setEditing('details') : undefined}
+        remove={remove}
       />
+      {confirmation}
       <DialogContent>
         {!item ? (
           <CircularProgress />
@@ -137,6 +200,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
                 </strong>
               )}
               {item.notes && <span>{item.notes}</span>}
+              {item.status === 'pending' && <span>Resolve the pickup in Edit listing before deleting this listing.</span>}
             </div>
             <h3>
               <MessageSquare size={18} /> Buyer conversations

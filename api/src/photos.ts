@@ -1,5 +1,6 @@
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
+import sharp from 'sharp'
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { z } from 'zod'
@@ -9,30 +10,58 @@ import { photoPath, type Workflow } from '../../shared/listing.ts'
 export const digest = z.string().regex(/^[a-f0-9]{64}$/)
 export const fingerprint = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 const photoParams = params.extend({ digest })
+sharp.concurrency(2)
 
 // Select a decoder from a small allowlist, never a user-provided filename or URL.
 function format(data: Buffer) {
   if (data.subarray(0, 3).toString('hex') === 'ffd8ff') return 'jpeg'
   if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png'
-  if (data.toString('ascii', 8, 12) === 'WEBP') return 'webp'
-  if (/^ftyp(heic|heix|mif1|hevc|heif)$/.test(data.toString('ascii', 4, 12))) return 'heic'
+  if (data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP') return 'webp'
+  if (/^ftyp(heic|heix|mif1|hevc|heif)$/.test(data.toString('latin1', 4, 12))) return 'heic'
   return null
 }
 
-/** Only the resized metadata-free JPEG is ever served. Originals stay in PostgreSQL. */
-export function preview(data: Buffer): Promise<Buffer | null> {
-  const codec = format(data)
-  if (!codec) return Promise.resolve(null)
+type Pixels = { width: number; height: number; data: Uint8ClampedArray }
+
+// HEVC decoding is CPU-bound. Keep it off the request thread and release the WASM heap after each photo.
+function heicPixels(data: Buffer): Promise<Pixels | null> {
   return new Promise((resolve) => {
-    const child = execFile('convert', [
-      '-limit', 'width', '10000', '-limit', 'height', '10000',
-      '-limit', 'thread', '2', '-limit', 'memory', '256MiB', '-limit', 'map', '256MiB',
-      '-limit', 'disk', '0', codec + ':-[0]', '-auto-orient', '-thumbnail', '1600x1600>',
-      '-strip', '-quality', '85', 'jpeg:-',
-    ], { encoding: 'buffer', maxBuffer: 5_000_000, timeout: 15000 },
-    (error, bytes) => resolve(error ? null : bytes))
-    child.stdin!.on('error', () => resolve(null)).end(data)
+    const worker = new Worker(new URL('./heic-worker.ts', import.meta.url), {
+      workerData: data, stdout: true, stderr: true,
+    })
+    const timer = setTimeout(() => void worker.terminate(), 15_000)
+    worker.once('message', resolve)
+    worker.once('error', () => resolve(null))
+    worker.once('exit', () => {
+      clearTimeout(timer)
+      resolve(null)
+    })
   })
+}
+
+/** Only the resized metadata-free JPEG is ever served. Originals stay in PostgreSQL. */
+export async function preview(data: Buffer): Promise<Buffer | null> {
+  const codec = format(data)
+  if (!codec) return null
+  try {
+    let image: ReturnType<typeof sharp>
+    if (codec === 'heic') {
+      const pixels = await heicPixels(data)
+      if (!pixels) return null
+      image = sharp(pixels.data, { raw: { width: pixels.width, height: pixels.height, channels: 4 } })
+    } else {
+      image = sharp(data, { limitInputPixels: 100_000_000, pages: 1 })
+      const { format, width, height } = await image.metadata()
+      if (format !== codec || width > 10_000 || height > 10_000) return null
+    }
+    // Sharp strips metadata by default. Apply EXIF orientation before losing it.
+    const jpeg = await image.autoOrient().resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 85 }).timeout({ seconds: 15 }).toBuffer()
+    return jpeg.length <= 5_000_000 ? jpeg : null
+  } catch {
+    // Malformed images and decoder timeouts are invalid uploads. Never expose decoder diagnostics.
+    return null
+  }
 }
 
 /** Normalize a reviewed, ordered batch from a private operator stream without writing originals. */

@@ -7,7 +7,6 @@ COPY api/package.json ./api/
 RUN pnpm install --frozen-lockfile
 
 FROM dependencies AS api
-RUN apt-get update && apt-get install -y --no-install-recommends imagemagick && convert -list format | grep -q HEIC
 WORKDIR /workspace/api
 COPY frontend/public/products/ ./fixtures/
 COPY agents/listing-drafter.md ./listing-drafter.md
@@ -26,7 +25,7 @@ RUN pnpm build
 
 # Only the disposable test image has a browser and compiled UI alongside the API.
 FROM dependencies AS tests
-RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell imagemagick
+RUN apt-get update && apt-get install -y --no-install-recommends chromium-headless-shell
 WORKDIR /workspace/api
 COPY --from=api /workspace/api/ /workspace/api/
 COPY --from=api /workspace/shared/ /workspace/shared/

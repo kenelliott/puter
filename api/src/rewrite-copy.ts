@@ -10,7 +10,7 @@ function clauses(text: string) {
   return text.toLowerCase().replaceAll('’', "'").split(/[.!;\n]+/).map(part => part.trim())
 }
 
-// Compare the promised object, not just the verb: a confirmed bowl can't authorize a whisk.
+// Only a confirmed object can be promised as included.
 function includedObjects(clause: string) {
   const objects: string[] = []
   for (const match of clause.matchAll(/\b(?:includes?|comes with)\b\s*([^;]*?)(?=\s+and\s+(?:has|is|comes with|includes?|works)\b|$)/g)) {

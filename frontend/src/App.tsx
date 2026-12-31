@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { date, money, phaseNames, statuses, useResource, type Listing } from './listings'
 import { ListingDialog, NewDraft } from './ListingDialog'
-import { sampleListings } from '../../shared/sampleListings'
+import { sampleListings, sampleProduct } from '../../shared/sampleListings'
 import '@fontsource-variable/inter'
 import './App.css'
 
@@ -101,10 +101,10 @@ function App() {
   return (
     <main className="sample-listing">
       <title>{sample.source} · Puter</title>
-      <img src="/products/headphones.jpg" alt="Black Sony headphones" />
+      <img src={'/products/' + sampleProduct.image} alt={sampleProduct.alt} />
       <div>
         <small>{sample.source} · Simulated pricing research</small>
-        <h1>Sony WH-1000XM5 Headphones</h1>
+        <h1>{sampleProduct.brand} {sampleProduct.model} {sampleProduct.category}</h1>
         <strong>{sample.kind} {money(sample.price)}</strong>
         <p>{sample.condition} condition · Shipping {money(sample.shipping)}</p>
         <small>{sample.kind === 'Sold' ? 'Sold on' : 'Listed on'} <time>{sample.date}</time></small>

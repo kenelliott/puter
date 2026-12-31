@@ -4,7 +4,9 @@ Puter is a local seller dashboard. Browse a photo grid or list, filter by channe
 
 Open an item and choose **Edit listing** to update its title, description, asking price, local status and links. Under **Marketplace links**, choose **Open listing** to open the item in a new tab or **Add link** to enter a direct HTTPS Facebook Marketplace or eBay.com item URL. Clear a field in the editor to remove a link. Puter removes tracking parameters and preserves any separately recorded channels. Demo items start without links.
 
-An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. A pending item can be sold at the agreed price or removed after the seller confirms an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
+To permanently delete a listing, open it, select the trash icon (**Delete listing**) and confirm **Delete permanently**. This also works for unfinished photo uploads. Deletion erases local photos, notes, linked conversations and any sale record. Existing eBay and Facebook Marketplace posts stay live. To keep the history, use **Edit listing** and mark it **Removed** instead.
+
+An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. Resolve a pending pickup before deletion by recording the sale or confirming an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
 
 ## Live updates
 
@@ -29,7 +31,7 @@ $env:PUTER_IMAGE_ANALYSIS = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. Image analysis and rewrites share a [$0.25 estimated limit](docs/image-analysis.md#processing-and-cost-controls) per draft. Original photos remain in local PostgreSQL.
+Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and select reviewed test photos of one product. Confirm the OpenAI consent checkbox below the photos and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. Image analysis and rewrites share a [$0.25 estimated limit](docs/image-analysis.md#processing-and-cost-controls) per draft. Original photos remain in local PostgreSQL.
 
 OpenAI handles photo analysis and drafting. With image analysis alone, enter an asking price during review. Enable CompsAPI below for automatic pricing. Shipping rates and publication remain simulated.
 
@@ -111,8 +113,9 @@ Use synthetic data or explicitly reviewed test photos. These private development
 | GET | `/api/health` | Check database connectivity and the inventory table. |
 | GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
 | GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
+| DELETE | `/api/listings/:sku?revision=1&createdAt=2026-11-12T14%3A00%3A00.000Z` | Use the revision and creation timestamp from listing details. Returns 204 after local deletion, 404 if already gone or 409 for a stale version or pending pickup. No marketplace calls. |
 | POST | `/api/captures` | Register a reviewed selection. The UUID, ordered SHA-256 photo digests, public notes and `openai` disclosure identify a retry. Match the current `openai` boolean from `GET /api/listings` or receive 409. Omission means false. Returns the assigned SKU. |
-| PUT | `/api/captures/:sku/photos/:digest` | Upload one original as `application/octet-stream`. Accepts JPEG, PNG, WebP or HEIC up to 12 MiB, up to 10 distinct files per capture. The last upload queues analysis. |
+| PUT | `/api/captures/:sku/photos/:digest` | Upload one original as `application/octet-stream`. Accepts JPEG, PNG, WebP or HEIC up to 12 MiB and 10,000 pixels per side, up to 10 distinct files per capture. The last upload queues analysis. |
 | GET | `/api/captures/:sku/photos/:digest` | Return a resized JPEG copy with metadata removed. Originals stay in PostgreSQL. |
 | PUT | `/api/captures/:sku` | Apply a revision-checked save, approval, failed analysis retry, simulated post or seller confirmation. See [commands](api/src/captures.ts) and [review fields](shared/listing.ts). |
 | PUT | `/api/listings/:sku` | Save the current listing revision. Returns 204, 400 for invalid fields, 404 for an unknown SKU, or 409 for a stale revision, unavailable status or occupied slot. |

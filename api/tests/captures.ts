@@ -1,11 +1,11 @@
-import { execFileSync } from 'node:child_process'
+import sharp from 'sharp'
 import { readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.ts'
 import { demoPublisher } from '../src/captures.ts'
-import { identify, research } from '../src/drafting.ts'
+import { identify, initialReview, research } from '../src/drafting.ts'
 import { readAnalysis, visionRequest } from '../src/vision.ts'
 import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
@@ -85,20 +85,59 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await app.inject(url(1) + '/photos/bad')).statusCode).toBe(400)
     expect((await app.inject({ ...put(1, camera), payload: lamp })).statusCode).toBe(400)
     expect((await app.inject(put(1, Buffer.from('<svg/>')))).statusCode).toBe(400)
-    expect((await app.inject(put(1, camera.subarray(0, 30)))).statusCode).toBe(400)
+    const unreadable = await app.inject(put(1, camera.subarray(0, 30)))
+    expect(unreadable.statusCode).toBe(400)
+    expect(unreadable.json()).toEqual({ error: 'Invalid image or dimensions' })
     expect((await app.inject(put(1, Buffer.alloc(12 * 1024 * 1024 + 1)))).statusCode).toBe(413)
   })
 
+  it('deletes a partially uploaded draft and rejects late uploads without queuing analysis', async () => {
+    expect((await app.inject(post(91, [camera, lamp]))).statusCode).toBe(201)
+    expect((await app.inject(put(91, camera))).statusCode).toBe(204)
+    const { createdAt, revision } = await get(91)
+    const version = new URLSearchParams({ createdAt, revision: String(revision) })
+    const removed = await app.inject({ method: 'DELETE', url: '/api/listings/' + sku(91) + '?' + version, headers })
+    expect(removed.statusCode).toBe(204)
+    expect((await app.inject(path(91, camera))).statusCode).toBe(404)
+    expect((await app.inject(put(91, lamp))).statusCode).toBe(404)
+    expect((await app.inject('/api/listings/' + sku(91))).statusCode).toBe(404)
+  })
+
+  it('accepts a 24 MP phone JPEG and queues analysis after the second photo', async () => {
+    const large = await sharp({ create: { width: 5712, height: 4284, channels: 3, background: 'gray' } })
+      .withMetadata({ orientation: 6 }).jpeg().toBuffer()
+    expect((await app.inject(post(90, [large, camera]))).statusCode).toBe(201)
+    expect((await app.inject(put(90, large))).statusCode).toBe(204)
+    expect(await get(90)).toMatchObject({ phase: 'uploading', photos: [{ digest: fingerprint(large) }] })
+    const served = await app.inject(path(90, large))
+    expect(served.statusCode).toBe(200)
+    const metadata = await sharp(served.rawPayload).metadata()
+    expect(metadata).toMatchObject({ format: 'jpeg', width: 1200, height: 1600 })
+    expect(metadata.exif).toBeUndefined()
+    expect(metadata.orientation).toBeUndefined()
+    expect((await app.inject(put(90, camera))).statusCode).toBe(204)
+    expect((await get(90)).phase).toBe('analyzing')
+    await drain()
+  })
+
   it('decodes phone formats, strips metadata and rejects oversized dimensions', async () => {
-    for (const type of ['png', 'webp', 'heic']) {
-      const original = execFileSync('convert', ['-size', '80x64', 'xc:blue', '-comment', 'private-note', type + ':-'],
-        { stdio: ['ignore', 'pipe', 'ignore'] })
+    // Synthetic 80x64 blue HEVC image. Sharp's prebuilt HEIF encoder would generate AVIF instead.
+    const heic = Buffer.from('AAAAHGZ0eXBoZWljAAAAAG1pZjFoZWljbWlhZgAAAT9tZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAFjAAEAAAAAAAAAIQAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGh2YzEAAAAAv2lwcnAAAAChaXBjbwAAAHVodmNDAQNwAAAAAAAAAAAAHvAA/P34+AAADwMgAAEAGEABDAH//wNwAAADAJAAAAMAAAMAHroCQCEAAQAoQgEBA3AAAAMAkAAAAwAAAwAeoCiBBZbqSSmubAgAAAMACAAAAwAIQCIAAQAHRAHBcrAiQAAAABRpc3BlAAAAAAAAAFAAAABAAAAAEHBpeGkAAAAAAwgICAAAABZpcG1hAAAAAAAAAAEAAQOBAoMAAAApbWRhdAAAAB0oAa8TgOUzwJ//+GQor/4CHV/v1CtUPRZzDgIEaw==', 'base64')
+    const blue = sharp({ create: { width: 80, height: 64, channels: 3, background: 'blue' } })
+      .withExif({ IFD0: { ImageDescription: 'private-note' } })
+    const png = await blue.clone().png().toBuffer()
+    const webp = await blue.clone().webp().toBuffer()
+    expect(webp.includes('private-note')).toBe(true)
+    for (const [type, original] of Object.entries({ png, webp, heic })) {
       const jpeg = await preview(original)
       expect(jpeg?.subarray(0, 2).toString('hex'), type).toBe('ffd8')
       expect(jpeg?.includes('private-note')).toBe(false)
+      expect(await sharp(jpeg!).metadata()).toMatchObject({ width: 80, height: 64, format: 'jpeg' })
     }
-    const wide = execFileSync('convert', ['-size', '10001x1', 'xc:blue', 'png:-'])
+    expect(await preview(heic.subarray(0, 35))).toBeNull()
+    const wide = await sharp({ create: { width: 10001, height: 1, channels: 3, background: 'blue' } }).png().toBuffer()
     expect(await preview(wide)).toBeNull()
+    expect(await preview(await sharp(wide).rotate(90).png().toBuffer())).toBeNull()
   })
 
   it('resumes three isolated captures, survives duplicate deliveries and serves only the normalized copy', async () => {
@@ -791,6 +830,24 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(await get(28)).toMatchObject({ revision: 4, askingCents: 9900 })
     await pool.query('DELETE FROM items WHERE sku=ANY($1)', [[20,21,22,23,24,25,26,27,28,29].map(sku)])
     expect(comps).toHaveBeenCalledTimes(2)
+  })
+
+  it('rechecks unscored automatic prices across categories and leaves scored drafts alone', async () => {
+    const research = [1, 2, 3].map(i => ({
+      source: 'Acme PX123 Projector Remote', match: 'Exact', kind: 'Sold', price: 2000,
+      url: 'https://www.ebay.com/itm/90000000000' + i, shipping: null, condition: 'Used', date: '2026-12-25',
+    }))
+    const legacy = { photos: [], notes: '', costCents: 0, research, attempts: 1, approval: null, openai: true, compsPricing: true,
+      analysis: { category: 'Projector', model: 'PX123', brand: 'Acme', confidence: 'high', question: '', multiple: false },
+      marketSearch: { provider: 'compsapi', status: 'complete', searches: 1, costCents: null },
+      review: { ...initialReview(), askingCents: 2000 },
+    }
+    const rated = { ...legacy, research: research.map(row => ({ ...row, rating: { method: 'Rules', score: 95 } })) }
+    await pool.query(`INSERT INTO items(sku,title,revision,phase,workflow,asking_cents)
+      VALUES ($1,'Legacy',4,'ready',$2,2000),($3,'Rated',4,'ready',$4,2000)`, [sku(92), legacy, sku(93), rated])
+    await recoverCachedPrices(pool, '2026-12-31')
+    expect(await get(92)).toMatchObject({ revision: 5, askingCents: null, workflow: { research: [] } })
+    expect(await get(93)).toMatchObject({ revision: 4, askingCents: 2000, workflow: rated })
   })
 
   it('keeps an editable draft on a CompsAPI outage without retrying or using OpenAI pricing', async () => {

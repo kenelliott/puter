@@ -1,6 +1,6 @@
 import type { Analysis } from '../../shared/listing.ts'
 
-// These are review prompts for one known test set. Never pass the rubric to the drafter.
+// Test expectations for one known photo set. Never pass the rubric to the drafter.
 const capacity = /\b(?:5|five)[ -]?(?:qts?|quarts?)\b/i
 const power = /\b325[ -]?w(?:atts?)?\b/i
 const wear = /\b(?:wear|marks?|scratches|scratch|scuffs?|chips?|dents?|blemishes|abrasions?)\b/i

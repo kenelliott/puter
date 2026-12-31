@@ -17,6 +17,23 @@ function sold(index: number, model: string, price = 160) {
     title: 'Example ' + model + ' 5 QT Stand Mixer' }
 }
 
+it.each([
+  ['Cordless drill', 'Drill', 'Chuck'],
+  ['Photo printer', 'Printer', 'Tray'],
+  ['Espresso machine', 'Machine', 'Gasket'],
+  ['Projector', 'Projector', 'Remote'],
+])('requires the main product and keeps included extras separate for %s', async (category, noun, part) => {
+  const model = 'AB123XY'
+  const titles = [noun, noun + ' with ' + part, noun + ' + extras', noun + ' ' + part,
+    part + ' for ' + noun, part, 'Other product with ' + noun]
+  const items = titles.map((name, i) => ({ ...sold(i, model), title: 'Example ' + model + ' ' + name }))
+  const { research } = await compsSales(async () => page(items), { brand: 'Example', category, model, specs: [] }, today)
+  expect(research.map(r => r.source)).toEqual(items.slice(0, 3).map(item => item.title))
+  const accessory = await compsSales(async () => page([items[3]]),
+    { brand: 'Example', category: noun + ' ' + part, model, specs: [] }, today)
+  expect(accessory.research).toMatchObject([{ match: 'Exact', source: items[3].title }])
+})
+
 it('recognizes spaced brands and revision suffixes without admitting other model numbers or accessories', async () => {
   const titles = ['Kitchen Aid Artisan Mixer KSM150 w/Attachments', 'KitchenAid Stand Mixer KSM150PS0B1 w/ Bowl',
     'KitchenAid Artisan Stand Mixer KSM150PSAQ0', 'KitchenAid KSM1500 5 qt Stand Mixer',

@@ -45,6 +45,24 @@ it('distinguishes accessories sold separately from extras included with a comple
   expect(saleSubject('Camera', 'Acme Camera Battery Charger')).toBeNull()
 })
 
+it('requires local confirmation for ambiguous suffixes and distinguishes measurements from model codes', async () => {
+  const target = { brand: 'Acme', category: 'Projector', model: 'AB123', specs: ['120 W'], variant: 'short-throw' }
+  const sales = ['120 Watt Pro Projector AB123', 'Projector Sandstone 120 W Short-Throw AB123',
+    'AB123 Projector - Graphite', 'AB123 Projector Portable Short-Throw',
+    'AB123 Projector - Remote'].map((title, i) => row(i, 'Acme ' + title))
+  const lookup = async () => page(sales)
+  const judge = vi.fn<Judge>().mockResolvedValueOnce('strong').mockResolvedValueOnce('strong')
+    .mockResolvedValueOnce('comparable').mockResolvedValueOnce('comparable').mockResolvedValueOnce('different')
+  const scored = await compsSales(lookup, target, today, undefined, saleScorer(judge, target, undefined))
+  expect(saleBreakdown(scored.research).used.map(item => item.source)).toEqual(sales.slice(0, 4).map(item => item.source))
+  expect(scored.research.at(-1)?.rating?.score).toBe(0)
+  const offline = await compsSales(lookup, target, today)
+  expect(offline.research.map(item => item.source)).toEqual([sales[0].source])
+  const unavailable = saleScorer(async () => { throw new Error('offline') }, target, undefined)
+  const fallback = await compsSales(lookup, target, today, undefined, unavailable)
+  expect(fallback.research.map(item => item.source)).toEqual([sales[0].source])
+})
+
 it('keeps weak matches for inspection but broadens and prices only qualified sales', async () => {
   const exact = [row(1, 'Acme MX150PS Mixer'), row(2, 'Acme MX150PS Mixer Read', 1400),
     row(3, 'Acme MX150PS Mixer Feet', 2300)]
