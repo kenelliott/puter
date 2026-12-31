@@ -17,7 +17,7 @@ import {
   Store,
   X,
 } from 'lucide-react'
-import { date, money, phaseNames, processing, statuses, useResource, type Listing } from './listings'
+import { date, money, phaseNames, statuses, useResource, type Listing } from './listings'
 import { ListingDialog, NewDraft } from './ListingDialog'
 import { sampleListings } from '../../shared/sampleListings'
 import '@fontsource-variable/inter'
@@ -93,7 +93,7 @@ function Card({ item, open }: { item: Listing; open: () => void }) {
   )
 }
 
-const hasJobs = (data: { listings: Listing[]; openai?: boolean; comps?: boolean }) => data.listings.some((item) => processing(item.phase))
+type Inventory = { listings: Listing[]; openai?: boolean; comps?: boolean }
 
 function App() {
   const sample = sampleListings.find((item) => item.url === window.location.pathname + window.location.search)
@@ -114,7 +114,7 @@ function App() {
 }
 
 function Dashboard() {
-  const { result, refresh } = useResource('/api/listings', hasJobs)
+  const { result, refresh } = useResource<Inventory>('/api/listings')
   const [page, navigate] = useState<Page>('Listings')
   const [status, setStatus] = useState('all')
   const [query, search] = useState('')
@@ -122,7 +122,7 @@ function Dashboard() {
   const [sort, setSort] = useState(sorts[0])
   const [list, setList] = useState(false)
   const [selected, open] = useState('')
-  // Pin the disclosure while this dialog is open, including during dashboard polling.
+  // Keep the disclosure fixed for this dialog while inventory updates arrive.
   const [creating, setCreating] = useState<{ openai: boolean; comps: boolean }>()
 
   const listings = result && result !== 'error' ? result.listings : []

@@ -7,16 +7,19 @@ if (process.env.PUTER_TARGET !== 'test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(o
 }
 const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-headless-shell' })
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
-  page.setDefaultTimeout(5000)
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
+  context.setDefaultTimeout(5000)
+  const page = await context.newPage()
   let interrupt = true
   const errors: string[] = []
+  const feed = origin.replace('http:', 'ws:') + '/api/events'
   page.on('pageerror', (error) => errors.push(error.name))
   // Intercept new source tabs too, including their initial document requests.
-  await page.context().route('**/*', (route) => {
+  await context.route('**/*', (route) => {
     const request = route.request()
     const url = new URL(request.url())
     if (url.origin !== origin) return route.abort()
+    if (url.pathname === '/') return route.continue()
     if (url.pathname.startsWith('/api/')) {
       if (interrupt && request.method() === 'PUT' && url.pathname.includes('/photos/')) {
         interrupt = false
@@ -24,11 +27,26 @@ try {
       }
       return route.continue()
     }
-    const asset = url.pathname === '/' ? '/index.html' : url.pathname
-    if (!/^\/(?:index.html|puter.svg|(?:assets|products)\/[\w.-]+)$/.test(asset)) return route.abort()
+    const asset = url.pathname
+    if (!/^\/(?:puter.svg|(?:assets|products)\/[\w.-]+)$/.test(asset)) return route.abort()
     return route.fulfill({ path: '../frontend/dist' + asset })
   })
   await page.goto(origin)
+  // A second tab never writes or reloads. It must see both worker and seller changes.
+  const observer = await context.newPage()
+  observer.on('pageerror', (error) => errors.push(error.name))
+  let ready = false
+  observer.on('websocket', (socket) => {
+    expect(socket.url()).toBe(feed)
+    socket.on('framereceived', ({ payload }) => {
+      if (JSON.parse(String(payload)).type === 'ready') ready = true
+    })
+  })
+  await observer.goto(origin)
+  await expect.poll(() => ready).toBe(true)
+  await observer.getByRole('button', { name: /^Drafts/ }).click()
+  const headphones = observer.getByRole('button', { name: 'Open Sony WH-1000XM5 Headphones' })
+  const originalCount = await headphones.count()
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await click('New listing')
@@ -46,6 +64,7 @@ try {
     if (index < 2) await expect(dialog.getByText(/Photos saved/)).toBeVisible()
   }
   await expect(dialog).toHaveCount(0)
+  await expect(headphones).toHaveCount(originalCount + 1)
   // Reload mid-queue. The Docker test harness advances the real PostgreSQL worker.
   await page.reload()
   await page.getByRole('button', { name: /^Drafts/ }).click()
@@ -93,6 +112,8 @@ try {
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   await click('Approve')
   await expect(dialog.getByText('Awaiting confirmation')).toBeVisible()
+  await expect(headphones.first().getByText('Approved', { exact: true })).toBeVisible()
+  await observer.close()
   await expect(dialog.getByText(/Includes case/)).toHaveCount(0)
   await click('Simulate eBay post')
   await expect(dialog.getByText(/^Demo CAP-/)).toBeVisible()

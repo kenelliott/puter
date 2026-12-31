@@ -10,7 +10,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5174,
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:5173', changeOrigin: true } },
+    proxy: { '/api': { target: 'http://127.0.0.1:5173', ws: true } },
   },
   test: {
     // Backend tests belong to the Docker test project, never this host runner.

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { subscribe } from './updates'
 import type { Phase, Workflow } from '../../shared/listing'
 
 export const statuses = ['active', 'pending', 'sold', 'removed', 'draft'] as const
@@ -62,30 +63,54 @@ export function date(value: string, time = false) {
   })
 }
 
-// Keep late responses from replacing the newly selected listing or a refreshed result.
-export function useResource<T>(path: string, poll?: (value: T) => boolean) {
-  const [attempt, retry] = useState(0)
-  const [loaded, setLoaded] = useState<{ path: string; attempt: number; result: T | 'error' }>()
+// A socket tells us what changed. HTTP remains the source of the current view.
+export function useResource<T>(path: string, sku?: string, canUpdate?: (value: T) => boolean) {
+  const [loaded, setLoaded] = useState<{ path: string; result: T | 'error' }>()
+  const result = loaded?.path === path ? loaded.result : undefined
+  const allowUpdate = useEffectEvent(() => !result || result === 'error' || !canUpdate || canUpdate(result))
+  const reload = useRef<() => void>(() => {})
+
   useEffect(() => {
-    const controller = new AbortController()
-    fetch(path, { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error('Unable to load')
-        return response.json()
-      })
-      .then((data) => {
-        if (!controller.signal.aborted) setLoaded({ path, attempt, result: data })
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setLoaded({ path, attempt, result: 'error' })
-      })
-    return () => controller.abort()
-  }, [path, attempt])
-  const result = loaded?.path === path && loaded.attempt === attempt ? loaded.result : undefined
-  useEffect(() => {
-    if (!result || result === 'error' || !poll?.(result)) return
-    const timer = window.setTimeout(() => retry((n) => n + 1), 1800)
-    return () => window.clearTimeout(timer)
-  }, [result, poll])
-  return { result, refresh: () => retry((n) => n + 1) }
+    let controller: AbortController | undefined
+    let scheduled: number | undefined
+    function load(manual = false) {
+      window.clearTimeout(scheduled)
+      scheduled = undefined
+      if (!manual && !allowUpdate()) return
+      controller?.abort()
+      controller = new AbortController()
+      const { signal } = controller
+      fetch(path, { signal })
+        .then((response) => {
+          if (!response.ok) throw new Error('Unable to load')
+          return response.json()
+        })
+        .then((data) => {
+          if (!signal.aborted && (manual || allowUpdate())) setLoaded({ path, result: data })
+        })
+        .catch(() => {
+          if (!signal.aborted && (manual || allowUpdate())) setLoaded({ path, result: 'error' })
+        })
+    }
+    reload.current = () => {
+      if (sku) setLoaded(undefined)
+      load(true)
+    }
+    // Wait briefly for LISTEN before the first fetch. HTTP still works if the
+    // socket is unavailable, and each reconnect catches up on missed changes.
+    scheduled = window.setTimeout(load, 300)
+    const unsubscribe = subscribe((changed) => {
+      if (!changed) load()
+      else if ((!sku || sku === changed) && scheduled === undefined) {
+        scheduled = window.setTimeout(load, 60)
+      }
+    })
+    return () => {
+      unsubscribe()
+      window.clearTimeout(scheduled)
+      controller?.abort()
+    }
+  }, [path, sku])
+
+  return { result, refresh: () => reload.current() }
 }

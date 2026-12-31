@@ -6,6 +6,12 @@ Open an item and choose **Edit listing** to update its title, description, askin
 
 An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. A pending item can be sold at the agreed price or removed after the seller confirms an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
 
+## Live updates
+
+The dashboard and open listing share one read-only WebSocket at `/api/events` per tab. PostgreSQL sends the API a notification when a listing, photo, conversation or message change commits. The socket carries only a readiness signal and changed SKUs. The browser groups nearby changes and fetches fresh data through the existing HTTP routes. Open editors keep their unsaved fields and original revision.
+
+If the socket disconnects, the tab retries with increasing delays up to 15 seconds and fetches a fresh snapshot on reconnect. Initial HTTP reads and manual saves still work during an outage. Both the Docker gateway and the optional Vite proxy forward WebSocket upgrades.
+
 ## Try the photo workflow
 
 With the development stack running, choose **New listing → Try sample photo**. Review the synthetic photo, check the privacy box and select **Generate listing**. Open the item under **Drafts**. To try an ambiguous example, select `frontend/public/products/camera.jpg` from the library. Manual entry is still available below the photo controls.

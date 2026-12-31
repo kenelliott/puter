@@ -1,7 +1,8 @@
 /// <reference types="node" />
 // @vitest-environment jsdom
 import { createHash, webcrypto } from 'node:crypto'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mockUpdates } from '../tests/socket'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from './App'
 import { ReviewListing } from './ReviewListing'
@@ -67,6 +68,7 @@ function lastBody() {
   return JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]!.body))
 }
 
+beforeEach(() => { mockUpdates() })
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
@@ -247,19 +249,35 @@ it('loads a local synthetic example without sharing it or starting a job', async
   expect(api).toHaveBeenCalledTimes(3)
 })
 
-it('polls running jobs and stops once the review arrives', async () => {
+it('shares one socket and updates the running job only when its listing changes', async () => {
   vi.useFakeTimers()
+  const sockets = mockUpdates()
   const item = details('researching')
   const api = vi.fn(async (path: string) => Response.json(path === '/api/listings' ? { listings: [item] } : item))
   vi.stubGlobal('fetch', api)
   await act(async () => { render(<App />) })
   await act(async () => { click('Open Camera') })
   expect(screen.getByText(/Photos saved/)).toBeTruthy()
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(api).toHaveBeenCalledTimes(2)
+  expect(sockets).toHaveLength(1)
+  expect(sockets[0].url).toBe('ws://' + location.host + '/api/events')
   item.phase = 'ready'
-  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  await act(async () => {
+    sockets[0].receive({ type: 'listing', sku: item.sku })
+    sockets[0].receive({ type: 'listing', sku: item.sku })
+    await vi.advanceTimersByTimeAsync(200)
+  })
   expect(screen.getByText('Which camera model?')).toBeTruthy()
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(api).toHaveBeenCalledTimes(4)
+  input('Title', 'Unsaved review')
+  await act(async () => {
+    sockets[0].receive({ type: 'listing', sku: item.sku })
+    await vi.advanceTimersByTimeAsync(200)
+  })
+  expect(screen.getByDisplayValue('Unsaved review')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(5)
 })
 
 function expectIssue(label: string | RegExp) {

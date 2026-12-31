@@ -9,6 +9,7 @@ import { buildApp } from '../src/app.ts'
 import { connect, databaseName, prepare, verifyIdentity } from '../src/database.ts'
 import { start } from '../src/server.ts'
 import { captureTests } from './captures.ts'
+import { testListingEvents } from './events.ts'
 
 if (process.env.PUTER_TARGET !== 'test') throw new Error('Use pnpm test:api')
 const pool = await connect('test')
@@ -21,6 +22,10 @@ const app = buildApp(pool, (server) => {
   server.addHook('onResponse', async (request, reply) => {
     if (reply.statusCode < 300) exercised.add(request.method + ' ' + request.routeOptions.url)
   })
+  // A real loopback document lets Chromium verify the socket's local origin.
+  // A Playwright-fulfilled document has no network address for this check.
+  server.get('/', async (_request, reply) =>
+    reply.type('text/html').send(readFileSync('../frontend/dist/index.html')))
 })
 
 const headers = { 'x-puter-client': 'local' }
@@ -33,7 +38,8 @@ beforeAll(async () => {
   try {
     await blank.query('BEGIN')
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
-      '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache']) {
+      '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache',
+      '0008_listing_events']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
@@ -385,6 +391,10 @@ it('protects pending terms and requires seller confirmation to record a sale', a
 })
 
 captureTests(app, pool)
+
+it('streams committed changes to same-origin listing subscribers', async () => {
+  await testListingEvents(pool)
+})
 
 it('runs the phone capture and approval flow against the migrated test server', async () => {
   const origin = await app.listen({ host: '127.0.0.1', port: 0 })

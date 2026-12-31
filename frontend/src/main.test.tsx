@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mockUpdates } from '../tests/socket'
 import App from './App'
 import { money } from './listings'
 
@@ -71,13 +72,95 @@ function mockServer(data = listings) {
   return api
 }
 
+beforeEach(() => { mockUpdates() })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
 const facebookUrl = 'https://www.facebook.com/marketplace/item/123456/'
 const ebayUrl = 'https://www.ebay.com/itm/987654'
+
+it('catches up on reconnect, ignores unrelated detail changes and keeps edits intact', async () => {
+  vi.useFakeTimers()
+  const sockets = mockUpdates()
+  const api = mockServer()
+  await act(async () => { render(<App />) })
+  await act(async () => { click('Open Camera') })
+  expect(api).toHaveBeenCalledTimes(2)
+  await act(async () => {
+    sockets[0].receive({ type: 'listing', sku: 'B' })
+    await vi.advanceTimersByTimeAsync(100)
+  })
+  expect(api).toHaveBeenCalledTimes(3)
+  expect(api).toHaveBeenLastCalledWith('/api/listings', expect.anything())
+  api.mockImplementation(async (url) => Response.json(url === '/api/listings'
+    ? { listings } : { ...camera, description: 'New kit', revision: 4 }))
+  sockets[0].onclose?.()
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(sockets).toHaveLength(2)
+  expect(screen.getByText('New kit')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(5)
+  sockets[0].receive({ type: 'ready' })
+  sockets[0].onclose?.()
+  click('Edit listing')
+  change(/Title/, 'Local edit')
+  await act(async () => {
+    sockets[1].receive({ type: 'listing', sku: 'A' })
+    await vi.advanceTimersByTimeAsync(100)
+  })
+  expect(screen.getByDisplayValue('Local edit')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(6)
+  cleanup()
+  expect(sockets[1].close).toHaveBeenCalledOnce()
+})
+
+it('keeps HTTP usable during an outage and backs off without polling inventory', async () => {
+  vi.useFakeTimers()
+  const sockets = mockUpdates(false)
+  const api = mockServer()
+  await act(async () => {
+    render(<App />)
+  })
+  sockets[0].onclose?.()
+  await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+  expect(screen.getByText('Camera')).toBeTruthy()
+  sockets[1].onclose?.()
+  await act(async () => { await vi.advanceTimersByTimeAsync(999) })
+  expect(sockets).toHaveLength(2)
+  expect(api).toHaveBeenCalledTimes(1)
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  await act(async () => {
+    sockets[2].receive({ type: 'ready' })
+    sockets[2].receive({ type: 'listing', sku: 1 })
+    sockets[2].onmessage?.({ data: '{' })
+    await vi.advanceTimersByTimeAsync(200)
+  })
+  expect(api).toHaveBeenCalledTimes(2)
+  sockets[2].onclose?.()
+  cleanup()
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(sockets).toHaveLength(3)
+})
+
+it('loads once if browser policy blocks sockets and preserves the grid during catch-up', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('WebSocket', class { constructor() { throw new Error('Blocked') } })
+  const api = mockServer()
+  await act(async () => { render(<App />) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+  expect(screen.getByText('Camera')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(1)
+  const sockets = mockUpdates()
+  let finish!: (value: Response) => void
+  api.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve }))
+  await act(async () => { await vi.advanceTimersByTimeAsync(200) })
+  expect(sockets).toHaveLength(1)
+  expect(screen.getByText('Camera')).toBeTruthy()
+  await act(async () => { finish(Response.json({ listings: [] })) })
+  expect(screen.getByText(/No matching/)).toBeTruthy()
+})
 
 it('shows each marketplace in details and focuses the missing link when adding it', async () => {
   const api = mockServer()

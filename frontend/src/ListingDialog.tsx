@@ -60,11 +60,12 @@ function MarketplaceLinks({ item, add }: { item: Details; add: (channel: Channel
   )
 }
 
-const unfinished = (item: Details) => processing(item.phase)
-
 export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
-  const { result: item, refresh } = useResource('/api/listings/' + encodeURIComponent(sku), unfinished)
   const [editing, setEditing] = useState<Channel | 'details' | null>(null)
+  // Keep the original revision while editing so a concurrent save still conflicts.
+  const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku), sku,
+    (current) => !editing && (!current.workflow || current.phase === 'published' ||
+      current.phase === 'uploading' || processing(current.phase)))
   function reload() {
     setEditing(null)
     refresh()

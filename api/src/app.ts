@@ -5,6 +5,7 @@ import { client } from './database.ts'
 import { createBody, deleteQuery, inventory, params, replaceBody } from './inventory.ts'
 import { listingEdit, saveListing, withChannels } from './listing.ts'
 import { demoPublisher, registerCaptures } from './captures.ts'
+import { registerEvents } from './events.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
 export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher(), openai = false, comps = false) {
@@ -28,6 +29,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
   })
 
   registerCaptures(app, pool, publisher, openai, comps)
+  registerEvents(app, pool)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1 FROM items LIMIT 1')
     return { status: 'ok' }
