@@ -35,6 +35,8 @@ OpenAI handles photo analysis and drafting. With image analysis alone, enter an 
 
 ### Enable CompsAPI sold prices
 
+The development worker automatically uses the existing Ollama `qwen3:4b` model at `host.docker.internal:11434` for [local match scoring](docs/listing-pipeline.md#3-market-research-and-pricing). It sends one sold title at a time and requests two CPU threads. If the model is unavailable or the draft reaches its scoring limit, the worker continues with rules alone. Each comparable shows which method produced its score. No model download is required to use the rules.
+
 With the additional development switch enabled, the launcher reads the literal `COMPS_API_KEY` assignment from the same approved source as a separate worker-only secret.
 
 ```powershell

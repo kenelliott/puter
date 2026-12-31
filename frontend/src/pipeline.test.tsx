@@ -453,6 +453,7 @@ it('discloses automatic CompsAPI pricing and requires consent before submitting'
   expect(screen.queryByLabelText(/Use CompsAPI/)).toBeNull()
   expect(screen.getByText(/Pricing uses CompsAPI sales cached for seven days/)).toBeTruthy()
   expect(screen.getByText(/Up to three requests/)).toBeTruthy()
+  expect(screen.getByText(/Local Qwen3 compares sold titles/)).toBeTruthy()
   expect(screen.getByLabelText(/share product search terms with CompsAPI/)).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement).disabled).toBe(true)
   check(/agree to send them to OpenAI/)
@@ -516,6 +517,21 @@ it('distinguishes exact results from family and similar sales, including collaps
   fireEvent.click(screen.getByText('More sales (1)'))
   expect(screen.getAllByText('Similar item · Not exact')).toHaveLength(2)
   expect(screen.getAllByText('Excluded from estimate')).toHaveLength(2)
+})
+
+it('shows local scoring and fallback, excluding weak matches before computing the price', () => {
+  const item = details()
+  item.workflow!.marketSearch = { provider: 'compsapi', status: 'complete', searches: 1, costCents: null, returned: 4 }
+  item.workflow!.research = [93, 85, 80, 40].map((score, i) => ({
+    ...sale, source: 'Mixer ' + i, url: sale.url + i, match: 'Family', price: [19000, 17500, 15000, 2300][i],
+    rating: { score, method: i === 2 ? 'Rules' : 'Qwen3' },
+  }))
+  editor(item)
+  expect(screen.getByText('Match 93/100 · Qwen3 + rules')).toBeTruthy()
+  expect(screen.getByText('Match 80/100 · Rules only')).toBeTruthy()
+  expect(screen.getByText('Weak match · excluded')).toBeTruthy()
+  expect(screen.getByText(/Scores below 60/)).toBeTruthy()
+  expect(screen.getByText('$175 recommended')).toBeTruthy()
 })
 
 it('rounds all three mixer suggestions from the saved sales, without rerunning research', () => {

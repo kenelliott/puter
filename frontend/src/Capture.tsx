@@ -140,7 +140,7 @@ export function Capture({ children, done, openai, comps }: Props) {
         {openai && <Alert severity="info">
           OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
           Image analysis and rewrites share an estimated limit of {money(draftAiLimitCents)} per draft. {comps
-            ? 'Pricing uses CompsAPI sales cached for seven days. If fewer than three sales qualify, we broaden the search. Up to three requests send only product terms.'
+            ? 'Pricing uses CompsAPI sales cached for seven days. If fewer than three sales qualify, we broaden the search. Up to three requests send only product terms. Local Qwen3 compares sold titles with the proposed listing when available.'
             : 'Automatic pricing is off. Enter your asking price during review.'} Shipping rates are simulated.
         </Alert>}
         <div className="pickers">

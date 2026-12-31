@@ -1,6 +1,6 @@
 import type { ChangeEventHandler } from 'react'
 import { ExternalLink } from 'lucide-react'
-import { minimumLiveSales, pricing, proceeds, saleBreakdown, samplePostage, type Comparable, type Review, type Workflow } from '../../shared/listing'
+import { minimumLiveSales, minimumMatchScore, pricing, proceeds, saleBreakdown, samplePostage, type Comparable, type Review, type Workflow } from '../../shared/listing'
 import { money } from './listings'
 import { draftSchema, linkedResearch } from '../../shared/review'
 import { Field } from './ReviewField'
@@ -47,7 +47,11 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
         <small>{row.date} · {row.condition} · {row.match === 'Family' || row.match === 'Similar'
           ? <span className="match-badge">{row.match === 'Family' ? 'Same family' : 'Similar item'} · Not exact</span>
           : row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
-        {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded' : 'Excluded from estimate'}</small>}
+        {row.rating && <small>
+          Match {row.rating.score}/100 · {row.rating.method === 'Qwen3' ? 'Qwen3 + rules' : 'Rules only'}
+        </small>}
+        {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded'
+          : row.rating && row.rating.score < minimumMatchScore ? 'Weak match · excluded' : 'Excluded from estimate'}</small>}
       </span>
       <strong>{search && !comps ? 'Reported' : row.kind} {money(row.price)}</strong>
     </div>
@@ -87,6 +91,9 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
         search.status === 'unavailable' ? 'Price search unavailable. You can still enter a price.' :
         search.status === 'insufficient-identity' ? 'Too little product information to search for sales.' :
         'At least ' + minimumLiveSales + ' comparable sales are needed for a recommendation.'}</p>}
+      {sales.some(row => row.rating) && <small>
+        Match scores compare products, independent of price. Scores below {minimumMatchScore} are excluded.
+      </small>}
       {evidence.slice(0, 4)}
       {evidence.length > 4 && <details className="more-sales">
         <summary>More sales ({evidence.length - 4})</summary>

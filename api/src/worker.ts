@@ -11,8 +11,9 @@ import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
 import { cachedSales, compsSales, devSoldLookup, verifiedSales, type SoldLookup } from './comps.ts'
 import { processRewrite } from './rewrites.ts'
+import { localJudge, saleScorer, type Judge } from './sale-scoring.ts'
 
-type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
+type Adapters = { research: typeof research; today?: string; comps?: SoldLookup; judge?: Judge } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
   sku: string
   revision: number
@@ -89,7 +90,8 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
       if (!work.compsPricing || work.webPricing) return 'generating'
       const product = productTerms(analysis)
       const today = adapters.today ?? new Date().toISOString().slice(0, 10)
-      const result = await compsSales(adapters.comps, product, today, pool)
+      const score = product && adapters.judge ? saleScorer(adapters.judge, product, analysis.draft) : undefined
+      const result = await compsSales(adapters.comps, product, today, pool, score)
       work.research = result.research
       work.marketSearch = result.marketSearch
       return 'generating'
@@ -186,7 +188,8 @@ if (import.meta.main) {
     () => readFileSync('/run/secrets/openai_api_key', 'utf8').trim(), fetch)
   const comps = devSoldLookup(mode, !!vision, process.env.PUTER_COMPS_API,
     () => readFileSync('/run/secrets/comps_api_key', 'utf8').trim(), fetch)
-  const adapters = vision ? { vision, research, comps } : { identify, research }
+  const judge = localJudge(mode, !!comps, fetch)
+  const adapters = vision ? { vision, research, comps, judge } : { identify, research }
   const pool = await connect(mode)
   if (vision) void serveRewrites(pool, vision)
   if (comps) await recoverCachedPrices(pool, new Date().toISOString().slice(0, 10))

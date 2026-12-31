@@ -12,6 +12,7 @@ import { fingerprint, preview } from '../src/photos.ts'
 import { processNext, recoverCachedPrices } from '../src/worker.ts'
 import { processRewrite } from '../src/rewrites.ts'
 import { compsSales, type SoldLookup } from '../src/comps.ts'
+import { saleScorer } from '../src/sale-scoring.ts'
 import { devProvider, visionSettings, type Transport } from '../src/openai.ts'
 import { photoPath, pricing, proceeds, publicPost, samplePostage, suggestedCopy } from '../../shared/listing.ts'
 
@@ -675,7 +676,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       last_sold: '2026-12-21T01:00:00Z', price, condition: 'used', ai: { kind: 'item', junk: false },
     }))
     const comps = vi.fn(async () => Response.json({ ok: true, source: 'ebay', site: 'US', items }))
-    const adapters = { research, vision: { settings, send }, comps, today: '2026-12-31' }
+    const judge = vi.fn(async () => 'strong' as const)
+    const adapters = { research, vision: { settings, send }, comps, judge, today: '2026-12-31' }
     for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
     expect(comps).toHaveBeenCalledExactlyOnceWith('KitchenAid Stand mixer')
     expect(send).toHaveBeenCalledTimes(2)
@@ -685,6 +687,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete', cached: false },
     })
     expect(item.workflow.research).toHaveLength(6)
+    expect(judge).toHaveBeenCalledTimes(1)
+    expect(item.workflow.research[0]).toMatchObject({ match: 'Similar', rating: { score: 70, method: 'Qwen3' } })
     expect(pricing(item.workflow.research)?.median).toBe(12249)
     expect(item.askingCents).toBe(12000)
     expect(item.workflow).not.toHaveProperty('webPricing')
@@ -700,6 +704,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
     expect(comps).toHaveBeenCalledTimes(1)
     expect(send).toHaveBeenCalledTimes(4)
+    expect(judge).toHaveBeenCalledTimes(2)
     expect(await get(19)).toMatchObject({ workflow: {
       review: { askingCents: 12000, minimumCents: null },
       marketSearch: { cached: true, searches: 0, fetchedAt: item.workflow.marketSearch.fetchedAt },
@@ -809,6 +814,26 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     const review = { ...item.workflow.review, askingCents: 15000 }
     expect((await enabled.inject(edit(17, item.revision, 'save', { review }))).statusCode).toBe(204)
     expect((await get(17)).workflow.review.askingCents).toBe(15000)
+  })
+
+  it('supplements qualified family sales from a cached category page without paying for a wider search', async () => {
+    const today = '2026-12-31'
+    const product = { brand: 'Sample', category: 'Stand mixer', model: 'SM150XX', specs: ['5 QT'] }
+    const page = (names: string[]) => Response.json({ ok: true, source: 'ebay', site: 'US', items: names.map(name => ({
+      title: 'Sample ' + name + ' 5qt Stand Mixer', condition: 'used', ai: { kind: 'item', junk: false },
+      item_id: '40000000000' + name.at(-1), url: 'https://www.ebay.com/itm/40000000000' + name.at(-1),
+      price: 150, last_sold: today + 'T00:00:00Z',
+    })) })
+    const lookup = vi.fn<SoldLookup>().mockResolvedValueOnce(page([])).mockResolvedValueOnce(page(['SM150A1','SM150B2','SM150C3']))
+    const score = () => saleScorer(async () => 'comparable', product, undefined)
+    const initial = await compsSales(lookup, product, today, pool, score())
+    expect(initial.research).toHaveLength(3)
+    await compsSales(async () => page(['SM150A1','SM150D4','Other5']), { ...product, model: '' }, today, pool)
+    const result = await compsSales(lookup, product, today, pool, score())
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(result.marketSearch).toMatchObject({ cachedPages: 3, searches: 0 })
+    expect(result.research).toHaveLength(4)
+    expect(result.research.every(r => r.match === 'Family' && r.rating?.score === 87)).toBe(true)
   })
 
   it('shares concurrent lookups, filters variants and sale ages on reuse, and refreshes after seven days', async () => {

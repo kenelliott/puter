@@ -15,6 +15,7 @@ const comparableSchema = z.strictObject({
   source: label.min(1), date: z.iso.date(), kind: z.enum(['Sold', 'Asking', 'Retail']),
   price, shipping: nonnegative.nullable(), condition: label.min(1),
   match: z.enum(['Exact', 'Family', 'Similar', 'Exclude']),
+  rating: z.strictObject({ score: z.int().min(0).max(100), method: z.enum(['Qwen3', 'Rules']) }).optional(),
   url: z.union([z.string().refine((url) => sampleListings.some((sample) => sample.url === url)),
     z.url({ protocol: /^https$/ }).max(2048)
     .refine((value) => {

@@ -17,6 +17,18 @@ function sold(index: number, model: string, price = 160) {
     title: 'Example ' + model + ' 5 QT Stand Mixer' }
 }
 
+it('recognizes spaced brands and revision suffixes without admitting other model numbers or accessories', async () => {
+  const titles = ['Kitchen Aid Artisan Mixer KSM150 w/Attachments', 'KitchenAid Stand Mixer KSM150PS0B1 w/ Bowl',
+    'KitchenAid Artisan Stand Mixer KSM150PSAQ0', 'KitchenAid KSM1500 5 qt Stand Mixer',
+    'KitchenAid KSM160 5 qt Stand Mixer', 'KitchenAid KSM150 Mixer Bowl 5 qt']
+  const rows = titles.map((title, index) => ({ ...sold(index, ''), title }))
+  const lookup = vi.fn<SoldLookup>().mockResolvedValueOnce(page([])).mockResolvedValueOnce(page(rows))
+    .mockResolvedValueOnce(page(rows))
+  const { research } = await compsSales(lookup, { ...variant, brand: 'KitchenAid' }, today)
+  expect(research.map(r => r.source)).toEqual(titles.slice(0, 3))
+  expect(research.every(r => r.match === 'Family')).toBe(true)
+})
+
 it('prices the mixer even when the provider mislabels a majority of family accessories as whole items', async () => {
   const parts = [
     '5 QT Stainless Steel Mixing Bowl with Handle',

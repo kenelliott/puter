@@ -116,26 +116,34 @@ export function matchesResearch(work: Workflow, review: Review) {
 }
 
 export const minimumLiveSales = 3
+export const minimumMatchScore = 60
 
 const matchOrder = { Exact: 0, Family: 1, Similar: 2, Exclude: 3 }
 
-/** Prefer the narrowest group that still has enough distinct sales after trimming. */
-export function saleBreakdown(samples: Comparable[]) {
+/** Resolve duplicate listing URLs before scoring or counting sales. */
+export function distinctSales(samples: Comparable[]) {
   const seen = new Set<string>()
-  const sales = [...samples].sort((a, b) => matchOrder[a.match] - matchOrder[b.match]).filter((row) => {
+  return [...samples].sort((a, b) => matchOrder[a.match] - matchOrder[b.match]).filter((row) => {
     // Local sample pages identify each listing by query parameter.
     const key = row.url.startsWith('/') ? row.url : row.url.split(/[?#]/)[0]
     if (row.kind !== 'Sold' || row.match === 'Exclude' || seen.has(key)) return false
     seen.add(key)
     return true
   })
+}
+
+/** Prefer the narrowest group that still has enough distinct sales after trimming. */
+export function saleBreakdown(samples: Comparable[]) {
+  const sales = distinctSales(samples)
+  // Old drafts have no ratings. Keep weak matches visible without letting them set the median or outlier bounds.
+  const eligible = sales.filter(row => !row.rating || row.rating.score >= minimumMatchScore)
   for (const level of ['Exact', 'Family'] as const) {
-    const group = sales.filter((row) => matchOrder[row.match] <= matchOrder[level])
-    if (group.length < minimumLiveSales || group.length === sales.length) continue
+    const group = eligible.filter((row) => matchOrder[row.match] <= matchOrder[level])
+    if (group.length < minimumLiveSales || group.length === eligible.length) continue
     const filtered = trimSales(group)
     if (filtered.used.length >= minimumLiveSales) return { sales, ...filtered }
   }
-  return { sales, ...trimSales(sales) }
+  return { sales, ...trimSales(eligible) }
 }
 
 function trimSales(candidates: Comparable[]) {

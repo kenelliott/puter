@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import type { Pool } from 'pg'
 import { cachedPage, readCachedPage, type SoldPage } from './comps-cache.ts'
-import { minimumLiveSales, saleBreakdown, type Comparable, type Workflow } from '../../shared/listing.ts'
-import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, saleSubject, type Product } from './market.ts'
+import { distinctSales, minimumLiveSales, saleBreakdown, type Comparable, type Workflow } from '../../shared/listing.ts'
+import { conflictingModel, hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, saleSubject, type Product } from './market.ts'
+import type { saleScorer } from './sale-scoring.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
 export type SoldLookup = (query: string) => Promise<Response>
@@ -80,13 +81,16 @@ function searchPlan(product: Product) {
   if (product.model) queries.set('Exact', product.brand + ' ' + product.model)
   if (family) queries.set('Family', product.brand + ' ' + family.name)
   queries.set('Similar', [product.brand, product.category, spec].filter(Boolean).join(' '))
-  return { product, family, spec, queries }
+  const brand = product.brand.replace(/([a-z])([A-Z])/g, '$1 $2')
+  const checks = product.mechanism ? [...product.specs, product.mechanism] : product.specs
+  return { product, family, spec, queries, brand, checks }
 }
 
 function matchTitle(source: string, plan: ReturnType<typeof searchPlan>, scope: Scope): Scope | null {
   const { product, family, spec } = plan
   const title = saleSubject(product.category, source)
-  if (!title || !includesModel(title, product.brand) || incompatible(product.specs, source)) return null
+  if (!title || !includesModel(title, plan.brand) || incompatible(plan.checks, source)
+    || conflictingModel(title, product.model)) return null
 
   // A broad page can still contain an exact sale. Classify by the title, not the query.
   if (product.model && includesModel(title, product.model)) return 'Exact'
@@ -113,18 +117,19 @@ export function verifiedSales(product: Product, sales: Comparable[]) {
 
 type PageResult = { page: SoldPage; cached?: boolean; fetchedAt?: string }
 
-/** Stop as soon as three unique, compatible sales survive outlier filtering. */
+/** Stop paid searches at three qualifying sales. A cached broad page can still supply more family evidence. */
 async function collect(product: Product, today: string, marketSearch: Search,
-  readPage: (query: string) => Promise<PageResult | undefined>) {
+  readPage: (query: string, cacheOnly: boolean) => Promise<PageResult | undefined>, score?: ReturnType<typeof saleScorer>) {
   const plan = searchPlan(product)
   const visited = new Set<string>()
   let research: Comparable[] = []
+  let cacheOnly = false
   for (const [scope, query] of plan.queries) {
     const key = query.toLowerCase().replace(/\s+/g, ' ')
     if (visited.has(key)) continue
     visited.add(key)
     try {
-      const result = await readPage(query)
+      const result = await readPage(query, cacheOnly)
       if (!result) continue
       if (result.cached) marketSearch.cachedPages = (marketSearch.cachedPages ?? 0) + 1
       if (result.fetchedAt && (!marketSearch.fetchedAt || result.fetchedAt < marketSearch.fetchedAt)) {
@@ -133,12 +138,15 @@ async function collect(product: Product, today: string, marketSearch: Search,
       marketSearch.returned = (marketSearch.returned ?? 0) + result.page.returned
       for (const item of result.page.items) {
         const match = comparable(item, plan, scope, today)
-        if (match) research.push(match)
+        if (match && (!cacheOnly || match.match !== 'Similar')) research.push(match)
       }
-      const { sales, used } = saleBreakdown(research)
-      research = sales
+      research = distinctSales(research)
+      await score?.(research)
       marketSearch.status = 'complete'
-      if (used.length >= minimumLiveSales) break
+      if (saleBreakdown(research).used.length >= minimumLiveSales) {
+        if (!score || scope !== 'Family') break
+        cacheOnly = true
+      }
     } catch {
       // Do not turn a provider outage or rate limit into another paid request.
       if (marketSearch.status === 'complete') marketSearch.status = 'partial'
@@ -149,18 +157,20 @@ async function collect(product: Product, today: string, marketSearch: Search,
   return { marketSearch, research }
 }
 
-export async function compsSales(lookup: SoldLookup | undefined, product: Product | null, today: string, pool?: Pool) {
+export async function compsSales(lookup: SoldLookup | undefined, product: Product | null, today: string, pool?: Pool,
+  score?: ReturnType<typeof saleScorer>) {
   const marketSearch: Search = {
     provider: 'compsapi', status: product ? 'unavailable' : 'insufficient-identity', searches: 0, cachedPages: 0, costCents: null,
   }
   if (!product || !lookup) return { marketSearch, research: [] }
-  return collect(product, today, marketSearch, async (query) => {
+  return collect(product, today, marketSearch, async (query, cacheOnly) => {
+    if (cacheOnly) return pool && readCachedPage(pool, query)
     const load = () => {
       marketSearch.searches++
       return fetchSales(lookup, query)
     }
     return pool ? cachedPage(pool, query, load) : { page: await load() }
-  })
+  }, score)
 }
 
 /** Previously reviewed drafts can reuse local pages without any provider access. */
