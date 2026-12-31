@@ -35,13 +35,18 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
   const { sales, used, outliers } = saleBreakdown(listings)
   const estimate = pricing(listings, search ? minimumLiveSales : 1)
   const rounded = estimate && estimate.median !== estimate.recommended
+  const exactCount = used.filter((sale) => sale.match === 'Exact').length
+  const familyCount = used.filter((sale) => sale.match === 'Family').length
+  const similarCount = used.length - exactCount - familyCount
   const evidence = listings.map((row, i) => (
     <div key={i} className="evidence">
       <span>
         <a target="_blank" rel="noopener noreferrer" href={row.url}>
           {row.source} <ExternalLink size={14} aria-hidden="true" />
         </a>
-        <small>{row.date} · {row.condition} · {row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
+        <small>{row.date} · {row.condition} · {row.match === 'Family' || row.match === 'Similar'
+          ? <span className="match-badge">{row.match === 'Family' ? 'Same family' : 'Similar item'} · Not exact</span>
+          : row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
         {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded' : 'Excluded from estimate'}</small>}
       </span>
       <strong>{search && !comps ? 'Reported' : row.kind} {money(row.price)}</strong>
@@ -62,6 +67,11 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
       {estimate ? (
         <div className="estimate">
           <strong>{money(estimate.recommended)} recommended</strong>
+          {exactCount < used.length && <small className="match-summary">
+            {exactCount} exact {exactCount === 1 ? 'match' : 'matches'}
+            {familyCount > 0 && <> · {familyCount} same family</>}
+            {similarCount > 0 && <> · {similarCount} similar</>}
+          </small>}
           <small>{estimate.count} comparable sales · {money(estimate.low)} – {money(estimate.high)} · {estimate.confidence} confidence
             {rounded && <> · Sold median {money(estimate.median)}</>}
           </small>

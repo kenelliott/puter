@@ -9,7 +9,7 @@ import { generate, identify, prepareProposal, research } from './drafting.ts'
 import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
-import { compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
+import { cachedSales, compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
 
 type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
@@ -24,7 +24,7 @@ type Job = {
 const owned = `sku=$1 AND revision=$2 AND phase=$3 AND status='draft'
   AND workflow #>> '{claim,id}'=$4 AND (workflow #>> '{claim,until}')::timestamptz > clock_timestamp()`
 
-/** One atomic statement holds the row lock only while recording the two-minute lease. */
+/** Hold the row lock only to claim work. Allow three cache waits and provider deadlines for pricing. */
 async function claim(pool: Pool, id: string) {
   const { rows } = await pool.query<Job>(`
     WITH candidate AS (
@@ -34,7 +34,8 @@ async function claim(pool: Pool, id: string) {
       ORDER BY created_at,sku LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     UPDATE items i SET workflow=jsonb_set(i.workflow,'{claim}',
-      jsonb_build_object('id',$1::text,'until',clock_timestamp()+interval '2 minutes'))
+      jsonb_build_object('id',$1::text,'until',clock_timestamp() +
+        CASE WHEN i.phase='researching' THEN interval '6 minutes' ELSE interval '2 minutes' END))
     FROM candidate c WHERE i.sku=c.sku
     RETURNING i.sku,i.revision,i.phase,i.workflow - 'claim' AS workflow,c.expired`, [id])
   return rows[0]
@@ -123,6 +124,39 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
   return saved.rowCount === 1
 }
 
+/** Offer cached alternatives to untouched, unpriced drafts from the original exact-only search.
+ * No transport is available here. A concurrent seller edit wins the revision check. */
+export async function recoverCachedPrices(pool: Pool, today: string) {
+  const { rows } = await pool.query<Pick<Job, 'sku' | 'revision' | 'workflow'>>(`
+    SELECT sku, revision, workflow FROM items
+    WHERE status='draft' AND phase IN ('needs-info','ready') AND revision=4
+      AND asking_cents IS NULL AND minimum_cents IS NULL
+      AND workflow @> '{"openai":true,"compsPricing":true,"approval":null,"attempts":1,
+        "review":{"askingCents":null,"minimumCents":null},
+        "marketSearch":{"provider":"compsapi","status":"complete"}}'
+      AND workflow #> '{review,markets}'='[]'::jsonb
+      AND workflow #>> '{analysis,model}' <> ''
+      AND jsonb_typeof(workflow -> 'research')='array'
+      AND NOT (workflow -> 'marketSearch' ? 'cachedPages')`)
+  for (const { sku, revision, workflow } of rows) {
+    if (!workflow.analysis || workflow.webPricing || workflow.research.length >= minimumLiveSales) continue
+    const product = productTerms(workflow.analysis)
+    if (!product?.model) continue
+    const { research, marketSearch } = await cachedSales(pool, product, today)
+    const estimate = pricing(research, minimumLiveSales)
+    if (!estimate) continue
+    // Do not lose a saved sale when its original page has expired or changed.
+    if (workflow.research.some(old => !research.some(row => row.url === old.url && row.price === old.price))) continue
+    // Preserve the original API usage alongside the cache hits from this refresh.
+    marketSearch.searches = workflow.marketSearch!.searches
+    marketSearch.cached = marketSearch.searches === 0
+    await pool.query(`UPDATE items SET asking_cents=$3, revision=revision+1,
+        workflow=jsonb_set(workflow, '{review,askingCents}', to_jsonb($3::integer)) || $4::jsonb
+      WHERE sku=$1 AND revision=$2 AND status='draft' AND asking_cents IS NULL`,
+    [sku, revision, estimate.recommended, { research, marketSearch }])
+  }
+}
+
 if (import.meta.main) {
   const mode = target.parse(process.env.PUTER_TARGET)
   const vision = devProvider(mode, process.env.PUTER_IMAGE_ANALYSIS,
@@ -131,6 +165,7 @@ if (import.meta.main) {
     () => readFileSync('/run/secrets/comps_api_key', 'utf8').trim(), fetch)
   const adapters = vision ? { vision, research, comps } : { identify, research }
   const pool = await connect(mode)
+  if (comps) await recoverCachedPrices(pool, new Date().toISOString().slice(0, 10))
   while (true) {
     if (!await processNext(pool, adapters)) await sleep(1000)
   }

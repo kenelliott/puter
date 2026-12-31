@@ -451,6 +451,7 @@ it('discloses automatic CompsAPI pricing and requires consent before submitting'
   pick('Choose from library', 'first')
   expect(screen.queryByLabelText(/Use CompsAPI/)).toBeNull()
   expect(screen.getByText(/Pricing uses CompsAPI sales cached for seven days/)).toBeTruthy()
+  expect(screen.getByText(/Up to three requests/)).toBeTruthy()
   expect(screen.getByLabelText(/share product search terms with CompsAPI/)).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement).disabled).toBe(true)
   check(/agree to send them to OpenAI/)
@@ -496,6 +497,24 @@ it('shows and applies rounded price options without changing the sale or a manua
   expect(ask.value).toBe('50')
   input('Asking price ($)', '52.75')
   expect(ask.value).toBe('52.75')
+})
+
+it('distinguishes exact results from family and similar sales, including collapsed results', () => {
+  const item = details()
+  const work = item.workflow!
+  work.marketSearch = { provider: 'compsapi', status: 'complete', cachedPages: 1, searches: 2, costCents: null, returned: 18 }
+  work.research = (['Exact','Family','Family','Similar','Similar'] as const).map((match, i) => ({
+    ...sale, url: sale.url + i, source: 'Camera ' + i, match, price: [15500,16000,16500,21000,22000][i],
+  }))
+  editor(item)
+  expect(screen.getByText('CompsAPI · 2 requests · 1 cached page')).toBeTruthy()
+  expect(screen.getByText('$160 recommended')).toBeTruthy()
+  expect(screen.getByText(/1 exact match.*2 same family/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Camera 0' }).parentElement!.querySelector('.match-badge')).toBeNull()
+  expect(screen.getAllByText('Same family · Not exact')).toHaveLength(2)
+  fireEvent.click(screen.getByText('More sales (1)'))
+  expect(screen.getAllByText('Similar item · Not exact')).toHaveLength(2)
+  expect(screen.getAllByText('Excluded from estimate')).toHaveLength(2)
 })
 
 it('rounds all three mixer suggestions from the saved sales, without rerunning research', () => {

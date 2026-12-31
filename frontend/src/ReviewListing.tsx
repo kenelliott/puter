@@ -218,7 +218,10 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
             {work.marketSearch?.provider === 'compsapi' ? <small>
               CompsAPI · {work.marketSearch.cached
                 ? 'Cached sales from ' + work.marketSearch.fetchedAt?.slice(0, 10) + ' · No new request'
-                : work.marketSearch.searches === 1 ? '1 request' : 'No request'}
+                : work.marketSearch.searches === 1 ? '1 request'
+                  : work.marketSearch.searches ? work.marketSearch.searches + ' requests' : 'No request'}
+              {!work.marketSearch.cached && !!work.marketSearch.cachedPages &&
+                <> · {work.marketSearch.cachedPages} cached {work.marketSearch.cachedPages === 1 ? 'page' : 'pages'}</>}
             </small> : work.marketSearch && <small>Price research · {work.marketSearch.searches} searches · {
               work.marketSearch.costCents === null ? 'Cost unknown' : money(work.marketSearch.costCents) + ' estimated'
             }</small>}

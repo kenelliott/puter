@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import type { Pool } from 'pg'
-import { cachedPage, type SoldPage } from './comps-cache.ts'
-import type { Comparable, Workflow } from '../../shared/listing.ts'
-import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, type Product } from './market.ts'
+import { cachedPage, readCachedPage, type SoldPage } from './comps-cache.ts'
+import { minimumLiveSales, saleBreakdown, type Comparable, type Workflow } from '../../shared/listing.ts'
+import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, type Product } from './market.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
 export type SoldLookup = (query: string) => Promise<Response>
@@ -14,7 +14,7 @@ export function compsEnabled(mode: unknown, vision: boolean, toggle: unknown) {
   return enabled
 }
 
-/** One fixed US sold-listing page per opt-in. No redirects, pagination, retries or provider fallback. */
+/** One US sold-listing page per distinct query. No redirects, pagination or retries. */
 export function devSoldLookup(mode: unknown, vision: boolean, toggle: unknown, secret: () => string,
   send: typeof fetch): SoldLookup | undefined {
   if (!compsEnabled(mode, vision, toggle)) return undefined
@@ -71,52 +71,94 @@ async function fetchSales(lookup: SoldLookup, query: string): Promise<SoldPage> 
   return { items: rows, returned: items.length }
 }
 
-function comparable(row: SoldPage['items'][number], product: Product, spec: string | undefined, today: string): Comparable | null {
-  const { url, date } = row
-  if (!includesModel(row.title, product.brand) || date > today ||
-      Date.parse(today) - Date.parse(date) > days * 86400000 || incompatible(product.specs, row.title)) return null
-  if (product.model) {
-    if (!includesModel(row.title, product.model)) return null
-  } else {
-    if (!includesModel(row.title, product.category) || !matchesMechanism(product.specs, row.title)) return null
-    if (spec && !hasSpecification(row.title, spec)) return null
-  }
-  return {
-    source: row.title, url, price: row.price, date, shipping: row.shipping,
-    kind: 'Sold', condition: 'Used', match: product.model ? 'Exact' : 'Similar',
-  }
+type Scope = 'Exact' | 'Family' | 'Similar'
+
+function searchPlan(product: Product) {
+  const family = modelFamily(product.model)
+  const spec = specification(product)
+  const queries = new Map<Scope, string>()
+  if (product.model) queries.set('Exact', product.brand + ' ' + product.model)
+  if (family) queries.set('Family', product.brand + ' ' + family.name)
+  queries.set('Similar', [product.brand, product.category, spec].filter(Boolean).join(' '))
+  return { product, family, spec, queries }
 }
 
-/** Keep only normalized sale evidence. A missing classification cannot qualify a row as a complete item. */
+function comparable(row: SoldPage['items'][number], plan: ReturnType<typeof searchPlan>, scope: Scope,
+  today: string): Comparable | null {
+  const { product, family, spec } = plan
+  const { url, date, title } = row
+  if (!includesModel(title, product.brand) || date > today ||
+      Date.parse(today) - Date.parse(date) > days * 86400000 || incompatible(product.specs, title)) return null
+
+  // A broad page can still contain an exact sale. Classify by the title, not the query.
+  let match: Scope = 'Exact'
+  if (!product.model || !includesModel(title, product.model)) {
+    if (scope === 'Exact' || !matchesMechanism(product.specs, title)) return null
+    if (family?.matches.test(title)) match = 'Family'
+    else {
+      if (scope !== 'Similar' || !includesModel(title, product.category)) return null
+      if (spec && !hasSpecification(title, spec)) return null
+      match = 'Similar'
+    }
+  }
+  return { source: title, url, price: row.price, date, shipping: row.shipping, kind: 'Sold', condition: 'Used', match }
+}
+
+type PageResult = { page: SoldPage; cached?: boolean; fetchedAt?: string }
+
+/** Stop as soon as three unique, compatible sales survive outlier filtering. */
+async function collect(product: Product, today: string, marketSearch: Search,
+  readPage: (query: string) => Promise<PageResult | undefined>) {
+  const plan = searchPlan(product)
+  const visited = new Set<string>()
+  let research: Comparable[] = []
+  for (const [scope, query] of plan.queries) {
+    const key = query.toLowerCase().replace(/\s+/g, ' ')
+    if (visited.has(key)) continue
+    visited.add(key)
+    try {
+      const result = await readPage(query)
+      if (!result) continue
+      if (result.cached) marketSearch.cachedPages = (marketSearch.cachedPages ?? 0) + 1
+      if (result.fetchedAt && (!marketSearch.fetchedAt || result.fetchedAt < marketSearch.fetchedAt)) {
+        marketSearch.fetchedAt = result.fetchedAt
+      }
+      marketSearch.returned = (marketSearch.returned ?? 0) + result.page.returned
+      for (const item of result.page.items) {
+        const match = comparable(item, plan, scope, today)
+        if (match) research.push(match)
+      }
+      const { sales, used } = saleBreakdown(research)
+      research = sales
+      marketSearch.status = 'complete'
+      if (used.length >= minimumLiveSales) break
+    } catch {
+      // Do not turn a provider outage or rate limit into another paid request.
+      if (marketSearch.status === 'complete') marketSearch.status = 'partial'
+      break
+    }
+  }
+  marketSearch.cached = !!marketSearch.cachedPages && !marketSearch.searches
+  return { marketSearch, research }
+}
+
 export async function compsSales(lookup: SoldLookup | undefined, product: Product | null, today: string, pool?: Pool) {
   const marketSearch: Search = {
-    provider: 'compsapi', status: product ? 'unavailable' : 'insufficient-identity', searches: 0, costCents: null,
+    provider: 'compsapi', status: product ? 'unavailable' : 'insufficient-identity', searches: 0, cachedPages: 0, costCents: null,
   }
-  const research: Comparable[] = []
-  if (!product || !lookup) return { marketSearch, research }
-  const spec = specification(product)
-  const query = [product.brand, product.model || product.category, product.model ? '' : spec].filter(Boolean).join(' ')
-  const load = () => {
-    marketSearch.searches = 1
-    return fetchSales(lookup, query)
-  }
-  try {
-    const result = pool ? await cachedPage(pool, query, load) : { page: await load() }
-    if ('cached' in result) {
-      marketSearch.cached = result.cached
-      marketSearch.fetchedAt = result.fetchedAt
+  if (!product || !lookup) return { marketSearch, research: [] }
+  return collect(product, today, marketSearch, async (query) => {
+    const load = () => {
+      marketSearch.searches++
+      return fetchSales(lookup, query)
     }
-    marketSearch.returned = result.page.returned
-    const unique = new Map<string, Comparable>()
-    for (const item of result.page.items) {
-      const match = comparable(item, product, spec, today)
-      if (match) unique.set(match.url, match)
-    }
-    marketSearch.status = 'complete'
-    research.push(...unique.values())
-  } catch {
-    // Network and validation failures leave the seller an editable draft. Never log the provider body.
-    marketSearch.status = 'unavailable'
-  }
-  return { marketSearch, research }
+    return pool ? cachedPage(pool, query, load) : { page: await load() }
+  })
+}
+
+/** Previously reviewed drafts can reuse local pages without any provider access. */
+export function cachedSales(pool: Pool, product: Product, today: string) {
+  return collect(product, today, {
+    provider: 'compsapi', status: 'unavailable', searches: 0, costCents: null,
+  }, (query) => readCachedPage(pool, query))
 }

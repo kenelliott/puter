@@ -43,7 +43,7 @@ $env:PUTER_COMPS_API = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the dashboard, select photos in **New listing** and confirm the disclosure. CompsAPI is the only live pricing provider. The worker reuses sales for the same product search for seven days. A cache miss uses at most one request with public product terms. Review the linked listings and the median of at least three qualifying sales. If the lookup fails or the sample is too small, enter your own price. The private minimum always stays separate. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing).
+Reload the dashboard, select photos in **New listing** and confirm the disclosure. CompsAPI is the only live pricing provider. The worker starts with the exact model when known. If fewer than three sales qualify, it tries the model family when identifiable and then similar products. Each query uses public product terms and a seven-day cache. A listing can use up to three requests. Review the match badges and linked sales before accepting the price. If too few sales qualify, enter your own price. The private minimum always stays separate. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing).
 
 To return to the demo, run the following and reload the browser. Both switches default to off at stack startup. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
 

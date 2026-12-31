@@ -44,3 +44,13 @@ export function includesModel(title: string, model: string) {
   const parts = model.toLowerCase().match(/[\p{L}\d]+/gu)
   return parts && new RegExp('(?:^|[^\\p{L}\\d])' + parts.join('[ -]*') + '(?![\\p{L}\\d])', 'u').test(title.toLowerCase())
 }
+
+// Only shorten a trailing letter variant. Keep every digit and never infer a
+// family from a model ending in a number or a free-form product name.
+export function modelFamily(model: string) {
+  const parts = /^([a-z]{2,8})[ -]?(\d{2,6})[ -]?[a-z]{1,5}$/i.exec(model)
+  if (!parts) return
+  const [, prefix, digits] = parts
+  const matches = new RegExp(`(?:^|[^\\p{L}\\d])${prefix}[ -]?${digits}[a-z]{0,5}(?![\\p{L}\\d])`, 'iu')
+  return { name: prefix + digits, matches }
+}

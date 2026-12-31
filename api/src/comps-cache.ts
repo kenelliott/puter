@@ -19,9 +19,17 @@ async function read(db: Pool | PoolClient, key: string) {
   if (hit) return { page: normalized.parse(hit.page), fetchedAt: hit.fetched_at.toISOString(), cached: true }
 }
 
+function cacheKey(query: string) {
+  return 'ebay:US:used:90d:240:ai:v1:' + query.toLowerCase().trim().replace(/\s+/g, ' ')
+}
+
+export function readCachedPage(pool: Pool, query: string) {
+  return read(pool, cacheKey(query))
+}
+
 /** Cache the public sale page, never a draft's filtered matches, selected price or private fields. */
 export async function cachedPage(pool: Pool, query: string, fetchPage: () => Promise<SoldPage>) {
-  const key = 'ebay:US:used:90d:240:ai:v1:' + query.toLowerCase().trim().replace(/\s+/g, ' ')
+  const key = cacheKey(query)
   const hit = await read(pool, key)
   if (hit) return hit
 

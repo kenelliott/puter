@@ -175,6 +175,20 @@
 .evidence strong {
   white-space: nowrap;
 }
+.match-badge {
+  display: inline-block;
+  margin-block: 3px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: #fff0d4;
+  color: #754006;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.estimate .match-summary {
+  font-weight: 600;
+  color: #70410b;
+}
 .more-sales summary {
   color: var(--accent);
   cursor: pointer;

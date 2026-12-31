@@ -53,6 +53,7 @@ export type Workflow = {
   marketSearch?: {
     provider?: 'compsapi'
     cached?: boolean
+    cachedPages?: number
     fetchedAt?: string
     returned?: number
     status: 'complete' | 'partial' | 'unavailable' | 'insufficient-identity'
@@ -108,18 +109,28 @@ export function matchesResearch(work: Workflow, review: Review) {
 
 export const minimumLiveSales = 3
 
-/** Prefer a substantial exact group. Keep a sparse exact match from crowding out comparable models. */
+const matchOrder = { Exact: 0, Family: 1, Similar: 2, Exclude: 3 }
+
+/** Prefer the narrowest group that still has enough distinct sales after trimming. */
 export function saleBreakdown(samples: Comparable[]) {
   const seen = new Set<string>()
-  const sales = [...samples].sort((a, b) => Number(b.match === 'Exact') - Number(a.match === 'Exact')).filter((row) => {
+  const sales = [...samples].sort((a, b) => matchOrder[a.match] - matchOrder[b.match]).filter((row) => {
     // Local sample pages identify each listing by query parameter.
     const key = row.url.startsWith('/') ? row.url : row.url.split(/[?#]/)[0]
     if (row.kind !== 'Sold' || row.match === 'Exclude' || seen.has(key)) return false
     seen.add(key)
     return true
   })
-  const exact = sales.filter((row) => row.match === 'Exact')
-  const candidates = exact.length >= 5 ? exact : sales
+  for (const level of ['Exact', 'Family'] as const) {
+    const group = sales.filter((row) => matchOrder[row.match] <= matchOrder[level])
+    if (group.length < minimumLiveSales || group.length === sales.length) continue
+    const filtered = trimSales(group)
+    if (filtered.used.length >= minimumLiveSales) return { sales, ...filtered }
+  }
+  return { sales, ...trimSales(sales) }
+}
+
+function trimSales(candidates: Comparable[]) {
   const outliers = new Set<Comparable>()
   if (candidates.length >= 5) {
     const median = midpoint(candidates.map((row) => row.price).sort((a, b) => a - b))
@@ -133,7 +144,7 @@ export function saleBreakdown(samples: Comparable[]) {
       }
     }
   }
-  return { sales, outliers, used: candidates.filter((sale) => !outliers.has(sale)) }
+  return { outliers, used: candidates.filter((sale) => !outliers.has(sale)) }
 }
 
 // Apply the percentage before rounding. Using both middle prices keeps a
