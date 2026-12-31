@@ -16,7 +16,7 @@ The [marketplace plan](docs/marketplace-plan.md) describes the product. The appl
 ### Development services
 
 - Use the existing loopback development stack and the confirmed nonproduction project. The four mixer JPEGs in `Downloads/test images` are approved for image analysis. Send only normalized copies and reviewed public notes for vision. For pricing research, search with public product identifiers and characteristics only. Keep photos, seller notes, private prices and buyer data out of searches. Leave test drafts unpublished.
-- Only the development launcher during `PUTER_IMAGE_ANALYSIS=true` startup may extract the single `OPENAI_API_KEY` assignment from `.env/prd.env`. The user confirmed this key is for development. Do not source the file, load other settings or inspect it directly. Pass the key only as a worker secret. Stop if the source or project changes or becomes ambiguous.
+- Only the development launcher during `PUTER_IMAGE_ANALYSIS=true` startup may extract `OPENAI_API_KEY` from `.env/prd.env`. With `PUTER_COMPS_API=true` as well, it may extract the user-provided `COMPS_API_KEY` for development pricing tests on `https://api.compsapi.com`. Use one literal assignment per key. Do not source the file, load other settings or inspect it directly. Pass keys only as worker secrets. Stop if the source or project changes or becomes ambiguous.
 - Leave paid services off by default. Never send legacy drafts or unreviewed captures. Automated tests, CI and offline photo checks stay isolated and use fakes. All other access restrictions still apply.
 
 ## Write for the next maintainer

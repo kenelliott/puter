@@ -44,12 +44,15 @@ export type Workflow = {
   // Absent on older drafts. Only a capture reviewed for OpenAI can leave the dev stack.
   openai?: boolean
   webPricing?: boolean
+  compsPricing?: boolean
   photos: string[]
   notes: string
   review: Review
   analysis: Analysis | null
   research: Comparable[]
   marketSearch?: {
+    provider?: 'compsapi'
+    returned?: number
     status: 'complete' | 'partial' | 'unavailable' | 'insufficient-identity'
     searches: number
     costCents: number | null
@@ -89,7 +92,8 @@ function midpoint(sorted: number[]) {
 /** Broad category evidence remains useful when the seller fills an initially unknown model. */
 export function matchesResearch(work: Workflow, review: Review) {
   const item = work.analysis
-  return item?.category === review.category && (item.model === review.model || (work.webPricing && !item.model))
+  return item?.category === review.category && (item.model === review.model ||
+    ((work.webPricing || work.compsPricing) && !item.model))
 }
 
 export const minimumWebSales = 3
@@ -112,7 +116,12 @@ export function saleBreakdown(samples: Comparable[]) {
     const mad = midpoint(candidates.map((row) => Math.abs(row.price - median)).sort((a, b) => a - b))
     // About three robust standard deviations. A 30% cushion protects ordinary variation and ties.
     const cutoff = Math.max(Math.round(4.5 * mad), Math.round(0.30 * median))
-    for (const sale of candidates) if (Math.abs(sale.price - median) > cutoff) outliers.add(sale)
+    // Wide spreads can push the absolute lower bound below zero. Cap both tails at a 3:1 ratio.
+    for (const sale of candidates) {
+      if (Math.abs(sale.price - median) > cutoff || sale.price * 3 < median || sale.price > median * 3) {
+        outliers.add(sale)
+      }
+    }
   }
   return { sales, outliers, used: candidates.filter((sale) => !outliers.has(sale)) }
 }

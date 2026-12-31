@@ -15,13 +15,24 @@ function devKey() {
 export function visionOverride(action, toggle, read = devKey) {
   if (action !== 'up' || toggle === undefined || toggle === 'false') return undefined
   if (toggle !== 'true') throw new Error('Set PUTER_IMAGE_ANALYSIS to true or false.')
+  return literal(read, 'OPENAI_API_KEY')
+}
+
+export function compsOverride(action, toggle, vision, read = devKey) {
+  if (action !== 'up' || toggle === undefined || toggle === 'false') return undefined
+  if (toggle !== 'true' || !vision) throw new Error('CompsAPI requires opt-in development image analysis.')
+  return literal(read, 'COMPS_API_KEY')
+}
+
+function literal(read, name) {
   try {
-    const assignments = read().split(/\r?\n/).filter((line) => /^\s*(?:export\s+)?OPENAI_API_KEY\s*=/.test(line))
+    const assignment = new RegExp('^\\s*(?:export\\s+)?' + name + '\\s*=')
+    const assignments = read().split(/\r?\n/).filter((line) => assignment.test(line))
     if (assignments.length !== 1) throw new Error()
     const match = assignments[0].match(/^[^=]+=\s*(["']?)([A-Za-z0-9._-]+)\1\s*(?:#.*)?$/)
     if (!match) throw new Error()
     return match[2]
   } catch {
-    throw new Error('Development image analysis requires one readable literal OPENAI_API_KEY assignment.')
+    throw new Error('Development startup requires one readable literal ' + name + ' assignment.')
   }
 }

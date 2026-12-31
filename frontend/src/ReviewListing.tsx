@@ -215,7 +215,9 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
               </small>)}
             </details> : !work.openai && <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>}
             {held > 0 && <small>{money(held)} reserved for unconfirmed usage.</small>}
-            {work.marketSearch && <small>Price research · {work.marketSearch.searches} searches · {
+            {work.marketSearch?.provider === 'compsapi' ? <small>
+              CompsAPI · {work.marketSearch.searches === 1 ? '1 request' : 'No request'}
+            </small> : work.marketSearch && <small>Price research · {work.marketSearch.searches} searches · {
               work.marketSearch.costCents === null ? 'Cost unknown' : money(work.marketSearch.costCents) + ' estimated'
             }</small>}
             {work.analysis && <span>Identification confidence · {work.analysis.confidence}</span>}

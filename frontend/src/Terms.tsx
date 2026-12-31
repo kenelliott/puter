@@ -31,6 +31,7 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
   search?: Workflow['marketSearch']
 }) {
   const listings = linkedResearch(research)
+  const comps = search?.provider === 'compsapi'
   const { sales, used, outliers } = saleBreakdown(listings)
   const estimate = pricing(listings, search ? minimumWebSales : 1)
   const evidence = listings.map((row, i) => (
@@ -42,14 +43,18 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
         <small>{row.date} · {row.condition} · {row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
         {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded' : 'Excluded from estimate'}</small>}
       </span>
-      <strong>{search ? 'Reported' : row.kind} {money(row.price)}</strong>
+      <strong>{search && !comps ? 'Reported' : row.kind} {money(row.price)}</strong>
     </div>
   ))
   return (
     <section>
       <h3>Pricing research</h3>
       {search?.status === 'partial' && <small>Some searches failed. Results may be incomplete.</small>}
-      {(search?.status === 'complete' || search?.status === 'partial') && <small>
+      {comps && search.status === 'complete' && <small>
+        CompsAPI · {used.length} of {search.returned} US listings used · {outliers.size} outliers excluded.
+        Used items sold in the last 90 days. Prices exclude shipping.
+      </small>}
+      {!comps && (search?.status === 'complete' || search?.status === 'partial') && <small>
         {used.length} of {sales.length} reported eBay sales matched after filtering. Prices exclude shipping.
         Two searches must agree on the listing, date and price. Displayed prices can differ from the final sale amount.
       </small>}

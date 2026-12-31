@@ -9,8 +9,9 @@ import { generate, identify, prepareProposal, research } from './drafting.ts'
 import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
 import { findSales, productTerms } from './market.ts'
+import { compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
 
-type Adapters = { research: typeof research; today?: string } & ({ identify: typeof identify } | { vision: Provider })
+type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
   sku: string
   revision: number
@@ -81,9 +82,13 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
   if (job.phase === 'analyzing') return identifyItem(pool, job, id, adapters)
   const analysis = work.analysis!
   if (job.phase === 'researching') {
-    if (work.openai && work.webPricing) {
+    if (work.openai && (work.webPricing || work.compsPricing)) {
       const send = 'vision' in adapters ? adapters.vision.send : undefined
-      const result = await findSales(send, productTerms(analysis), adapters.today ?? new Date().toISOString().slice(0, 10))
+      const product = productTerms(analysis)
+      const today = adapters.today ?? new Date().toISOString().slice(0, 10)
+      const result = work.compsPricing
+        ? await compsSales(adapters.comps, product, today)
+        : await findSales(send, product, today)
       work.research = result.research
       work.marketSearch = result.marketSearch
       return 'generating'
@@ -124,7 +129,9 @@ if (import.meta.main) {
   const mode = target.parse(process.env.PUTER_TARGET)
   const vision = devProvider(mode, process.env.PUTER_IMAGE_ANALYSIS,
     () => readFileSync('/run/secrets/openai_api_key', 'utf8').trim(), fetch)
-  const adapters = vision ? { vision, research } : { identify, research }
+  const comps = devSoldLookup(mode, !!vision, process.env.PUTER_COMPS_API,
+    () => readFileSync('/run/secrets/comps_api_key', 'utf8').trim(), fetch)
+  const adapters = vision ? { vision, research, comps } : { identify, research }
   const pool = await connect(mode)
   while (true) {
     if (!await processNext(pool, adapters)) await sleep(1000)

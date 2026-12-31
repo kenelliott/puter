@@ -121,6 +121,12 @@ function samples(values: number[]): Comparable[] {
   }))
 }
 
+it('rejects extreme price ratios when a wide absolute deviation would allow even a zero price', () => {
+  const rows = samples([1500,3999,10000,14500,15000,19000,21000,23500,26000,30000,59000])
+  expect([...saleBreakdown(rows).outliers].map((row) => row.price)).toEqual([1500,3999,59000])
+  expect(pricing(rows)?.median).toBe(20000)
+})
+
 it('uses the median after trimming both tails and ignores duplicate links, asking prices and shipping', () => {
   const rows = samples([100, 9500, 10000, 11000, 11500, 50000])
   const { used, outliers } = saleBreakdown([...rows, { ...rows[1], url: url(1) + '?abc' }, { ...rows[2], kind: 'Asking' }])

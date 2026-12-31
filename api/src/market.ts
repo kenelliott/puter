@@ -4,7 +4,7 @@ import { linkedResearch } from '../../shared/review.ts'
 import type { Transport } from './openai.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
-type Product = { brand: string; category: string; model: string; specs: string[] }
+export type Product = { brand: string; category: string; model: string; specs: string[] }
 const label = /^[\p{L}\d][\p{L}\d &+'-]{0,49}$/u
 const safe = (text: string) => label.test(text) && !/\d{7}|\b(serial|unknown|unsure|unidentified)\b/i.test(text)
 const units = /\b(?:\d{1,4}(?:\.\d)?[ -]?(?:qt|quarts?|watts?|w|gb|tb|inch|mm|oz|ml|liters?)|tilt[ -]head|bowl[ -]lift)\b/gi
@@ -68,7 +68,7 @@ const response = z.object({
   ]),
 })
 
-function listingUrl(raw: string) {
+export function listingUrl(raw: string) {
   const match = /^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?#]+\/)?([1-9]\d{8,13})\/?(?:[?#].*)?$/i.exec(raw)
   return match && 'https://www.ebay.com/itm/' + match[1]
 }
@@ -89,13 +89,18 @@ function feature(value: string) {
   return { key, unit: /^(tilthead|bowllift)$/.test(key) ? 'mechanism' : key.replace(/^[\d.]+/, '') }
 }
 
-function incompatible(specs: string[], title: string) {
+export function hasSpecification(title: string, spec: string) {
+  const expected = feature(spec).key
+  return (title.match(units) ?? []).some((term) => feature(term).key === expected)
+}
+
+export function incompatible(specs: string[], title: string) {
   const available = (title.match(units) ?? []).map(feature)
   return specs.map(feature).some(({ unit, key }) =>
     available.some((entry) => entry.unit === unit) && !available.some((entry) => entry.key === key))
 }
 
-function includesModel(title: string, model: string) {
+export function includesModel(title: string, model: string) {
   // Match WH-1000XM5 across spacing differences without accepting WH-1000XM50.
   const parts = model.toLowerCase().match(/[\p{L}\d]+/gu)
   return parts && new RegExp('(?:^|[^\\p{L}\\d])' + parts.join('[ -]*') + '(?![\\p{L}\\d])', 'u').test(title.toLowerCase())

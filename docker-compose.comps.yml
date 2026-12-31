@@ -1,0 +1,13 @@
+services:
+  api:
+    environment:
+      PUTER_COMPS_API: "true"
+  worker:
+    environment:
+      PUTER_COMPS_API: "true"
+    secrets:
+      - comps_api_key
+
+secrets:
+  comps_api_key:
+    environment: PUTER_COMPS_KEY

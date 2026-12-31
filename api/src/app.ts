@@ -7,7 +7,7 @@ import { listingEdit, saveListing, withChannels } from './listing.ts'
 import { demoPublisher, registerCaptures } from './captures.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
-export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher(), openai = false) {
+export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher(), openai = false, comps = false) {
   const app = Fastify({ exposeHeadRoutes: false, bodyLimit: 32_768 })
   observe?.(app)
   const items = inventory(pool)
@@ -27,7 +27,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
     }
   })
 
-  registerCaptures(app, pool, publisher, openai)
+  registerCaptures(app, pool, publisher, openai, comps)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1 FROM items LIMIT 1')
     return { status: 'ok' }
@@ -35,7 +35,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
 
   // The grid only needs the latest preview per buyer. Load full histories on demand.
   app.get('/api/listings', async () => ({
-    openai,
+    openai, comps,
     listings: (await db.item.findMany({
       omit: { minimumCents: true, workflow: true },
       orderBy: [{ createdAt: 'desc' }, { sku: 'asc' }],

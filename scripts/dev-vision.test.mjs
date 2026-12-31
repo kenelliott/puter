@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { visionOverride } from './dev-vision.mjs'
+import { compsOverride, visionOverride } from './dev-vision.mjs'
+
+test('CompsAPI needs both switches at dev startup and reads only its own literal', () => {
+  let reads = 0
+  const read = () => { reads++; return 'OPENAI_API_KEY=fake\nCOMPS_API_KEY=synthetic\nUNRELATED=ignore' }
+  for (const action of ['test', 'down', 'photos', 'migrate']) {
+    assert.equal(compsOverride(action, 'true', true, read), undefined)
+  }
+  for (const value of [undefined, 'false']) assert.equal(compsOverride('up', value, true, read), undefined)
+  assert.throws(() => compsOverride('up', 'true', false, read))
+  assert.throws(() => compsOverride('up', 'yes', true, read))
+  assert.equal(reads, 0)
+  assert.equal(compsOverride('up', 'true', true, read), 'synthetic')
+  for (const input of ['OPENAI_API_KEY=fake', 'COMPS_API_KEY=$OTHER', 'COMPS_API_KEY=a\nCOMPS_API_KEY=b']) {
+    assert.throws(() => compsOverride('up', 'true', true, () => input), /requires one readable literal COMPS_API_KEY/)
+  }
+})
 
 test('only enabled development startup can read the source', () => {
   let reads = 0

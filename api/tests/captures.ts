@@ -517,6 +517,38 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await get(16)).workflow.research).toEqual([])
   })
 
+  const configured = buildApp(pool, undefined, undefined, true, true)
+  app.addHook('onClose', async () => { await configured.close() })
+  it('requires explicit CompsAPI selection and prices a reviewed capture once without web search', async () => {
+    expect((await configured.inject('/api/listings')).json().comps).toBe(true)
+    const request = reviewed(18, camera)
+    const selected = { ...request, payload: { ...request.payload, compsPricing: true } }
+    expect((await enabled.inject(selected)).statusCode).toBe(409)
+    for (const patch of [{ webPricing: true }, { openai: false }]) {
+      expect((await configured.inject({ ...selected, payload: { ...selected.payload, ...patch } })).statusCode).toBe(400)
+    }
+    expect((await configured.inject(selected)).statusCode).toBe(201)
+    expect((await configured.inject(selected)).statusCode).toBe(200)
+    expect((await configured.inject(request)).statusCode).toBe(409)
+    expect((await configured.inject(put(18, camera))).statusCode).toBe(204)
+    const send = vi.fn<Transport>().mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+    const items = [100,110,120,130,140,800].map((price, i) => ({
+      title: 'KitchenAid Stand Mixer', item_id: '10000000000' + i, url: 'https://www.ebay.com/itm/10000000000' + i,
+      last_sold: '2026-12-21T01:00:00Z', price, condition: 'used', ai: { kind: 'item', junk: false },
+    }))
+    const comps = vi.fn(async () => Response.json({ ok: true, source: 'ebay', site: 'US', items }))
+    const adapters = { research, vision: { settings, send }, comps, today: '2026-12-31' }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(comps).toHaveBeenCalledExactlyOnceWith('KitchenAid Stand mixer')
+    expect(send).toHaveBeenCalledTimes(2)
+    const item = await get(18)
+    expect(item.workflow).toMatchObject({
+      compsPricing: true, webPricing: false, approval: null, review: { askingCents: 12000, minimumCents: null },
+      marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete' },
+    })
+    expect(item.workflow.research).toHaveLength(6)
+  })
+
   it('keeps an editable draft and usage after all web searches fail, without replaying photos', async () => {
     const request = reviewed(17, lamp)
     expect((await enabled.inject({ ...request, payload: { ...request.payload, webPricing: true } })).statusCode).toBe(201)

@@ -99,6 +99,7 @@ it('shows the external analysis disclosure and submits only reviewed photos in t
   click('New listing')
   expect(screen.getByText(/OpenAI image analysis is on/)).toBeTruthy()
   expect(screen.queryByText('Try sample photo')).toBeNull()
+  expect(screen.queryByLabelText(/Use CompsAPI/)).toBeNull()
   pick('Choose from library', 'first')
   const generate = screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement
   expect(generate.disabled).toBe(true)
@@ -420,10 +421,48 @@ it('saves one editable agent description separately from regenerated public copy
   } })
 })
 
+it('requires fresh consent when switching to a single CompsAPI lookup', async () => {
+  browserFiles()
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/listings'
+    ? Response.json({ listings: [], openai: true, comps: true }) : failed(409)))
+  render(<App />)
+  await screen.findByText(/No matching/)
+  click('New listing')
+  pick('Choose from library', 'first')
+  const selector = screen.getByLabelText(/Use CompsAPI/) as HTMLInputElement
+  expect(selector.checked).toBe(false)
+  check(/agree to send them to OpenAI/)
+  fireEvent.click(selector)
+  expect(screen.getByText(/CompsAPI receives only product search terms/)).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement).disabled).toBe(true)
+  check(/agree to send them to OpenAI/)
+  click('Generate listing')
+  await screen.findByText(/analysis settings or draft changed/)
+  expect(lastBody()).toMatchObject({ openai: true, webPricing: false, compsPricing: true, reviewed: true })
+})
+
 const sale = {
   source: 'Camera kit', condition: 'Good', date: '2026-10-01', kind: 'Sold', match: 'Exact',
   price: 18000, shipping: 0, url: 'https://example.invalid/listings/134',
 } as const
+
+it('displays CompsAPI usage, filtered sample and direct sales separately from web estimates', () => {
+  const item = details()
+  const work = item.workflow!
+  work.compsPricing = true
+  work.marketSearch = { provider: 'compsapi', status: 'complete', searches: 1, costCents: null, returned: 239 }
+  work.research = [160, 170, 180, 190, 200, 950].map((price, i) => ({
+    ...sale, match: 'Similar', price: price * 100, source: 'Camera ' + i, url: sale.url + i,
+  }))
+  editor(item)
+  expect(screen.getByText('CompsAPI · 1 request')).toBeTruthy()
+  expect(screen.getByText(/5 of 239 US listings used/)).toBeTruthy()
+  expect(screen.getByText('Sold $160')).toBeTruthy()
+  expect(screen.getByText('$180 recommended')).toBeTruthy()
+  expect(screen.queryByText(/Two searches|Cost unknown/)).toBeNull()
+  input('Product or model', 'X')
+  expect(screen.getByText('$180 recommended')).toBeTruthy()
+})
 
 it('shows the filtered web median and keeps the excluded sale link available for inspection', () => {
   const item = details()

@@ -16,7 +16,7 @@ Review the public copy, set the minimum, select channels and confirm measurement
 
 ### Opt in to OpenAI image analysis
 
-Use the same development stack and the confirmed nonproduction project. The [launcher](scripts/dev-vision.mjs) accepts only the literal `OPENAI_API_KEY` assignment in the approved local source `.env/prd.env`. It never sources that file. The [override](docker-compose.vision.yml) grants the [Compose secret](https://docs.docker.com/reference/compose-file/secrets/) and an outbound network to the worker. The browser and API receive only the mode flag.
+Use the same development stack and the confirmed nonproduction project. The [launcher](scripts/dev-vision.mjs) reads the literal `OPENAI_API_KEY` assignment in the approved local source `.env/prd.env` for image analysis. It never sources that file. The [override](docker-compose.vision.yml) grants the [Compose secret](https://docs.docker.com/reference/compose-file/secrets/) and an outbound network to the worker. The browser and API receive only the mode flags.
 
 ```powershell
 $env:PUTER_IMAGE_ANALYSIS = 'true'
@@ -27,10 +27,23 @@ Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose 
 
 New captures under this disclosure also use up to four separately billed OpenAI web searches for public eBay sales. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing) for the evidence rules. Open the linked listings to check the matches. The worker fills in the median when at least three sales qualify. You control the asking price and private minimum. Shipping rates and publication remain simulated.
 
-To return to the demo, run the following and reload the browser. The switch is read at stack startup. Leaving it unset also selects the demo. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
+### Try CompsAPI sold prices
+
+With the additional development switch enabled, the launcher reads the literal `COMPS_API_KEY` assignment from the same approved source as a separate worker-only secret.
+
+```powershell
+$env:PUTER_IMAGE_ANALYSIS = 'true'
+$env:PUTER_COMPS_API = 'true'
+pnpm.cmd stack:up
+```
+
+Reload the dashboard and select photos in **New listing**. Check **Use CompsAPI for pricing** before confirming the disclosure. This replaces the web searches for this draft with one sold lookup if the worker identifies a product. It resets for the next listing. Only public search terms go to CompsAPI. Image analysis still uses OpenAI. See [provider selection and filters](docs/listing-pipeline.md#3-market-research-and-pricing).
+
+To return to the demo, run the following and reload the browser. Both switches default to off at stack startup. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
 
 ```powershell
 $env:PUTER_IMAGE_ANALYSIS = 'false'
+$env:PUTER_COMPS_API = 'false'
 pnpm.cmd stack:up
 ```
 

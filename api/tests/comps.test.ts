@@ -1,0 +1,82 @@
+import { expect, it, vi } from 'vitest'
+import { compsSales, devSoldLookup, type SoldLookup } from '../src/comps.ts'
+
+const today = '2026-12-31'
+const product = { brand: 'Example', category: 'Stand mixer', model: '', specs: ['5 QT', '325 W'] }
+const row = {
+  item_id: '123456789012', title: 'Example Art 5-Quart Stand Mixer 325W', condition: 'Used', price: 152.99,
+  last_sold: '2026-12-25T10:06:00Z', url: 'https://www.ebay.com/itm/123456789012?tracking=1',
+  ai: { kind: 'item', junk: false },
+}
+const page = (items: unknown[], patch = {}) => Response.json({ ok: true, source: 'ebay', site: 'US', items, ...patch })
+
+it('only reads an enabled dev secret and confines it to a single direct sold request', async () => {
+  const read = vi.fn(() => 'synthetic')
+  const send = vi.fn<typeof fetch>(async () => page([row, row]))
+  expect(devSoldLookup('dev', true, undefined, read, send)).toBeUndefined()
+  expect(devSoldLookup('test', false, 'false', read, send)).toBeUndefined()
+  for (const mode of ['test', 'production', undefined]) expect(() => devSoldLookup(mode, true, 'true', read, send)).toThrow()
+  expect(() => devSoldLookup('dev', false, 'true', read, send)).toThrow()
+  expect(() => devSoldLookup('dev', true, 'yes', read, send)).toThrow()
+  expect(read).not.toHaveBeenCalled()
+  for (const key of ['', 'invalid token']) expect(() => devSoldLookup('dev', true, 'true', () => key, send)).toThrow()
+  const lookup = devSoldLookup('dev', true, 'true', read, send)
+  const found = await compsSales(lookup, product, today)
+  expect(send).toHaveBeenCalledTimes(1)
+  const [url, options] = send.mock.calls[0]
+  expect(String(url)).toBe('https://api.compsapi.com/v1/sold?q=Example+Stand+mixer+5+qt&days=90&site=US&condition=used&size=240&ai=1')
+  expect(options).toMatchObject({ redirect: 'error', headers: { 'X-API-Key': 'synthetic' } })
+  expect(options?.body).toBeUndefined()
+  expect(found.marketSearch).toMatchObject({ status: 'complete', provider: 'compsapi', searches: 1, returned: 2 })
+  expect(found.research).toEqual([{
+    kind: 'Sold', condition: 'Used', match: 'Similar', source: row.title, price: 15299, shipping: null,
+    url: 'https://www.ebay.com/itm/123456789012', date: '2026-12-25',
+  }])
+})
+
+it('only accepts exact model tokens, while preserving known shipping and integer cents', async () => {
+  const lookup = vi.fn<SoldLookup>(async () => page([
+    { ...row, title: 'Example MX420 Mixer' }, { ...row, title: 'Example MX-42 Mixer', shipping_cost: 12.05 },
+  ]))
+  const found = await compsSales(lookup, { ...product, model: 'MX-42' }, today)
+  expect(lookup).toHaveBeenCalledExactlyOnceWith('Example MX-42')
+  expect(found.research).toMatchObject([{ match: 'Exact', source: 'Example MX-42 Mixer', shipping: 1205 }])
+})
+
+it('keeps fractional capacities distinct from larger sizes and ignores missing labels', async () => {
+  const lookup = async () => page([{ ...row, title: 'Example 4.5-Quart Stand Mixer' },
+    { ...row, title: 'Example 45qt Stand Mixer' }])
+  const found = await compsSales(lookup, { ...product, specs: ['4.5 qt'] }, today)
+  expect(found.research).toMatchObject([{ source: 'Example 4.5-Quart Stand Mixer' }])
+  const offline = await compsSales(async () => page([{ ...row, ai: null }]), product, today)
+  expect(offline.marketSearch.status).toBe('unavailable')
+})
+
+it('rejects mismatched items, invalid amounts and links, stale sales and missing classifications', async () => {
+  const rows = [
+    { item_id: '123456789099' }, { url: 'https://example.invalid/itm/123456789012' }, { currency: 'CAD' },
+    { title: 'Example 4.5QT stand mixer' }, { title: 'Example Stand Mixer 5 qt 600W' }, { title: 'Example Mixer Bowl 5 qt' },
+    { title: 'Example Stand Mixer 5 qt not working' }, { title: 'Other stand mixer 5 qt' }, { title: 'Example Stand Mixer' },
+    { last_sold: '2027-01-01T00:00:00Z' }, { last_sold: '2025-01-01T00:00:00Z' },
+    { condition: 'New' }, { ai: null }, { ai: { kind: 'accessory', junk: true } },
+    { price: 1.001 }, { price: 0 }, { shipping_cost: -1 },
+  ].map((change) => ({ ...row, ...change }))
+  expect((await compsSales(async () => page(rows), product, today)).research).toEqual([])
+  const broad = await compsSales(async () => page([row]), { ...product, specs: [] }, today)
+  expect(broad.research).toHaveLength(1)
+})
+
+it('skips ambiguous products, never retries failures or treats an unexpected market as USD', async () => {
+  const lookup = vi.fn<SoldLookup>().mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 429 })).mockResolvedValueOnce(page([row], { currency: 'CAD' }))
+    .mockResolvedValueOnce(page([row], { site: 'UK' }))
+  expect((await compsSales(lookup, null, today)).marketSearch).toMatchObject({ status: 'insufficient-identity', searches: 0 })
+  expect((await compsSales(undefined, product, today)).marketSearch).toMatchObject({ status: 'unavailable', searches: 0 })
+  expect(lookup).not.toHaveBeenCalled()
+  for (let i = 1; i <= 4; i++) {
+    expect(await compsSales(lookup, product, today)).toMatchObject({
+      research: [], marketSearch: { status: 'unavailable', searches: 1 },
+    })
+    expect(lookup).toHaveBeenCalledTimes(i)
+  }
+})

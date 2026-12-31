@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { photoInput } from './photo-input.mjs'
-import { visionOverride } from './dev-vision.mjs'
+import { compsOverride, visionOverride } from './dev-vision.mjs'
 
 const action = process.argv[2]
 const databaseTask = ['status', 'migrate', 'seed', 'setup', 'diff', 'generate'].includes(action)
@@ -21,9 +21,14 @@ const socket = process.platform === 'win32'
 const env = { COMPOSE_DISABLE_ENV_FILE: '1' }
 const files = ['-f', file]
 const visionKey = visionOverride(action, process.env.PUTER_IMAGE_ANALYSIS)
+const compsKey = compsOverride(action, process.env.PUTER_COMPS_API, Boolean(visionKey))
 if (visionKey) {
   files.push('-f', 'docker-compose.vision.yml')
   env.PUTER_VISION_KEY = visionKey
+}
+if (compsKey) {
+  files.push('-f', 'docker-compose.comps.yml')
+  env.PUTER_COMPS_KEY = compsKey
 }
 for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'LOCALAPPDATA', 'APPDATA']) {
   if (process.env[key]) env[key] = process.env[key]
