@@ -99,7 +99,7 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
     return 'generating'
   }
   const review = generate(work, analysis)
-  review.askingCents = pricing(work.research, work.marketSearch ? minimumLiveSales : 1)?.median ?? null
+  review.askingCents = pricing(work.research, work.marketSearch ? minimumLiveSales : 1)?.recommended ?? null
   work.review = review
   return analysis.question ? 'needs-info' : 'ready'
 }

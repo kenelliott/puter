@@ -24,6 +24,20 @@ function samples(values: number[]): Comparable[] {
   }))
 }
 
+it.each([
+  [1, 100], [1249, 1200], [1250, 1300], [4999, 5000], [5000, 5000],
+  [5001, 5000], [5249, 5000], [5250, 5500], [18748, 18500], [20750, 21000],
+])('rounds a %i-cent suggestion to %i cents without changing sold prices', (price, recommended) => {
+  expect(pricing(samples([price]))).toMatchObject({ low: price, high: price, median: price, recommended })
+})
+
+it('applies the threshold independently after each adjustment, including half-cent medians', () => {
+  expect(pricing(samples([5200]))).toMatchObject({ quick: 4700, recommended: 5000, highAsk: 5500 })
+  expect(pricing(samples([4900]))).toMatchObject({ quick: 4400, recommended: 4900, highAsk: 5500 })
+  expect(pricing(samples([5249, 5250]))).toMatchObject({ median: 5250, recommended: 5000 })
+  expect(pricing(samples([2_147_483_647]))?.highAsk).toBe(2_147_483_500)
+})
+
 it('rejects extreme price ratios when a wide absolute deviation would allow even a zero price', () => {
   const rows = samples([1500,3999,10000,14500,15000,19000,21000,23500,26000,30000,59000])
   expect([...saleBreakdown(rows).outliers].map((row) => row.price)).toEqual([1500,3999,59000])

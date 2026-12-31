@@ -1,5 +1,5 @@
 /** Seller review contract. Never serialize a Review as marketplace or model input. */
-import type { Comparable, Review } from './review.ts'
+import { maxPriceCents, type Comparable, type Review } from './review.ts'
 
 export type { Comparable, Review }
 export type Market = Review['markets'][number]
@@ -90,9 +90,13 @@ export function suggestedCopy(analysis: Analysis | null, review: Review, notes: 
   return { title, description: [description, notes].filter(Boolean).join('\n') }
 }
 
-function midpoint(sorted: number[]) {
+function middlePairTotal(sorted: number[]) {
   const mid = Math.floor(sorted.length / 2)
-  return Math.round((sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2)
+  return sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]
+}
+
+function midpoint(sorted: number[]) {
+  return Math.round(middlePairTotal(sorted) / 2)
 }
 
 /** Broad category evidence remains useful when the seller fills an initially unknown model. */
@@ -132,16 +136,26 @@ export function saleBreakdown(samples: Comparable[]) {
   return { sales, outliers, used: candidates.filter((sale) => !outliers.has(sale)) }
 }
 
-/** Use distinct sold item prices in cents, without shipping or asking prices. */
+// Apply the percentage before rounding. Using both middle prices keeps a
+// half-cent median from rounding up across a dollar or five-dollar midpoint.
+function suggestedAsk(pairTotal: number, percent: number) {
+  const scale = 2 * 100
+  const scaledCents = pairTotal * percent
+  const step = scaledCents > 5000 * scale ? 500 : 100
+  const steps = Math.round(scaledCents / (step * scale))
+  return Math.max(1, Math.min(steps, Math.floor(maxPriceCents / step))) * step
+}
+
+/** Keep sold prices and the median in cents. Only the three suggested asks use cash increments. */
 export function pricing(samples: Comparable[], minimum = 1) {
   const { used } = saleBreakdown(samples)
   const amounts = used.map((row) => row.price).sort((a, b) => a - b)
   if (!amounts.length || amounts.length < minimum) return null
-  const median = midpoint(amounts)
+  const pairTotal = middlePairTotal(amounts)
   return {
-    count: amounts.length, low: amounts[0], high: amounts[amounts.length - 1], median,
+    count: amounts.length, low: amounts[0], high: amounts[amounts.length - 1], median: Math.round(pairTotal / 2),
     confidence: used.filter((row) => row.match === 'Exact').length >= 3 || amounts.length >= 8 ? 'Moderate' : 'Low',
-    quick: Math.round(median * 0.9), highAsk: Math.round(median * 1.1),
+    quick: suggestedAsk(pairTotal, 90), recommended: suggestedAsk(pairTotal, 100), highAsk: suggestedAsk(pairTotal, 110),
   }
 }
 

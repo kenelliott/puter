@@ -217,7 +217,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       [1, 2, 3, 4].map((id) => '/?sample-listing=xm5-' + id))
     expect(workflow.review).not.toHaveProperty('manual')
     expect(pricing([...samples, samples[0], { ...samples[0], match: 'Exclude' }])).toEqual({
-      count: 3, low: 16000, high: 20000, median: 18000, confidence: 'Moderate', quick: 16200, highAsk: 19800,
+      count: 3, low: 16000, high: 20000, median: 18000, confidence: 'Moderate',
+      quick: 16000, recommended: 18000, highAsk: 20000,
     })
     expect(pricing([samples[3]])).toBeNull()
     expect(pricing([{ ...samples[0], match: 'Similar', url: 'https://example.invalid/1' }])?.confidence).toBe('Low')
@@ -520,7 +521,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await configured.inject(request)).statusCode).toBe(409)
     expect((await configured.inject(put(18, camera))).statusCode).toBe(204)
     const send = vi.fn<Transport>().mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
-    const items = [100,110,120,130,140,800].map((price, i) => ({
+    const items = [100,110,122.49,130,140,800].map((price, i) => ({
       title: 'KitchenAid Stand Mixer', item_id: '10000000000' + i, url: 'https://www.ebay.com/itm/10000000000' + i,
       last_sold: '2026-12-21T01:00:00Z', price, condition: 'used', ai: { kind: 'item', junk: false },
     }))
@@ -535,6 +536,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete', cached: false },
     })
     expect(item.workflow.research).toHaveLength(6)
+    expect(pricing(item.workflow.research)?.median).toBe(12249)
+    expect(item.askingCents).toBe(12000)
     expect(item.workflow).not.toHaveProperty('webPricing')
     expect(JSON.stringify(item.workflow.review)).not.toContain('ebay.com')
     const review = { ...item.workflow.review, category: 'Camera', askingCents: 5000 }

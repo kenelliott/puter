@@ -2,9 +2,10 @@ import { z } from 'zod'
 import { sampleListings } from './sampleListings.ts'
 
 export const market = z.enum(['Facebook', 'eBay'])
+export const maxPriceCents = 2_147_483_647
 const label = z.string().trim().max(120, 'Use 120 characters or fewer.')
 const nonnegative = z.number().min(0, 'Enter zero or a positive amount.')
-  .max(2_147_483_647, 'Enter $21,474,836.47 or less.')
+  .max(maxPriceCents, 'Enter $21,474,836.47 or less.')
   .refine(Number.isInteger, 'Use no more than two decimal places.')
 const price = nonnegative.refine((amount) => amount > 0, 'Enter a price greater than zero.')
 const dimension = z.number().min(0).max(200, 'Use 200 inches or less.')

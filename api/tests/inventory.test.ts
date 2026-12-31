@@ -39,7 +39,7 @@ beforeAll(async () => {
     await blank.query('BEGIN')
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
       '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache',
-      '0008_listing_events']) {
+      '0008_listing_events', '0009_round_draft_suggestions']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
@@ -391,6 +391,39 @@ it('protects pending terms and requires seller confirmation to record a sale', a
 })
 
 captureTests(app, pool)
+
+it('upgrades untouched generated asks once and preserves saved, approved and protected prices', async () => {
+  const migration = readFileSync('prisma/migrations/0009_round_draft_suggestions/migration.sql', 'utf8')
+  const db = await pool.connect()
+  try {
+    await db.query('BEGIN')
+    for (const [sku, phase, revision, price, floor, expected] of [
+      ['MIXER', 'needs-info', 4, 18748, null, 18500],
+      ['SMALL', 'ready', 4, 1250, null, 1300],
+      ['ALIGNED', 'ready', 4, 18500, null, 18500],
+      ['EDITED', 'ready', 5, 18748, null, 18748],
+      ['APPROVED', 'approved', 4, 18748, null, 18748],
+      ['FLOOR', 'needs-info', 4, 18748, 18700, 18748],
+    ] as const) {
+      const workflow = {
+        attempts: 1, approval: phase === 'approved' ? { revision } : null,
+        research: [{ price }], review: { askingCents: price, minimumCents: floor, markets: [] },
+      }
+      await db.query(`INSERT INTO items(sku,title,phase,revision,asking_cents,minimum_cents,workflow)
+        VALUES ($1,'Test',$2,$3,$4,$5,$6)`, ['CAP-' + sku, phase, revision, price, floor, workflow])
+      await db.query(migration)
+      await db.query(migration)
+      const { rows } = await db.query('SELECT revision, asking_cents, workflow FROM items WHERE sku=$1', ['CAP-' + sku])
+      expect(rows).toEqual([{
+        revision: price === expected ? revision : revision + 1,
+        asking_cents: expected, workflow: { ...workflow, review: { ...workflow.review, askingCents: expected } },
+      }])
+    }
+  } finally {
+    await db.query('ROLLBACK')
+    db.release()
+  }
+})
 
 it('streams committed changes to same-origin listing subscribers', async () => {
   await testListingEvents(pool)

@@ -34,6 +34,7 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
   const comps = search?.provider === 'compsapi'
   const { sales, used, outliers } = saleBreakdown(listings)
   const estimate = pricing(listings, search ? minimumLiveSales : 1)
+  const rounded = estimate && estimate.median !== estimate.recommended
   const evidence = listings.map((row, i) => (
     <div key={i} className="evidence">
       <span>
@@ -60,10 +61,12 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
       </small>}
       {estimate ? (
         <div className="estimate">
-          <strong>{money(estimate.median)} recommended</strong>
-          <small>{estimate.count} comparable sales · {money(estimate.low)} – {money(estimate.high)} · {estimate.confidence} confidence</small>
+          <strong>{money(estimate.recommended)} recommended</strong>
+          <small>{estimate.count} comparable sales · {money(estimate.low)} – {money(estimate.high)} · {estimate.confidence} confidence
+            {rounded && <> · Sold median {money(estimate.median)}</>}
+          </small>
           <div className="strategies">
-            {[['Quick sale', estimate.quick], ['Median', estimate.median], ['Higher ask', estimate.highAsk]].map(
+            {[['Quick sale', estimate.quick], [rounded ? 'Near median' : 'Median', estimate.recommended], ['Higher ask', estimate.highAsk]].map(
               ([name, value]) => <button type="button" key={name} onClick={() => update({ askingCents: Number(value) })}>
                 {name}<strong>{money(Number(value))}</strong>
               </button>,

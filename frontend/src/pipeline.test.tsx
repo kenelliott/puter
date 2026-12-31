@@ -478,6 +478,47 @@ const sale = {
   price: 18000, shipping: 0, url: 'https://example.invalid/listings/134',
 } as const
 
+it('shows and applies rounded price options without changing the sale or a manual ask', () => {
+  const item = details()
+  item.workflow!.research = [{ ...sale, price: 5185 }]
+  item.workflow!.review.askingCents = 5123
+  editor(item)
+  expect(screen.getByText('Sold $51.85')).toBeTruthy()
+  expect(screen.getByText(/Sold median \$51.85/)).toBeTruthy()
+  expect(screen.getByText('$50 recommended')).toBeTruthy()
+  const ask = screen.getByLabelText<HTMLInputElement>('Asking price ($)')
+  expect(ask.value).toBe('51.23')
+  click(/Quick sale/)
+  expect(ask.value).toBe('47')
+  click(/Higher ask/)
+  expect(ask.value).toBe('55')
+  click(/median/i)
+  expect(ask.value).toBe('50')
+  input('Asking price ($)', '52.75')
+  expect(ask.value).toBe('52.75')
+})
+
+it('rounds all three mixer suggestions from the saved sales, without rerunning research', () => {
+  const item = details()
+  const work = item.workflow!
+  work.compsPricing = true
+  work.marketSearch = { provider: 'compsapi', status: 'complete', searches: 1, costCents: null, returned: 239 }
+  work.research = Array.from({ length: 93 }, (_, i) => ({
+    ...sale, source: 'Mixer ' + i, price: i < 42 ? 18000 : i < 84 ? 19496 : 95000, url: sale.url + i,
+  }))
+  work.review.askingCents = 18500
+  const { api } = editor(item)
+  expect(screen.getByText(/84 of 239 US listings used/)).toBeTruthy()
+  expect(screen.getByText('$185 recommended')).toBeTruthy()
+  const ask = screen.getByLabelText<HTMLInputElement>('Asking price ($)')
+  expect(ask.value).toBe('185')
+  for (const [name, value] of [[/Quick sale/, '170'], [/Higher ask/, '205'], [/median/i, '185']] as const) {
+    click(name)
+    expect(ask.value).toBe(value)
+  }
+  expect(api).not.toHaveBeenCalled()
+})
+
 it('displays CompsAPI usage, filtered sample and direct sales separately from web estimates', () => {
   const item = details()
   const work = item.workflow!
@@ -575,7 +616,9 @@ it('links to automatic listings, excludes asking prices and resets shipping on m
   expect(screen.getByText('Asking $260')).toBeTruthy()
   expect(screen.getByText('$180 recommended')).toBeTruthy()
   click(/Quick sale/)
-  expect(screen.getByDisplayValue('162')).toBeTruthy()
+  expect(screen.getByDisplayValue('160')).toBeTruthy()
+  click(/Higher ask/)
+  expect(screen.getByDisplayValue('200')).toBeTruthy()
   click(/Median/)
   check('eBay')
   input('eBay fulfillment','shipping')
