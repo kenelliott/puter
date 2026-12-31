@@ -24,8 +24,21 @@ model Item {
   eventAt      DateTime? @map("event_at") @db.Timestamptz(3)
   agreedCents  Int?     @map("agreed_cents")
   notes        String?
+  phase        String?
+  workflow     Json?
+  photos       ItemPhoto[]
   threads      Conversation[]
   @@map("items")
+}
+
+model ItemPhoto {
+  sku       String
+  item      Item   @relation(fields: [sku], references: [sku], onDelete: Cascade)
+  digest    String
+  original  Bytes
+  preview   Bytes
+  @@id([sku, digest])
+  @@map("item_photos")
 }
 
 model Conversation {

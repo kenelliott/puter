@@ -6,6 +6,14 @@ Open an item and choose **Edit listing** to update its title, description, askin
 
 An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. A pending item can be sold at the agreed price or removed after the seller confirms an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
 
+## Try the photo workflow
+
+With the development stack running, choose **New listing → Try sample photo**. Review the synthetic photo, check the privacy box and select **Generate listing**. Open the item under **Drafts**. To try an ambiguous example, select `frontend/public/products/camera.jpg` from the library. Manual entry is still available below the photo controls.
+
+The local worker matches exact synthetic examples. The headphones give a $180 demonstration median and provisional packaging. The camera prompts for model identification. Other images require manual details. Use synthetic files only. No image is sent to a model, research provider, carrier or marketplace. The gateway is local and unauthenticated. Physical phone access over private HTTPS remains an operator setup task.
+
+Review the public copy, set the minimum, select channels and confirm measurements if shipping. Approval saves a revision. **Simulate eBay post** writes only to an in-memory sink. Copying Facebook text leaves the post unconfirmed. Confirming one direct listing URL marks that channel active locally. See the [implementation checklist and remaining work](docs/listing-pipeline.md).
+
 ## Run the development stack
 
 Use Node 26, pnpm 12.31.0 and Docker Desktop with Linux containers on Windows, or a local Linux Docker engine with Compose. Use a dedicated development engine. No credentials or environment files are required.
@@ -18,6 +26,7 @@ Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5
 
 - **frontend/** contains React, MUI, TypeScript and Vite. Nginx serves the built UI and routes `/api/` to Fastify. Only the loopback gateway publishes a host port.
 - **api/** contains Fastify, Zod validation, PostgreSQL, Prisma migrations and Docker integration tests. The API checks database identity, upgrades the original schema and seeds examples on first use.
+- **worker** runs in a separate container on the internal database network. It claims each pending photo task using a row lock, runs one local stage and commits its progress. The test project runs the same worker against temporary PostgreSQL, with a Chromium test of the compiled UI.
 - **scripts/compose.mjs** pins the local development engine and project, disables implicit environment file loading and isolates each test run. Use this wrapper instead of an unqualified Compose command.
 
 | Command from the repository root | Effect |
@@ -59,12 +68,16 @@ Use only synthetic data. These private development endpoints expose the seller's
 | GET | `/api/health` | Check database connectivity and the inventory table. |
 | GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
 | GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
+| POST | `/api/captures` | Register a reviewed selection. The UUID, ordered SHA-256 photo digests and public notes identify a retry. Returns the assigned SKU. |
+| PUT | `/api/captures/:sku/photos/:digest` | Upload one original as `application/octet-stream`. Accepts JPEG, PNG, WebP or HEIC up to 12 MiB, up to 10 distinct files per capture. The last upload queues analysis. |
+| GET | `/api/captures/:sku/photos/:digest` | Return a resized JPEG copy with metadata removed. Originals stay in PostgreSQL. |
+| PUT | `/api/captures/:sku` | Apply a revision-checked save, approval, failed analysis retry, simulated post or seller confirmation. See [commands](api/src/captures.ts) and [review fields](shared/listing.ts). |
 | PUT | `/api/listings/:sku` | Save the current listing revision. Returns 204, 400 for invalid fields, 404 for an unknown SKU, or 409 for a stale revision, unavailable status or occupied slot. |
 | GET | `/api/items` | List inventory ordered by SKU. |
 | GET | `/api/items/DEMO-1` | Return a single item or 404. |
 | POST | `/api/items` | Create a draft with a unique SKU. Returns 201 or 409 on a duplicate. |
-| PUT | `/api/items/:sku` | Replace a draft using its current revision. Omit the SKU from the body. |
-| DELETE | `/api/items/:sku?revision=1` | Delete only the matching draft without conversations. Returns 204 on success. |
+| PUT | `/api/items/:sku` | Replace a manual draft using its current revision. Omit the SKU from the body. |
+| DELETE | `/api/items/:sku?revision=1` | Delete only the matching manual draft without conversations. Returns 204 on success. |
 
 Send `X-Puter-Client: local` for writes and `Content-Type: application/json` for request bodies. An example POST body follows.
 

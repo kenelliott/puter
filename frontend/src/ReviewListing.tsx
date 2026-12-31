@@ -1,0 +1,250 @@
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Alert, Button } from '@mui/material'
+import { photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
+import { money, phaseNames, type Details } from './listings'
+import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
+import { approvalSchema, draftSchema } from '../../shared/review'
+import { Field, ReviewErrors } from './ReviewField'
+
+export function Gallery({ item }: { item: Details }) {
+  const [selected, select] = useState(0)
+  const photos = item.workflow!.photos.map((digest) => photoPath(item.sku, digest))
+  return (
+    <div className="gallery">
+      <img src={photos[selected]} alt={'Item photo ' + (selected + 1)} />
+      <div>{photos.map((src, index) => (
+        <button type="button" key={src} aria-pressed={index === selected} onClick={() => select(index)}>
+          <img src={src} alt={'View photo ' + (index + 1)} />
+        </button>
+      ))}</div>
+    </div>
+  )
+}
+
+function Knowledge({ review, update }: EditorProps) {
+  return (
+    <section>
+      <h3 id="agent-heading">Agent knowledge</h3>
+      <small id="agent-help">The agent can use this in replies after approval. It stays off the public listing. Leave out private details.</small>
+      <Field name="agentDescription">{(props) => (
+        <textarea {...props} aria-labelledby="agent-heading" rows={6} maxLength={12000}
+          aria-describedby={['agent-help', props['aria-describedby']].filter(Boolean).join(' ')}
+          placeholder="Add details about testing, accessories, compatibility or common buyer questions."
+          value={review.agentDescription} onChange={(e) => update({ agentDescription: e.target.value })} />
+      )}</Field>
+    </section>
+  )
+}
+
+function Preview({ market, review, full = false }: { market: Market; review: Review; full?: boolean }) {
+  const post = publicPost(review, market)
+  return (
+    <article className="preview">
+      <small>{market === 'Facebook' ? 'Facebook Marketplace' : 'eBay'} · {post.fulfillment === 'both' ? 'pickup and shipping' : post.fulfillment}</small>
+      <h4>{post.title}</h4>
+      <strong>{money(post.askingCents)}</strong>
+      <p>{post.condition} · {post.category}</p>
+      {full && <p className="description">{post.description}</p>}
+    </article>
+  )
+}
+
+type Command = (action: string, fields?: object) => Promise<void>
+function Handoff({ item, send }: { item: Details; send: Command }) {
+  const { approval, review, photos } = item.workflow!
+  const [message, setMessage] = useState('')
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage('Copied. Confirm the post separately.')
+    } catch {
+      setMessage('Select the preview text to copy it manually.')
+    }
+  }
+  return (
+    <section>
+      <h3>Approved · revision {approval!.revision}</h3>
+      <p>Only one marketplace can be active. The demo never posts online. Confirm a direct URL only after posting.</p>
+      {photos.map((id, i) => <a className="download" key={id} href={photoPath(item.sku, id)}
+        download={item.sku + '-' + (i + 1) + '.jpg'}>Photo {i + 1}</a>)}
+      {review.markets.map((market) => {
+        const post = publicPost(review, market)
+        return (
+          <section key={market}>
+            <Preview market={market} review={review} full />
+            <strong>{approval!.states[market]}</strong>
+            {market === 'Facebook' ? (
+              <div className="copy-actions">
+                <Button onClick={() => void copy(post.title)}>Copy title</Button>
+                <Button onClick={() => void copy(post.description)}>Copy description</Button>
+                <Button onClick={() => void copy(money(post.askingCents))}>Copy price</Button>
+                <a href="https://www.facebook.com/marketplace/create/item" rel="noopener noreferrer" target="_blank">Open Marketplace</a>
+              </div>
+            ) : <Button onClick={() => void send('simulate')}>Simulate eBay post</Button>}
+            {message && market === 'Facebook' && <p role="status">{message}</p>}
+            <form onSubmit={(event) => {
+              event.preventDefault()
+              void send('confirm', { market, url: new FormData(event.currentTarget).get('url') })
+            }}>
+              <label>{market} listing URL<input required name="url" type="url" placeholder="https://" /></label>
+              <Button type="submit">Confirm {market} listing</Button>
+            </form>
+          </section>
+        )
+      })}
+    </section>
+  )
+}
+
+export function ReviewListing({ item, reload }: { item: Details; reload: () => void }) {
+  const work = item.workflow!
+  const [review, setReview] = useState(work.review)
+  const [amounts, setAmounts] = useState<Partial<Record<MoneyField, string>>>({})
+  const [editing, setEditing] = useState(!work.approval)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const form = useRef<HTMLFieldSetElement>(null)
+  const [attempt, setAttempt] = useState<{ action: 'save' | 'approve' }>()
+  function validate(action: 'save' | 'approve') {
+    const schema = action === 'approve' ? approvalSchema : draftSchema
+    // Compare the typed dollars with the integer cents before submitting any rounded amount.
+    return schema.superRefine((data, ctx) => {
+      for (const field of Object.keys(amounts) as MoneyField[]) {
+        const raw = amounts[field]
+        if (raw && Number(raw) !== (data[field] ?? 0) / 100) {
+          ctx.addIssue({ code: 'custom', path: [field], message: 'Use no more than two decimal places.' })
+        }
+      }
+    }).safeParse(review)
+  }
+  const validation = attempt && validate(attempt.action)
+  const multiple = !!work.analysis?.multiple
+
+  // Focus only on a failed submission. Revalidating while typing must never move the cursor.
+  useLayoutEffect(() => {
+    if (!attempt) return
+    const first = form.current?.querySelector<HTMLElement>('[aria-invalid="true"]')
+    first?.focus({ preventScroll: true })
+    first?.scrollIntoView?.({ block: 'center' })
+  }, [attempt])
+
+  const update = (fields: Partial<Review>) => {
+    // A sample price and package belong to the identified model.
+    const correctingModel = fields.model !== undefined && work.analysis?.model && review.model === work.analysis.model
+    if ('askingCents' in fields || correctingModel) setAmounts({ ...amounts, askingCents: undefined })
+    if (correctingModel) {
+      setReview({ ...review, ...fields, askingCents: null, parcel: { ...review.parcel, confirmed: false },
+        agentDescription: review.agentDescription === suggestedAgentDescription(work.analysis!) ? '' : review.agentDescription })
+      return
+    }
+    setReview({ ...review, ...fields })
+  }
+  const editor: EditorProps = {
+    review, update,
+    amount(field) {
+      const cents = field === 'fees' && review.fees === 0 && review.fulfillment !== 'pickup' ? null : review[field]
+      return {
+        value: amounts[field] ?? (cents === null ? '' : String(cents / 100)),
+        onChange(event) {
+          const raw = event.target.value
+          const empty = field === 'fees' || field === 'packaging' ? 0 : null
+          setAmounts({ ...amounts, [field]: raw })
+          setReview({ ...review, [field]: raw ? Math.round(Number(raw) * 100) : empty })
+        },
+      }
+    },
+  }
+  const copy = suggestedCopy(work.analysis, review, work.notes)
+  const send: Command = async (action, fields) => {
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/captures/' + item.sku, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Puter-Client': 'local' },
+        body: JSON.stringify({ revision: item.revision, action, ...fields }),
+      })
+      if (response.status === 409) setError('This draft changed or is unavailable. Reload to see the latest revision.')
+      else if (!response.ok) setError('Check listing fields, prices, channels and any package details or links.')
+      else reload()
+    } catch {
+      setError('Unable to save. Check your connection and retry.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function save(action: 'save' | 'approve') {
+    const result = validate(action)
+    if (!result.success || (action === 'approve' && multiple)) {
+      setError('')
+      setAttempt({ action })
+      return
+    }
+    setAttempt(undefined)
+    void send(action, { review: result.data })
+  }
+
+  return (
+    <fieldset ref={form} disabled={busy} className="review">
+      <ReviewErrors error={validation?.error} multiple={attempt?.action === 'approve' && multiple}>
+        <small>{phaseNames[item.phase!]} · {item.sku}</small>
+        <Field name="photos">{(props) => (
+          <div role="group" aria-label="Item photos" tabIndex={-1} {...props}><Gallery item={item} /></div>
+        )}</Field>
+        {!editing ? <>
+          <Handoff item={item} send={send} />
+          <Button onClick={() => setEditing(true)}>Edit approved draft</Button>
+        </> : <>
+          <div className="estimate">
+            <strong>Local demo · {work.photos.length} photos · {work.attempts} attempts · {money(work.costCents)}</strong>
+            <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>
+            {work.analysis && <span>Identification confidence · {work.analysis.confidence}</span>}
+            {work.notes && <span>Notes · {work.notes}</span>}
+          </div>
+          {item.phase === 'failed' && <Alert severity="warning">
+            Analysis failed. Complete the draft manually.
+            {work.attempts < 3 && <Button onClick={() => void send('retry')}>Retry analysis</Button>}
+          </Alert>}
+          {work.analysis?.question && (!review.model || work.analysis.multiple) && (
+            <Alert severity="info">{work.analysis.question}</Alert>
+          )}
+          <div className="field-row">
+            <Field name="model">{(props) => (
+              <label>Product or model<input {...props} value={review.model} maxLength={120} onChange={(e) => update({ model: e.target.value })} /></label>
+            )}</Field>
+            <Field name="category">{(props) => (
+              <label>Category<input {...props} value={review.category} maxLength={120} onChange={(e) => update({ category: e.target.value })} /></label>
+            )}</Field>
+          </div>
+          <Field name="condition">{(props) => (
+            <label>Condition<input {...props} value={review.condition} maxLength={120} onChange={(e) => update({ condition: e.target.value })} /></label>
+          )}</Field>
+          <Field name="title">{(props) => (
+            <label>Title<input {...props} value={review.title} maxLength={150} onChange={(e) => update({ title: e.target.value })} /></label>
+          )}</Field>
+          <button className="regenerate" onClick={() => update({ title: copy.title })}>Regenerate title</button>
+          <Field name="description">{(props) => (
+            <label>Description<textarea {...props} value={review.description} rows={4} maxLength={5000}
+              onChange={(e) => update({ description: e.target.value })} /></label>
+          )}</Field>
+          <button className="regenerate" onClick={() => update({ description: copy.description })}>Regenerate description</button>
+          <Field name="defects">{(props) => (
+            <label>Defects to disclose<textarea {...props} rows={2} value={review.defects} maxLength={500}
+              onChange={(e) => update({ defects: e.target.value })} /></label>
+          )}</Field>
+          <MarketPrices {...editor} research={work.analysis?.model === review.model ? work.research : []} />
+          <Knowledge {...editor} />
+          <Fulfillment {...editor} />
+          {review.markets.length > 0 && <h3>Public previews</h3>}
+          {review.markets.map((market) => <Preview key={market} market={market} review={review} />)}
+          {work.approval && <p>Saving changes will invalidate the previous approval.</p>}
+          <div className="review-actions">
+            <Button onClick={() => save('save')}>Save draft</Button>
+            <Button variant="contained" onClick={() => save('approve')}>Approve</Button>
+          </div>
+        </>}
+        {error && <Alert severity="error" action={<Button onClick={reload}>Reload</Button>}>{error}</Alert>}
+      </ReviewErrors>
+    </fieldset>
+  )
+}

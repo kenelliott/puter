@@ -1,0 +1,141 @@
+import type { FastifyInstance } from 'fastify'
+import type { Pool } from 'pg'
+import { z } from 'zod'
+import { publicPost, type Phase, type Workflow } from '../../shared/listing.ts'
+import { approvalSchema, draftSchema, market } from '../../shared/review.ts'
+import { initialReview } from './drafting.ts'
+import { params } from './inventory.ts'
+import { listingEdit } from './listing.ts'
+import { digest, registerPhotos } from './photos.ts'
+
+const unique = (values: string[]) => new Set(values).size === values.length
+const manifest = z.strictObject({
+  id: z.uuid(),
+  photos: z.array(digest).min(1).max(10).refine(unique),
+  notes: z.string().trim().max(500),
+  reviewed: z.literal(true),
+})
+const revision = z.int32().positive()
+const command = z.union([
+  z.strictObject({ revision, action: z.literal('save'), review: draftSchema }),
+  z.strictObject({ revision, action: z.literal('approve'), review: approvalSchema }),
+  z.strictObject({ revision, action: z.enum(['retry', 'simulate']) }),
+  z.strictObject({ revision, action: z.literal('confirm'), market, url: z.string() }),
+])
+type Command = z.infer<typeof command>
+type Capture = { revision: number; workflow: Workflow; phase: Phase; status: string }
+
+/** In-memory fake only. Reconcile a lost acknowledgment using the same approval key. */
+export function demoPublisher(afterAccept?: () => void) {
+  const posts = new Map<string, ReturnType<typeof publicPost>>()
+  return {
+    posts,
+    publish(key: string, post: ReturnType<typeof publicPost>) {
+      if (!posts.has(key)) {
+        posts.set(key, post)
+        afterAccept?.()
+      }
+      return 'Demo ' + key
+    },
+  }
+}
+
+function decide(item: Capture, change: Command) {
+  const { phase, workflow } = item
+  if (item.status !== 'draft' || change.revision !== item.revision) return 'stale'
+  if (change.action === 'retry') {
+    return phase === 'failed' && workflow.attempts < 3 ? 'analyzing' : 'conflict'
+  }
+  if (change.action === 'confirm' || change.action === 'simulate') {
+    const channel = change.action === 'confirm' ? change.market : 'eBay'
+    if (phase !== 'approved' || workflow.approval?.revision !== item.revision ||
+      !workflow.review.markets.includes(channel)) return 'conflict'
+    return change.action === 'simulate' ? 'approved' : 'published'
+  }
+  if (!('review' in change) || !['ready', 'needs-info', 'approved', 'failed'].includes(phase)) return 'conflict'
+  const { review } = change
+  if (change.action === 'save') return review.model ? 'ready' : 'needs-info'
+  if (workflow.analysis?.multiple) return 'invalid'
+  return 'approved'
+}
+
+export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>) {
+  registerPhotos(app, pool)
+  app.post('/api/captures', async (request, reply) => {
+    const { id, photos, notes } = manifest.parse(request.body)
+    const sku = 'CAP-' + id.toUpperCase()
+    const work: Workflow = {
+      photos, notes, attempts: 0, costCents: 0, analysis: null,
+      research: [], review: initialReview(), approval: null,
+    }
+    const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
+      VALUES ($1,'Photo draft','uploading',$2) ON CONFLICT DO NOTHING`, [sku, work])
+    if (!created.rowCount) {
+      const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
+        workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3`, [sku, JSON.stringify(photos), notes])
+      if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
+    }
+    return reply.code(created.rowCount ? 201 : 200).send({ sku })
+  })
+
+  app.put('/api/captures/:sku', { bodyLimit: 65536 }, async (request, reply) => {
+    const { sku } = params.parse(request.params)
+    const change = command.parse(request.body)
+    const { rows: [item] } = await pool.query<Capture>(
+      'SELECT revision,phase,status,workflow FROM items WHERE sku=$1 AND workflow IS NOT NULL', [sku])
+    if (!item) return reply.code(404).send({ error: 'Capture missing' })
+    const phase = decide(item, change)
+    if (phase === 'invalid') return reply.code(400).send({ error: 'Check required fields and fulfillment' })
+    if (phase === 'conflict' || phase === 'stale') return reply.code(409).send({ error: phase })
+    const work = item.workflow
+    if ('review' in change) {
+      work.review = change.review
+      if (work.analysis?.model !== change.review.model) work.research = []
+      work.approval = change.action === 'approve' ? {
+        revision: item.revision + 1,
+        agentDescription: change.review.agentDescription,
+        states: Object.fromEntries(change.review.markets.map((channel) =>
+          [channel, channel === 'Facebook' ? 'Awaiting confirmation' : 'Ready for demo'])),
+      } : null
+    }
+    let facebook = null
+    let ebay = null
+    if (change.action === 'confirm') {
+      if (change.market === 'Facebook') facebook = listingEdit.shape.facebookUrl.parse(change.url)
+      else ebay = listingEdit.shape.ebayUrl.parse(change.url)
+      work.approval!.states[change.market] = 'Confirmed by seller'
+      const other = change.market === 'Facebook' ? 'eBay' : 'Facebook'
+      if (work.approval!.states[other]) work.approval!.states[other] = 'Blocked by active channel'
+    }
+
+    const review = work.review
+    // Lock and recheck the approval before the fake sink. No external operation is performed here.
+    const db = await pool.connect()
+    try {
+      await db.query('BEGIN')
+      const current = await db.query(`SELECT 1 FROM items WHERE sku=$1 AND revision=$2
+        AND status='draft' FOR UPDATE`, [sku, item.revision])
+      if (!current.rowCount) {
+        await db.query('ROLLBACK')
+        return reply.code(409).send({ error: 'stale' })
+      }
+      if (change.action === 'simulate') {
+        const key = sku + '-' + item.revision
+        work.approval!.states.eBay = publisher.publish(key, publicPost(review, 'eBay'))
+      }
+      await db.query(`UPDATE items SET workflow=$2, phase=$3, revision=revision+$4,
+          title=COALESCE(NULLIF($5,''),title), description=$6, asking_cents=$7, minimum_cents=$8,
+          condition=$9, status=$10, facebook_url=$11, ebay_url=$12 WHERE sku=$1`,
+        [sku, work, phase, change.action === 'simulate' ? 0 : 1, review.title,
+          publicPost(review, 'eBay').description, review.askingCents, review.minimumCents, review.condition,
+          phase === 'published' ? 'active' : 'draft', facebook, ebay])
+      await db.query('COMMIT')
+    } catch (error) {
+      await db.query('ROLLBACK')
+      throw error
+    } finally {
+      db.release()
+    }
+    return reply.code(204).send()
+  })
+}

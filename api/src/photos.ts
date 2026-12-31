@@ -1,0 +1,89 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import type { Pool } from 'pg'
+import { z } from 'zod'
+import { params } from './inventory.ts'
+import { photoPath, type Workflow } from '../../shared/listing.ts'
+
+export const digest = z.string().regex(/^[a-f0-9]{64}$/)
+export const fingerprint = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+const photoParams = params.extend({ digest })
+
+// Select a decoder from a small allowlist, never a user-provided filename or URL.
+function format(data: Buffer) {
+  if (data.subarray(0, 3).toString('hex') === 'ffd8ff') return 'jpeg'
+  if (data.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'png'
+  if (data.toString('ascii', 8, 12) === 'WEBP') return 'webp'
+  if (/^ftyp(heic|heix|mif1|hevc|heif)$/.test(data.toString('ascii', 4, 12))) return 'heic'
+  return null
+}
+
+/** Only the resized metadata-free JPEG is ever served. Originals stay in PostgreSQL. */
+export function preview(data: Buffer): Promise<Buffer | null> {
+  const codec = format(data)
+  if (!codec) return Promise.resolve(null)
+  return new Promise((resolve) => {
+    const child = execFile('convert', [
+      '-limit', 'width', '10000', '-limit', 'height', '10000',
+      '-limit', 'thread', '2', '-limit', 'memory', '256MiB', '-limit', 'map', '256MiB',
+      '-limit', 'disk', '0', codec + ':-[0]', '-auto-orient', '-thumbnail', '1600x1600>',
+      '-strip', '-quality', '85', 'jpeg:-',
+    ], { encoding: 'buffer', maxBuffer: 5_000_000, timeout: 15000 },
+    (error, bytes) => resolve(error ? null : bytes))
+    child.stdin!.on('error', () => resolve(null)).end(data)
+  })
+}
+
+export function registerPhotos(app: FastifyInstance, pool: Pool) {
+  const route = '/api/captures/:sku/photos/:digest'
+  app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 12 * 1024 * 1024 },
+    (_request, body, done) => done(null, body))
+  app.get(route, async (request, reply) => {
+    const { sku, digest } = photoParams.parse(request.params)
+    const result = await pool.query('SELECT preview FROM item_photos WHERE sku=$1 AND digest=$2', [sku, digest])
+    if (!result.rowCount) return reply.code(404).send({ error: 'Photo missing' })
+    return reply.type('image/jpeg').header('cache-control', 'private, no-store')
+      .header('cross-origin-resource-policy', 'same-origin').send(result.rows[0].preview)
+  })
+  app.put(route, { bodyLimit: 12 * 1024 * 1024 }, async (request, reply) => {
+    const { sku, digest } = photoParams.parse(request.params)
+    const data = request.body
+    if (!Buffer.isBuffer(data) || fingerprint(data) !== digest) {
+      return reply.code(400).send({ error: 'File does not match selected photo' })
+    }
+    const copy = await preview(data)
+    if (!copy) return reply.code(400).send({ error: 'Invalid image or dimensions' })
+
+    // Serialize completion across parallel uploads. The final insert and job enqueue commit together.
+    const db = await pool.connect()
+    try {
+      await db.query('BEGIN')
+      const { rows: [item] } = await db.query<{ workflow: Workflow; phase: string }>(
+        'SELECT workflow, phase FROM items WHERE sku=$1 FOR UPDATE', [sku])
+      if (!item?.workflow) {
+        await db.query('ROLLBACK')
+        return reply.code(404).send({ error: 'Capture missing' })
+      }
+      const photos = item.workflow.photos
+      if (!photos.includes(digest)) {
+        await db.query('ROLLBACK')
+        return reply.code(409).send({ error: 'Photo outside selection' })
+      }
+      await db.query(`INSERT INTO item_photos VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+        [sku, digest, data, copy])
+      const count = await db.query('SELECT 1 FROM item_photos WHERE sku=$1', [sku])
+      if (item.phase === 'uploading' && count.rowCount === photos.length) {
+        await db.query(`UPDATE items SET phase='analyzing', photo=$2 WHERE sku=$1`,
+          [sku, photoPath(sku, photos[0])])
+      }
+      await db.query('COMMIT')
+      return reply.code(204).send()
+    } catch (error) {
+      await db.query('ROLLBACK')
+      throw error
+    } finally {
+      db.release()
+    }
+  })
+}

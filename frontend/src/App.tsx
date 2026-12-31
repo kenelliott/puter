@@ -17,8 +17,9 @@ import {
   Store,
   X,
 } from 'lucide-react'
-import { date, money, statuses, useResource, type Listing } from './listings'
+import { date, money, phaseNames, processing, statuses, useResource, type Listing } from './listings'
 import { ListingDialog, NewDraft } from './ListingDialog'
+import { sampleListings } from '../../shared/sampleListings'
 import '@fontsource-variable/inter'
 import './App.css'
 
@@ -71,7 +72,9 @@ function Card({ item, open }: { item: Listing; open: () => void }) {
     <button className="product" onClick={open} aria-label={'Open ' + item.title}>
       <span className="cover">
         {item.photo ? <img src={item.photo} alt="" /> : <Package size={42} />}
-        <span className={'status ' + item.status}>{item.status}</span>
+        <span className={'status ' + item.status}>
+          {item.phase && item.status === 'draft' ? phaseNames[item.phase] : item.status}
+        </span>
       </span>
       <span className="summary">
         <span className="product-title">{item.title}</span>
@@ -90,8 +93,28 @@ function Card({ item, open }: { item: Listing; open: () => void }) {
   )
 }
 
+const hasJobs = (data: { listings: Listing[] }) => data.listings.some((item) => processing(item.phase))
+
 function App() {
-  const { result, refresh } = useResource<{ listings: Listing[] }>('/api/listings')
+  const sample = sampleListings.find((item) => item.url === window.location.pathname + window.location.search)
+  if (!sample) return <Dashboard />
+  return (
+    <main className="sample-listing">
+      <title>{sample.source} · Puter</title>
+      <img src="/products/headphones.jpg" alt="Black Sony headphones" />
+      <div>
+        <small>{sample.source} · Simulated pricing research</small>
+        <h1>Sony WH-1000XM5 Headphones</h1>
+        <strong>{sample.kind} {money(sample.price)}</strong>
+        <p>{sample.condition} condition · Shipping {money(sample.shipping)}</p>
+        <small>{sample.kind === 'Sold' ? 'Sold on' : 'Listed on'} <time>{sample.date}</time></small>
+      </div>
+    </main>
+  )
+}
+
+function Dashboard() {
+  const { result, refresh } = useResource('/api/listings', hasJobs)
   const [page, navigate] = useState<Page>('Listings')
   const [status, setStatus] = useState('all')
   const [query, search] = useState('')
@@ -304,9 +327,10 @@ function App() {
       {creating && (
         <NewDraft
           close={() => setCreating(false)}
-          saved={() => {
-            setCreating(false)
+          saved={(another) => {
+            setCreating(another)
             reset()
+            setStatus('draft')
             refresh()
           }}
         />

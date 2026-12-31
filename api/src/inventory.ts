@@ -56,14 +56,14 @@ export function inventory(pool: Pool) {
       const result = await pool.query(
         `UPDATE items SET title=$3, description=$4, asking_cents=$5, minimum_cents=$6,
                           revision=revision+1
-         WHERE sku=$1 AND revision=$2 AND status='draft' RETURNING ${columns}`,
+         WHERE sku=$1 AND revision=$2 AND status='draft' AND workflow IS NULL RETURNING ${columns}`,
         [key, item.revision, item.title, item.description, item.askingCents, item.minimumCents],
       )
       return result.rows[0]
     },
     async remove(key: string, revision: number) {
       // Returning a listing to draft must not make conversation history disposable.
-      const result = await pool.query(`DELETE FROM items WHERE sku=$1 AND revision=$2 AND status='draft'
+      const result = await pool.query(`DELETE FROM items WHERE sku=$1 AND revision=$2 AND status='draft' AND workflow IS NULL
         AND NOT EXISTS (SELECT 1 FROM conversations WHERE item_sku=$1)`, [
         key,
         revision,

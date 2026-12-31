@@ -17,7 +17,8 @@ export default defineConfig({
     include: ['src/**/*.test.{ts,tsx}', 'tests/agent-boundaries.test.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.{js,jsx,ts,tsx}'],
+      include: ['src/**/*.{js,jsx,ts,tsx}', '../shared/**/*.ts'],
+      allowExternal: true,
       exclude: ['**/*.test.{ts,tsx}', '**/*.d.ts'],
       thresholds: {
         lines: 90,

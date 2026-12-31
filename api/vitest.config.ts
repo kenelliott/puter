@@ -9,7 +9,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reportsDirectory: '/tmp/puter-coverage',
-      include: ['src/**/*.ts'],
+      include: ['src/**/*.ts', '../shared/**/*.ts'],
+      allowExternal: true,
       thresholds: { lines: 90, branches: 90, statements: 90, functions: 90 },
     },
   },

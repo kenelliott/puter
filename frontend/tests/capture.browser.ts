@@ -1,0 +1,105 @@
+// Invoked only by the disposable Docker integration suite, with no public gateway.
+import { chromium, expect } from '@playwright/test'
+
+const origin = process.argv[2]
+if (process.env.PUTER_TARGET !== 'test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
+  throw new Error('Expected disposable loopback test server')
+}
+const browser = await chromium.launch({ executablePath: '/usr/bin/chromium-headless-shell' })
+try {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })
+  page.setDefaultTimeout(5000)
+  let interrupt = true
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.name))
+  // Intercept new source tabs too, including their initial document requests.
+  await page.context().route('**/*', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.origin !== origin) return route.abort()
+    if (url.pathname.startsWith('/api/')) {
+      if (interrupt && request.method() === 'PUT' && url.pathname.includes('/photos/')) {
+        interrupt = false
+        return route.abort()
+      }
+      return route.continue()
+    }
+    const asset = url.pathname === '/' ? '/index.html' : url.pathname
+    if (!/^\/(?:index.html|puter.svg|(?:assets|products)\/[\w.-]+)$/.test(asset)) return route.abort()
+    return route.fulfill({ path: '../frontend/dist' + asset })
+  })
+  await page.goto(origin)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await click('New listing')
+  for (const [index, name] of ['headphones','camera','lamp'].entries()) {
+    await dialog.getByLabel('Choose from library').setInputFiles(['fixtures/table.jpg','fixtures/' + name + '.jpg'])
+    await click('Set cover')
+    await dialog.getByLabel('Public notes').fill('Phone demo ' + name)
+    await dialog.getByLabel(/I checked photos/).check()
+    const action = index === 2 ? 'Generate listing' : 'Generate and add another item'
+    await click(action)
+    if (index === 0) {
+      await expect(dialog.getByText(/Upload interrupted/)).toBeVisible()
+      await click(action)
+    }
+    if (index < 2) await expect(dialog.getByText(/Photos saved/)).toBeVisible()
+  }
+  await expect(dialog).toHaveCount(0)
+  // Reload mid-queue. The Docker test harness advances the real PostgreSQL worker.
+  await page.reload()
+  await page.getByRole('button', { name: /^Drafts/ }).click()
+  const target = page.getByRole('button', { name: 'Open Sony WH-1000XM5 Headphones' }).first()
+  await target.click()
+  await expect(dialog.getByText('Notes · Phone demo headphones')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'View photo 2' })).toBeVisible()
+  await expect(dialog.getByText('$180 recommended')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Add comparable' })).toHaveCount(0)
+  const sources = dialog.getByRole('link', { name: /Sample listing/ })
+  await expect(sources).toHaveCount(4)
+  for (const [index, price] of ['Sold $160', 'Sold $180', 'Sold $200', 'Asking $260'].entries()) {
+    const source = sources.nth(index)
+    await expect(source).toHaveAttribute('href', '/?sample-listing=xm5-' + (index + 1))
+    const [tab] = await Promise.all([page.waitForEvent('popup'), source.click()])
+    await expect(tab.getByText(price)).toBeVisible()
+    await expect(tab.getByText(/Simulated pricing research/)).toBeVisible()
+    await tab.close()
+  }
+  await click('Approve')
+  const condition = dialog.getByLabel('Condition', { exact: true })
+  await expect(condition).toBeFocused()
+  await expect(condition).toBeInViewport()
+  await expect(condition).toHaveAttribute('aria-invalid', 'true')
+  await expect(dialog.getByLabel(/Private minimum/)).toHaveAttribute('aria-invalid', 'true')
+  await dialog.getByLabel('Condition', { exact: true }).fill('Good')
+  await expect(condition).not.toHaveAttribute('aria-invalid', 'true')
+  await click('Approve')
+  await expect(dialog.getByLabel(/Private minimum/)).toBeFocused()
+  await dialog.getByLabel(/Private minimum/).fill('150')
+  const knowledge = dialog.getByRole('textbox', { name: 'Agent knowledge' })
+  await expect(knowledge).toHaveValue(/Actual battery life is untested/)
+  await knowledge.fill('Includes case.\nBattery has not been tested.')
+  await dialog.getByLabel('Facebook Marketplace').check()
+  await dialog.getByLabel('eBay', { exact: true }).check()
+  await dialog.getByLabel('eBay fulfillment').selectOption('both')
+  await dialog.getByLabel(/I checked the package/).check()
+  await expect(dialog.getByText(/Demo postage/)).toBeVisible()
+  await click('Approve')
+  const fees = dialog.getByLabel(/Estimated fees/)
+  await expect(fees).toBeFocused()
+  await expect(fees).toHaveAttribute('aria-invalid', 'true')
+  await fees.fill('29')
+  await expect(fees).not.toHaveAttribute('aria-invalid', 'true')
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await click('Approve')
+  await expect(dialog.getByText('Awaiting confirmation')).toBeVisible()
+  await expect(dialog.getByText(/Includes case/)).toHaveCount(0)
+  await click('Simulate eBay post')
+  await expect(dialog.getByText(/^Demo CAP-/)).toBeVisible()
+  await click('Close')
+  await page.reload()
+  await expect(page.getByText('Approved', { exact: true })).toBeVisible()
+  expect(errors).toEqual([])
+} finally {
+  await browser.close()
+}

@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { processNext } from '../src/worker.ts'
 import { manage } from '../src/manage.ts'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { buildApp } from '../src/app.ts'
 import { connect, databaseName, prepare, verifyIdentity } from '../src/database.ts'
 import { start } from '../src/server.ts'
+import { captureTests } from './captures.ts'
 
 if (process.env.PUTER_TARGET !== 'test') throw new Error('Use pnpm test:api')
 const pool = await connect('test')
@@ -27,10 +32,46 @@ beforeAll(async () => {
   const blank = await pool.connect()
   try {
     await blank.query('BEGIN')
-    for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links']) {
+    for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
+      '0004_captures', '0005_agent_description', '0006_automatic_research']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
+    expect((await blank.query('SELECT sku, digest FROM item_photos')).rows).toEqual([])
+    const legacy = {
+      review: { title: 'Headphones', facts: [
+        { source: 'Unknown', text: 'Battery untested.', share: false },
+        { source: 'Seller', text: 'Case included.', share: true },
+      ] },
+      approval: { revision: 1, approvedFacts: [{ source: 'Seller', text: 'Case included.' }] },
+    }
+    await blank.query(`INSERT INTO items(sku,title,phase,workflow) VALUES
+      ('A','Headphones','approved',$1), ('B','Camera','ready',$2)`,
+      [legacy, { review: { facts: [] }, approval: null }])
+    await blank.query(readFileSync('prisma/migrations/0005_agent_description/migration.sql', 'utf8'))
+    expect((await blank.query('SELECT workflow FROM items ORDER BY sku')).rows).toEqual([
+      { workflow: {
+        review: { title: 'Headphones', agentDescription: 'Unverified: Battery untested.\n\nCase included.' },
+        approval: { revision: 1, agentDescription: 'Case included.' },
+      } },
+      { workflow: { review: { agentDescription: '' }, approval: null } },
+    ])
+    const oldSale = { source: 'Older entry', price: 100 }
+    const prior = {
+      analysis: { model: 'WH-1000XM5' }, approval: { revision: 1 },
+      review: { manual: [oldSale], askingCents: 18000 },
+      research: [{ source: 'Demo 2', price: 18000, url: '' }],
+    }
+    await blank.query("UPDATE items SET workflow=$1 WHERE sku='A'", [prior])
+    await blank.query("UPDATE items SET workflow=$1 WHERE sku='B'", [{ review: { manual: [] }, research: [] }])
+    await blank.query(readFileSync('prisma/migrations/0006_automatic_research/migration.sql', 'utf8'))
+    expect((await blank.query('SELECT workflow FROM items ORDER BY sku')).rows).toEqual([
+      { workflow: {
+        ...prior, review: { askingCents: 18000 }, archivedComparables: [oldSale],
+        research: [{ source: 'Sample listing 2', price: 18000, url: '/?sample-listing=xm5-2' }],
+      } },
+      { workflow: { review: {}, research: [] } },
+    ])
   } finally {
     await blank.query('ROLLBACK')
     blank.release()
@@ -340,3 +381,29 @@ it('protects pending terms and requires seller confirmation to record a sale', a
     revision: 4, status: 'sold', askingCents: 33000, agreedCents: 30000, notes: null,
   })
 })
+
+captureTests(app, pool)
+
+it('runs the phone capture and approval flow against the migrated test server', async () => {
+  const origin = await app.listen({ host: '127.0.0.1', port: 0 })
+  let finished = false
+  const browser = promisify(execFile)('node', ['../frontend/tests/capture.browser.ts', origin], { timeout: 50000 })
+    .finally(() => { finished = true })
+  async function worker() {
+    while (!finished) {
+      if (!await processNext(pool)) await sleep(100)
+    }
+  }
+  await Promise.all([browser, worker()])
+  const approved = await pool.query(`SELECT workflow #>> '{approval,agentDescription}' AS knowledge
+    FROM items WHERE workflow->>'notes' = 'Phone demo headphones'`)
+  expect(approved.rows).toEqual([{ knowledge: 'Includes case.\nBattery has not been tested.' }])
+  const result = await pool.query(`SELECT phase,workflow->>'notes' AS note,
+    (SELECT count(*)::int FROM item_photos p WHERE p.sku=items.sku) AS count
+    FROM items WHERE workflow->>'notes' LIKE 'Phone demo %' ORDER BY note`)
+  expect(result.rows).toEqual([
+    { note: 'Phone demo camera', phase: 'needs-info', count: 2 },
+    { note: 'Phone demo headphones', phase: 'approved', count: 2 },
+    { note: 'Phone demo lamp', phase: 'needs-info', count: 2 },
+  ])
+}, 60000)

@@ -13,5 +13,8 @@
     "stack:down": "node scripts/compose.mjs down",
     "test:api": "node scripts/compose.mjs test",
     "check:all": "pnpm check && pnpm test:api"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }

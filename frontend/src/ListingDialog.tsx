@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import {
   Alert,
   Button,
@@ -10,8 +10,12 @@ import {
   TextField,
 } from '@mui/material'
 import { ExternalLink, Link2, MessageSquare, Pencil, Plus, X } from 'lucide-react'
-import { date, money, useResource, type Channel, type Details } from './listings'
+import { date, money, phaseNames, processing, useResource, type Channel, type Details } from './listings'
 import { EditListing } from './EditListing'
+import { Capture, Resume } from './Capture'
+
+const ReviewListing = lazy(async () => ({ default: (await import('./ReviewListing')).ReviewListing }))
+const Gallery = lazy(async () => ({ default: (await import('./ReviewListing')).Gallery }))
 
 type Close = { close: () => void }
 
@@ -56,13 +60,27 @@ function MarketplaceLinks({ item, add }: { item: Details; add: (channel: Channel
   )
 }
 
+const unfinished = (item: Details) => processing(item.phase)
+
 export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
-  const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku))
+  const { result: item, refresh } = useResource('/api/listings/' + encodeURIComponent(sku), unfinished)
   const [editing, setEditing] = useState<Channel | 'details' | null>(null)
   function reload() {
     setEditing(null)
     refresh()
     saved()
+  }
+  if (item && item !== 'error' && item.workflow && item.phase && item.phase !== 'published') {
+    return (
+      <Dialog open onClose={close} fullWidth maxWidth="sm" aria-label="Review listing">
+        <Heading title="Review listing" close={close} />
+        <DialogContent>
+          {item.phase === 'uploading' ? <Resume item={item} reload={reload} /> :
+            processing(item.phase) ? <p role="status">{phaseNames[item.phase]} · Photos saved. You can close this window.</p> :
+              <Suspense fallback={<CircularProgress />}><ReviewListing item={item} reload={reload} /></Suspense>}
+        </DialogContent>
+      </Dialog>
+    )
   }
   if (editing && item && item !== 'error') {
     return (
@@ -91,7 +109,9 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
         ) : (
           <>
             <div className="detail">
-              {item.photo && <img src={item.photo} alt={item.title} />}
+              {item.workflow ? (
+                <Suspense fallback={<CircularProgress />}><Gallery item={item} /></Suspense>
+              ) : item.photo && <img src={item.photo} alt={item.title} />}
               <div>
                 <span className={'status ' + item.status}>{item.status}</span>
                 <h2>{item.title}</h2>
@@ -143,7 +163,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
   )
 }
 
-export function NewDraft({ close, saved }: Close & { saved: () => void }) {
+export function NewDraft({ close, saved }: Close & { saved: (another: boolean) => void }) {
   const [state, setState] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -172,7 +192,7 @@ export function NewDraft({ close, saved }: Close & { saved: () => void }) {
         setState(response.status === 409 ? 'That SKU already exists.' : 'Check the listing fields.')
         return
       }
-      saved()
+      saved(false)
     } catch {
       setState('Unable to save. Check your connection.')
     }
@@ -181,6 +201,7 @@ export function NewDraft({ close, saved }: Close & { saved: () => void }) {
     <Dialog open onClose={close} fullWidth maxWidth="xs" aria-label="New listing">
       <Heading title="New listing" close={close} />
       <DialogContent>
+        <Capture done={saved}>
         <form className="draft" onSubmit={submit}>
           <TextField required name="title" label="Title" slotProps={{ htmlInput: { maxLength: 150 } }} />
           <TextField
@@ -204,6 +225,7 @@ export function NewDraft({ close, saved }: Close & { saved: () => void }) {
             Save draft
           </Button>
         </form>
+        </Capture>
       </DialogContent>
     </Dialog>
   )

@@ -47,6 +47,7 @@ export function withChannels<T extends { channels: string[]; facebookUrl: string
 }
 
 type Current = {
+  phase: string | null
   status: Edit['status']
   minimumCents: number | null
   agreedCents: number | null
@@ -58,6 +59,9 @@ function validateEdit(current: Current, edit: Edit) {
   const { confirmation: evidence, status, askingCents } = edit
   const { minimumCents, agreedCents } = current
   if (edit.revision !== current.revision) return 'stale'
+  // Photo drafts go through the approval workflow. A generic edit cannot publish them.
+  if (current.phase && (current.phase !== 'published' || status === 'draft')) return 'conflict'
+  if (current.phase && edit.ebayUrl && edit.facebookUrl) return 'conflict'
   if (askingCents === null && status === 'active') return 'invalid'
   if (minimumCents !== null && (askingCents ?? 0) < minimumCents) return 'invalid'
   if (current.status === status) return evidence ? 'invalid' : 'ok'
@@ -84,7 +88,7 @@ function validateEdit(current: Current, edit: Edit) {
 /** Update seller-owned fields only. A revision change invalidates all checks above. */
 export async function saveListing(pool: Pool, sku: string, edit: Edit) {
   const { rows: [current] } = await pool.query<Current>(
-    `SELECT status, revision, minimum_cents AS "minimumCents", agreed_cents AS "agreedCents",
+    `SELECT status, phase, revision, minimum_cents AS "minimumCents", agreed_cents AS "agreedCents",
             ('eBay' = ANY(channels) OR ebay_url IS NOT NULL) AS "onEbay"
      FROM items WHERE sku=$1`, [sku])
   if (!current) return 'missing'
@@ -97,6 +101,7 @@ export async function saveListing(pool: Pool, sku: string, edit: Edit) {
     const result = await pool.query(
       `UPDATE items SET title=$3, description=$4, asking_cents=$5, facebook_url=$6, ebay_url=$7,
         status=$8, revision=revision+1,
+        workflow=jsonb_set(workflow,'{approval}','null'::jsonb),
         agreed_cents=CASE WHEN status=$8 THEN agreed_cents ELSE $9 END,
         event_at=CASE WHEN status=$8 THEN event_at WHEN $8 IN ('sold','removed') THEN CURRENT_TIMESTAMP
                       ELSE $10::timestamptz END,

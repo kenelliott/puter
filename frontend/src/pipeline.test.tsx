@@ -1,0 +1,489 @@
+/// <reference types="node" />
+// @vitest-environment jsdom
+import { createHash, webcrypto } from 'node:crypto'
+import { afterEach, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import App from './App'
+import { ReviewListing } from './ReviewListing'
+import { Resume } from './Capture'
+import type { Details } from './listings'
+import { pricing, proceeds, type Phase, type Workflow } from '../../shared/listing'
+
+const bytes = (name: string) => new TextEncoder().encode(name)
+const digest = (name: string) => createHash('sha256').update(bytes(name)).digest('hex')
+function file(name: string) {
+  return Object.assign(new File([name], name + '.jpg', { type: 'image/jpeg' }), {
+    arrayBuffer: async () => bytes(name).buffer,
+  })
+}
+function browserFiles() {
+  vi.stubGlobal('crypto', { subtle: webcrypto.subtle, randomUUID: () => '10000000-0000-4000-8000-000000000001' })
+  let i = 0
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:photo-' + ++i }
+    static revokeObjectURL = vi.fn()
+  })
+}
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const input = (label: string | RegExp, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const check = (label: string | RegExp) => fireEvent.click(screen.getByLabelText(label))
+const pick = (label: string, ...names: string[]) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { files: names.map(file) } })
+const ok = () => new Response(null, { status: 204 })
+const failed = (status = 400) => new Response(null, { status })
+
+function details(phase: Phase = 'needs-info'): Details {
+  const workflow: Workflow = {
+    notes: 'Lens only', photos: [digest('one'), digest('two')], attempts: 1, costCents: 0,
+    analysis: { brand: 'Fuji', model: '', category: 'Camera', accessories: '', observation: 'Silver.', multiple: false,
+      question: 'Which camera model?', confidence: 'low' },
+    research: [], approval: null,
+    review: {
+      title: 'Camera', description: '', model: '', category: 'Camera', condition: '', defects: '',
+      askingCents: null, minimumCents: null, fees: 0, packaging: 0,
+      agentDescription: 'Has not been tested',
+      markets: [], fulfillment: 'pickup',
+      parcel: { weightOz: 0, length: 0, width: 0, height: 0, confirmed: false },
+    },
+  }
+  return {
+    sku: 'CAM', photo: null, title: 'Camera', status: 'draft', condition: null, minimumCents: null,
+    askingCents: null, facebookUrl: null, ebayUrl: null, eventAt: null, agreedCents: null,
+    createdAt: '2026-12-30T18:00:00Z', threads: [], channels: [], notes: null, description: '',
+    phase, workflow, photos: [{ digest: digest('one') }], revision: 4,
+  }
+}
+
+function editor(item = details()) {
+  const api = vi.fn(async () => ok())
+  vi.stubGlobal('fetch', api)
+  const reload = vi.fn()
+  render(<ReviewListing item={item} reload={reload} />)
+  return { api, reload }
+}
+
+function lastBody() {
+  return JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]!.body))
+}
+
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+it('orders, removes and reviews multiple photos and retries only outstanding transfers', async () => {
+  browserFiles()
+  const api = vi.fn(async (path: string) => {
+    if (path === '/api/listings') return Response.json({ listings: [] })
+    if (path === '/api/captures') return Response.json({ sku: 'CAM' })
+    return ok()
+  })
+  vi.stubGlobal('fetch', api)
+  render(<App />)
+  await screen.findByText(/No matching/)
+  click('New listing')
+  pick('Choose from library', ...Array(11).fill('first'))
+  await screen.findByText(/up to 10/)
+  pick('Take photos','one')
+  pick('Choose from library','two','two')
+  input(/Public notes/,'Lens only')
+  check(/I checked photos/)
+  click('Generate listing')
+  await screen.findByText(/Remove duplicate/)
+  click('Remove photo 3')
+  click('Move photo 2 left')
+  click('Move photo 1 right')
+  click('Set cover')
+  expect(screen.getAllByRole('img')[0].getAttribute('alt')).toContain('two.jpg')
+  check(/I checked photos/)
+  api.mockResolvedValueOnce(failed(500))
+  click('Generate listing')
+  await screen.findByText(/Upload interrupted/)
+  api.mockResolvedValueOnce(Response.json({ sku: 'CAM' })).mockResolvedValueOnce(ok()).mockResolvedValueOnce(failed())
+  click('Retry upload')
+  await screen.findByText(/Upload interrupted/)
+  expect(screen.getByText('Saved')).toBeTruthy()
+  click('Retry upload')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  const manifests = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/captures')
+    .map(([,init]) => JSON.parse(String(init!.body)))
+  expect(manifests).toHaveLength(3)
+  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, photos: [digest('two'), digest('one')] })
+  expect(manifests[2]).toEqual(manifests[0])
+  expect(api.mock.calls.filter(([path]) => path.endsWith(digest('two')))).toHaveLength(1)
+  expect(api.mock.calls.filter(([path]) => path.endsWith(digest('one')))).toHaveLength(2)
+})
+
+it('resets the picker between items and resumes a partial item from the dashboard', async () => {
+  browserFiles()
+  const item = details('uploading')
+  const api = vi.fn(async (path: string) => {
+    if (path.includes('/photos/')) return ok()
+    return Response.json(path === '/api/listings' ? { listings: [item] } : item)
+  })
+  vi.stubGlobal('fetch', api)
+  render(<App />)
+  await screen.findByText('Resume upload')
+  click('New listing')
+  pick('Choose from library','one')
+  check(/I checked photos/)
+  click('Generate and add another item')
+  await screen.findByText(/Photos saved/)
+  expect(screen.queryByLabelText(/Public notes/)).toBeNull()
+  click('Close')
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Camera' }))
+  await screen.findByText('1 of 2 photos saved')
+  pick('Retry missing photos','wrong')
+  await screen.findByText(/Choose the missing/)
+  api.mockRejectedValueOnce(new Error('Offline'))
+  pick('Retry missing photos','two')
+  await screen.findByText(/Upload interrupted/)
+  item.phase = 'needs-info'
+  pick('Retry missing photos','two')
+  await screen.findByText('Which camera model?')
+  click('View photo 2')
+  expect(screen.getByAltText('Item photo 2').getAttribute('src')).toContain(digest('two'))
+})
+
+it('keeps a retry available after a rejected photo transfer', async () => {
+  browserFiles()
+  vi.stubGlobal('fetch', vi.fn(async () => failed()))
+  render(<Resume item={details('uploading')} reload={vi.fn()} />)
+  pick('Retry missing photos','two')
+  await screen.findByText(/Upload interrupted/)
+})
+
+it('loads a local synthetic example without sharing it or starting a job', async () => {
+  browserFiles()
+  const api = vi.fn(async () => Response.json({ listings: [] }))
+  vi.stubGlobal('fetch', api)
+  render(<App />)
+  await screen.findByText(/No matching/)
+  click('New listing')
+  api.mockResolvedValueOnce(failed(404))
+  click('Try sample photo')
+  await screen.findByText(/Sample unavailable/)
+  api.mockResolvedValueOnce(new Response('fixture'))
+  click('Try sample photo')
+  await screen.findByText('Cover')
+  expect(screen.getByRole('button', { name: 'Generate listing' }).hasAttribute('disabled')).toBe(true)
+  expect(api).toHaveBeenCalledTimes(3)
+})
+
+it('polls running jobs and stops once the review arrives', async () => {
+  vi.useFakeTimers()
+  const item = details('researching')
+  const api = vi.fn(async (path: string) => Response.json(path === '/api/listings' ? { listings: [item] } : item))
+  vi.stubGlobal('fetch', api)
+  await act(async () => { render(<App />) })
+  await act(async () => { click('Open Camera') })
+  expect(screen.getByText(/Photos saved/)).toBeTruthy()
+  item.phase = 'ready'
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(screen.getByText('Which camera model?')).toBeTruthy()
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(api).toHaveBeenCalledTimes(4)
+})
+
+function expectIssue(label: string | RegExp) {
+  const control = screen.getByLabelText(label)
+  expect(control.getAttribute('aria-invalid')).toBe('true')
+  const message = control.getAttribute('aria-describedby')?.split(' ')
+    .map((id) => document.getElementById(id)).find((element) => element?.classList.contains('field-error'))
+  expect(message?.textContent?.trim()).toBeTruthy()
+  return control
+}
+
+it('marks every approval issue, follows form order and clears corrected fields without moving focus', () => {
+  const { api } = editor()
+  expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
+  input('Title', '   ')
+  click('Approve')
+  const model = expectIssue('Product or model')
+  expect(document.activeElement).toBe(model)
+  for (const field of ['Condition', 'Title', 'Description', /Asking price/, /Private minimum/, 'Facebook Marketplace', 'eBay']) {
+    expectIssue(field)
+  }
+  input('Product or model', 'X-T30')
+  expect(model.getAttribute('aria-invalid')).not.toBe('true')
+  expect(document.activeElement).toBe(model)
+  click('Approve')
+  expect(document.activeElement).toBe(screen.getByLabelText('Condition'))
+  check('Facebook Marketplace')
+  expect(screen.getByLabelText('eBay').getAttribute('aria-invalid')).not.toBe('true')
+  expect(screen.queryByText(/Complete the product details/)).toBeNull()
+  expect(api).not.toHaveBeenCalled()
+})
+
+it('flags mixed products at the gallery while still allowing partial draft saves', async () => {
+  const item = details()
+  item.workflow!.analysis!.multiple = true
+  const { api, reload } = editor(item)
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue('Item photos'))
+  expect(api).not.toHaveBeenCalled()
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().action).toBe('save')
+})
+
+it('prevents fractional cents from silently changing the approved amounts', async () => {
+  const item = details()
+  Object.assign(item.workflow!.review, { model: 'X', condition: 'Good', description: 'Camera', markets: ['Facebook'] })
+  const { api, reload } = editor(item)
+  input(/Asking price/, '52.101')
+  input(/Private minimum/, '41.999')
+  input(/Estimated fees/, '0.001')
+  input(/Packaging/, '-1')
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue(/Asking price/))
+  for (const field of [/Private minimum/, /Estimated fees/, /Packaging/]) expectIssue(field)
+  expect(api).not.toHaveBeenCalled()
+  input(/Asking price/, '52.10')
+  input(/Private minimum/, '42')
+  input(/Estimated fees/, '0.29')
+  input(/Packaging/, '0')
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review).toMatchObject({ askingCents: 5210, minimumCents: 4200, fees: 29, packaging: 0 })
+})
+
+it.each(['shipping', 'both'])('requires positive fees to approve %s and allows incomplete drafts', async (method) => {
+  const item = details()
+  Object.assign(item.workflow!.review, {
+    condition: 'Good', model: 'X', description: 'Kit', askingCents: 9000, minimumCents: 8000,
+    markets: ['eBay'], parcel: { weightOz: 16, length: 10, width: 8, height: 4, confirmed: true },
+  })
+  const { api, reload } = editor(item)
+  const fees = screen.getByLabelText<HTMLInputElement>(/Estimated fees/)
+  expect(fees.required).toBe(false)
+  input('eBay fulfillment', method)
+  expect(fees.value).toBe('')
+  input(/Estimated fees/, '0')
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue(/Estimated fees/))
+  expect(fees.required).toBe(true)
+  expect(fees.min).toBe('0.01')
+  input(/Estimated fees/, '1')
+  expect(fees.hasAttribute('aria-invalid')).toBe(false)
+  input(/Estimated fees/, '')
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue(/Estimated fees/))
+  expect(api).not.toHaveBeenCalled()
+  input('eBay fulfillment', 'pickup')
+  expect(fees.required).toBe(false)
+  expect(fees.hasAttribute('aria-invalid')).toBe(false)
+  input('eBay fulfillment', method)
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody()).toMatchObject({ action: 'save', review: { fees: 0 } })
+  input(/Estimated fees/, '0.01')
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(2))
+  expect(lastBody()).toMatchObject({ action: 'approve', review: { fees: 1 } })
+})
+
+it('checks marketplace, agent description and shipping constraints and removes duplicate descriptions during review', async () => {
+  const item = details()
+  Object.assign(item.workflow!.review, {
+    condition: 'Good', model: 'X', title: 'X'.repeat(81), description: 'Copy shown once',
+    askingCents: 9000, minimumCents: 10000, markets: ['eBay'], fulfillment: 'shipping',
+  })
+  const { api, reload } = editor(item)
+  input('Agent knowledge', 'a'.repeat(12001))
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue('Title'))
+  expect(screen.getAllByText('Copy shown once')).toHaveLength(1)
+  for (const field of [/Asking price/, 'Agent knowledge', /Packed weight/, /Length/, /Width/, /Height/, /I checked the package/]) {
+    expectIssue(field)
+  }
+  input('Title', '  Kit  ')
+  input(/Asking price/, '100')
+  input('Agent knowledge', '')
+  input(/Packed weight/,'1.5')
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue(/Packed weight/))
+  expect(api).not.toHaveBeenCalled()
+  input('eBay fulfillment','pickup')
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review.title).toBe('Kit')
+  expect(lastBody().review.agentDescription).toBe('')
+  expect(api).toHaveBeenCalledOnce()
+})
+
+it('saves one editable agent description separately from regenerated public copy', async () => {
+  const { reload } = editor()
+  expect(screen.getByText(/No verified sales/)).toBeTruthy()
+  click('Approve')
+  expect(document.activeElement).toBe(expectIssue('Product or model'))
+  input('Product or model','X-T30 II')
+  input('Category','Camera kit')
+  input('Condition','Good')
+  click('Regenerate title')
+  expect(screen.getByDisplayValue('Fuji X-T30 II Camera kit')).toBeTruthy()
+  input('Description','Seller text')
+  click('Regenerate title')
+  expect(screen.getByDisplayValue('Seller text')).toBeTruthy()
+  input('Title','Custom title')
+  click('Regenerate description')
+  input('Defects to disclose','Scuff')
+  input(/Private minimum/,'150')
+  click('Save draft')
+  expect(screen.getByText(/must cover/)).toBeTruthy()
+  input(/Asking price/,'180.50')
+  expect(screen.getByRole('textbox', { name: 'Agent knowledge' })).toBe(screen.getByDisplayValue('Has not been tested'))
+  expect(screen.queryByText(/Add fact|Delete fact|Allow in replies/)).toBeNull()
+  expect(screen.queryByLabelText(/Fact source/)).toBeNull()
+  input('Agent knowledge','Manual focus tested.\nFocus ring turns.')
+  check('Facebook Marketplace')
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody()).toMatchObject({ action: 'save', revision: 4, review: {
+    title: 'Custom title', description: 'Fuji X-T30 II Camera kit\nSilver.\nLens only',
+    askingCents: 18050, minimumCents: 15000, defects: 'Scuff', markets: ['Facebook'],
+    agentDescription: 'Manual focus tested.\nFocus ring turns.',
+  } })
+})
+
+const sale = {
+  source: 'Camera kit', condition: 'Good', date: '2026-10-01', kind: 'Sold', match: 'Exact',
+  price: 18000, shipping: 0, url: 'https://example.invalid/listings/134',
+} as const
+
+it.each([['1', 'Sold $160'], ['4', 'Asking $260']])('opens sample %s without loading private inventory', (id, price) => {
+  const api = vi.fn()
+  vi.stubGlobal('fetch', api)
+  window.history.replaceState(null, '', '/?sample-listing=xm5-' + id)
+  try {
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Sony WH-1000XM5 Headphones' })).toBeTruthy()
+    expect(screen.getByText(/Simulated pricing research/)).toBeTruthy()
+    expect(screen.getByText(price)).toBeTruthy()
+    expect(api).not.toHaveBeenCalled()
+  } finally {
+    window.history.replaceState(null, '', '/')
+  }
+})
+
+it('keeps pricing research read-only and omits missing or unsafe sources', () => {
+  const item = details()
+  item.workflow!.research = ['', 'javascript:void(0)', '//example.invalid', '/?sample-listing=bad']
+    .map((url) => ({ ...sale, url }))
+  editor(item)
+  expect(screen.queryByText(/Add comparable|Add evidence|add comparable sales/i)).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(screen.getByText(/No verified sales/)).toBeTruthy()
+})
+
+it('links to automatic listings, excludes asking prices and resets shipping on measurement change', async () => {
+  const item = details()
+  item.workflow!.analysis!.model = 'X'
+  item.workflow!.research = [sale, { ...sale, source: 'Another camera', kind: 'Asking', price: 26000,
+    url: 'https://example.invalid/listings/135' }]
+  Object.assign(item.workflow!.review, { condition: 'Good', model: 'X', description: 'Kit', minimumCents: 9000 })
+  const { reload } = editor(item)
+  expect(screen.queryByRole('button', { name: /Add comparable|Remove/ })).toBeNull()
+  for (const row of item.workflow!.research) {
+    const link = screen.getByRole('link', { name: row.source })
+    expect(link.getAttribute('href')).toBe(row.url)
+    expect(link.getAttribute('target')).toBe('_blank')
+    expect(link.getAttribute('rel')).toContain('noopener')
+  }
+  expect(screen.getByText('Asking $260')).toBeTruthy()
+  expect(screen.getByText('$180 recommended')).toBeTruthy()
+  click(/Quick sale/)
+  expect(screen.getByDisplayValue('162')).toBeTruthy()
+  click(/Median/)
+  check('eBay')
+  input('eBay fulfillment','shipping')
+  for (const [name,value] of [['Packed weight (oz)','32'],['Length (in)','12'],['Width (in)','10'],['Height (in)','5']]) input(name,value)
+  check(/I checked the package/)
+  expect(screen.getByText(/Demo postage/)).toBeTruthy()
+  input('Height (in)','6')
+  expect(screen.queryByText(/Demo postage/)).toBeNull()
+  check(/I checked the package/)
+  input('eBay fulfillment','both')
+  input(/Estimated fees/,'29')
+  input('Packaging ($)','2')
+  expect(screen.getByText(/At ask \$149/)).toBeTruthy()
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody()).toMatchObject({ action: 'approve', review: { fulfillment: 'both', markets: ['eBay'], askingCents: 18000 } })
+  expect(proceeds(20500,1200,1200,2900,200)).toBe(17400)
+  expect(lastBody().review).not.toHaveProperty('manual')
+  expect(lastBody().review).not.toHaveProperty('research')
+  expect(pricing([sale,sale,{ ...sale,match:'Exclude' }])?.count).toBe(1)
+})
+
+it('clears sample prices, packaging confirmation and observations after a model correction', () => {
+  const item = details('ready')
+  const work = item.workflow!
+  work.analysis!.model = 'Example'
+  work.review.model = 'Example'
+  work.review.askingCents = 18000
+  work.review.agentDescription = 'Operation and included accessories have not been verified.'
+  editor(item)
+  input('Product or model', 'Other')
+  expect(screen.queryByDisplayValue('180')).toBeNull()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value).toBe('')
+})
+
+it('keeps seller edits to agent knowledge when correcting a model', () => {
+  const item = details('ready')
+  item.workflow!.analysis!.model = 'Example'
+  item.workflow!.review.model = 'Example'
+  editor(item)
+  input('Agent knowledge', 'Missing box')
+  input('Product or model', 'Other')
+  expect(screen.getByDisplayValue('Missing box')).toBeTruthy()
+})
+
+it('handles worker retries, validation failures, stale revisions and offline saves', async () => {
+  const item = details('failed')
+  item.workflow!.analysis = null
+  const { api, reload } = editor(item)
+  api.mockResolvedValueOnce(failed(500))
+  click('Retry analysis')
+  await screen.findByText(/Check listing fields/)
+  expect(lastBody().action).toBe('retry')
+  api.mockRejectedValueOnce(new Error('Network'))
+  click('Save draft')
+  await screen.findByText(/Unable to save/)
+  api.mockResolvedValueOnce(failed(409))
+  click('Save draft')
+  await screen.findByText(/draft changed/)
+  click('Reload')
+  expect(reload).toHaveBeenCalledOnce()
+})
+
+it('keeps a copy unconfirmed and uses explicit publication requests for the approved version', async () => {
+  const item = details('approved')
+  const work = item.workflow!
+  work.approval = { revision: 4, states: { Facebook:'Awaiting confirmation', eBay:'Ready for demo' }, agentDescription: 'Has not been tested' }
+  Object.assign(work.review, { model: 'Camera', markets: ['Facebook','eBay'], minimumCents: 500, askingCents: 600 })
+  const clipboard = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { writeText: clipboard } })
+  const { api, reload } = editor(item)
+  click('Copy title')
+  await screen.findByText(/Copied. Confirm/)
+  expect(clipboard).toHaveBeenCalledWith('Camera')
+  click('Copy description')
+  clipboard.mockRejectedValueOnce(new Error('Denied'))
+  click('Copy price')
+  await screen.findByText(/manually/)
+  expect(api).not.toHaveBeenCalled()
+  click('Simulate eBay post')
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
+  expect(lastBody()).toEqual({ action: 'simulate', revision: 4 })
+  input('Facebook listing URL','https://www.facebook.com/marketplace/item/123')
+  click('Confirm Facebook listing')
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(2))
+  expect(lastBody()).toMatchObject({ action: 'confirm', market: 'Facebook' })
+  click('Edit approved draft')
+  expect(screen.getByText(/invalidate/)).toBeTruthy()
+  check('eBay')
+  expect(screen.queryByLabelText('eBay fulfillment')).toBeNull()
+})

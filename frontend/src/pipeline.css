@@ -1,0 +1,252 @@
+.capture, .review, .review section, .gallery, .estimate {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.review {
+  padding: 0;
+  margin: 0;
+  border: none;
+  overflow-wrap: anywhere;
+}
+.review section {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+  margin-top: 6px;
+}
+.capture p, .review p, .review h3, .review h4 {
+  margin: 0;
+}
+.capture p, .review p, .review small, .capture small, .manual-label {
+  color: var(--secondary);
+}
+.capture label, .review label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 570;
+}
+.capture textarea, .review :is(input:not([type=checkbox]), textarea, select) {
+  padding: 10px 12px;
+  color: var(--text, #162137);
+  border: 1px solid #cbd3e0;
+  background: white;
+  font: 400 16px/1.35 'Inter Variable', sans-serif;
+  border-radius: 9px;
+  min-width: 0;
+  width: 100%;
+}
+.capture textarea, .review textarea {
+  resize: vertical;
+}
+.pickers, .field-row, .photos, .strategies {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr));
+  gap: 10px;
+}
+.pickers, .photos {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+}
+.pickers label {
+  color: var(--accent);
+  background: #f4f7ff;
+  border: 1px dashed #94aae5;
+  border-radius: 12px;
+  min-height: 104px;
+  padding: 10px;
+  text-align: center;
+  justify-items: center;
+  align-content: center;
+  cursor: pointer;
+  position: relative;
+}
+.pickers input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.pickers label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.manual-label {
+  margin: 20px 0 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+.shot {
+  position: relative;
+  border-radius: 10px;
+  background: #f4f7ff;
+  overflow: hidden;
+}
+.shot img, .gallery > img {
+  width: 100%;
+  height: 130px;
+  object-fit: cover;
+  display: block;
+}
+.shot div, .review-actions, .evidence, .copy-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.shot div button, .regenerate {
+  min-height: 32px;
+  padding: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.shot button:disabled {
+  color: var(--secondary);
+  cursor: default;
+}
+.drop {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: white;
+  background: #162137b8;
+}
+.capture .tick, .review .tick {
+  display: flex;
+  align-items: center;
+  font-weight: 450;
+  gap: 8px;
+}
+.tick input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.gallery {
+  gap: 8px;
+}
+.gallery > img {
+  object-fit: contain;
+  height: 215px;
+  background: #f4f7fb;
+  border-radius: 10px;
+}
+.gallery div {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+.gallery button {
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 9px;
+}
+.gallery button[aria-pressed=true] {
+  border-color: var(--accent);
+}
+.gallery button img {
+  width: 52px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 5px;
+  display: block;
+}
+.regenerate {
+  justify-self: end;
+  margin-top: -12px;
+}
+.estimate, .preview {
+  border-radius: 12px;
+  padding: 14px;
+  background: #f3f6fc;
+  gap: 8px;
+}
+.evidence a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.estimate small, .evidence small {
+  display: block;
+  font-size: 12px;
+}
+.strategies {
+  grid-template-columns: repeat(3,minmax(0,1fr));
+}
+.strategies button {
+  padding: 8px 2px;
+  background: white;
+  color: var(--accent);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.strategies strong {
+  display: block;
+  font-size: 15px;
+}
+.review-field {
+  min-width: 0;
+  width: 100%;
+  align-self: start;
+}
+.review .review-field [aria-invalid='true']:not([type='checkbox']) {
+  background: #fff8f8;
+  border-color: #bf3444;
+}
+.review .review-field [aria-invalid='true']:focus {
+  outline: 2px solid #bf3444;
+  outline-offset: 2px;
+}
+.review .tick:has([aria-invalid='true']),
+.review [role='group'][aria-invalid='true'] {
+  background: #fff4f4;
+  box-shadow: inset 0 0 0 1px #bf3444;
+  border-radius: 8px;
+  padding: 10px;
+}
+.review .field-error {
+  display: block;
+  color: #aa2035;
+  font-size: 13px;
+  font-weight: 550;
+  margin-top: 6px;
+}
+.review-field:has(.field-error) + .regenerate {
+  margin-top: 0;
+}
+.preview {
+  display: grid;
+  border: 1px solid var(--line);
+  background: white;
+}
+.preview h4 {
+  font-size: 18px;
+}
+.review a {
+  color: var(--accent);
+}
+.review-actions {
+  position: sticky;
+  bottom: -20px;
+  z-index: 1;
+  border-top: 1px solid var(--line);
+  background: white;
+  padding: 12px 0;
+}
+@media (max-width: 540px) {
+  .pickers label {
+    font-size: 12px;
+  }
+  .shot div button {
+    font-size: 11px;
+    padding: 2px;
+  }
+}

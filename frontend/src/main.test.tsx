@@ -351,3 +351,13 @@ it('checks draft prices and reports failures before saving integer cents', async
     }),
   )
 })
+
+it('starts a photo listing with camera and multi-select controls beside the manual fallback', async () => {
+  mockServer()
+  render(<App />)
+  await screen.findByText('Camera')
+  click('New listing')
+  expect(screen.getByLabelText('Take photos').getAttribute('capture')).toBe('environment')
+  expect(screen.getByLabelText('Choose from library').hasAttribute('multiple')).toBe(true)
+  expect(screen.getByText('Save draft')).toBeTruthy()
+})

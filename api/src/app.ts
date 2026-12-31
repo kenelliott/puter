@@ -4,9 +4,10 @@ import { ZodError } from 'zod'
 import { client } from './database.ts'
 import { createBody, deleteQuery, inventory, params, replaceBody } from './inventory.ts'
 import { listingEdit, saveListing, withChannels } from './listing.ts'
+import { demoPublisher, registerCaptures } from './captures.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
-export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
+export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher()) {
   const app = Fastify({ exposeHeadRoutes: false, bodyLimit: 32_768 })
   observe?.(app)
   const items = inventory(pool)
@@ -26,6 +27,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
     }
   })
 
+  registerCaptures(app, pool, publisher)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1 FROM items LIMIT 1')
     return { status: 'ok' }
@@ -34,7 +36,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
   // The grid only needs the latest preview per buyer. Load full histories on demand.
   app.get('/api/listings', async () => ({
     listings: (await db.item.findMany({
-      omit: { minimumCents: true },
+      omit: { minimumCents: true, workflow: true },
       orderBy: [{ createdAt: 'desc' }, { sku: 'asc' }],
       include: {
         threads: {
@@ -51,6 +53,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
     const listing = await db.item.findUnique({
       where: params.parse(request.params),
       include: {
+        photos: { select: { digest: true } },
         threads: {
           orderBy: { id: 'asc' },
           include: {

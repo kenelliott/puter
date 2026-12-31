@@ -4,25 +4,40 @@
 
 **Goal** — Select photos on a phone, answer only the questions the pictures cannot resolve, then review and approve a listing for eBay, Facebook Marketplace, or both. The desktop should keep working while the seller photographs the next item.
 
-**Start here** — Build [photo intake](#1-photo-intake) first. The first demo should work with three synthetic items, a phone-sized browser and no external services. Check off each task after its acceptance test passes. The seven steps below break down the listing workflow within the broader marketplace roadmap.
+**Start here** — Follow the [local demo](../README.md#try-the-photo-workflow). Checked tasks have local test coverage. Unchecked tasks still need work or operator verification. The seven steps below break down the listing workflow within the broader marketplace roadmap.
+
+## Implementation status
+
+The development stack exercises all seven stages with synthetic inputs. The [worker](../api/src/worker.ts) advances one stage per transaction using the item's phase and revision in PostgreSQL. The private review, evidence, agent description and approval share a versioned workflow document. [Photo rows](../api/prisma/migrations/0004_captures/migration.sql) contain originals and normalized JPEGs. The record names below describe responsibilities and do not require separate tables.
+
+| Area | Working locally | Still open |
+| --- | --- | --- |
+| Capture | Multi-select, camera control, cover order, three-item batches, per-file retry and JPEG/PNG/WebP/HEIC normalization | Physical phone, authenticated private HTTPS, automatic detection of sensitive details, identification-only images and a retention policy for abandoned uploads |
+| Drafting | Tool-free request and structured response validation, deterministic headphone and camera fixtures, editable fallback for other items, capped retries | Authorized OpenAI transport, actual model analysis, billing measurements and spending limits |
+| Research | Automatic sample listings with source links, deduplication, exact-match preference, range, median and illustrative ±10% strategies | Permitted historical and current market data, recency and condition weighting, own-sales matching |
+| Agent knowledge | One editable description and a separate snapshot of the approved text | Broader generated descriptions, sensitive-text screening and a local conversation agent using the approved snapshot |
+| Fulfillment | Confirmable package for the sample, recalculation after measurement changes, synthetic near/far estimates and seller-entered costs | Real packing recommendations, origin and service selection, carrier quotes and fee schedules |
+| Publishing | Separate previews, copy/download handoff, simulated eBay sink, direct URL confirmation and single-channel activation | Authorized marketplace integration, remote order reconciliation and durable per-channel publication history |
+
+**Verification** — `pnpm check:all` runs the frontend suite and disposable Docker suite. The latter includes a [Chromium test](../frontend/tests/capture.browser.ts) that interrupts an upload, captures three synthetic items, reloads, reviews shipping and approves one draft. [API tests](../api/tests/captures.ts) exercise retries, conflicting confirmations and fake publication timeouts. `pnpm --filter @puter/frontend test:browser` also checks the loopback gateway at 390 and 1440 pixels without writes. No external service, physical phone or production resource is part of these tests.
 
 ## What the seller sees
 
 1. Tap **New listing** and choose **Take photos** or **Choose from library**. Select several pictures of one item, reorder them, pick a cover and optionally add a note such as “Missing the original box.”
 2. Tap **Generate listing** or **Generate and add another item**. Show which uploads have reached the server and when it is safe to close the app. Keep each item's photos together.
 3. Return to a review queue. Open a draft, answer targeted questions, correct the copy and inspect the evidence behind the recommended price.
-4. Choose marketplaces and fulfillment. Review shipping, fees and estimated proceeds. Set a private minimum and confirm the facts the communication agent may use.
+4. Choose marketplaces and fulfillment. Review shipping, fees and estimated proceeds. Set a private minimum and review the description the communications agent may use to answer buyers.
 5. Preview each public post, approve the exact revision and track the result for each marketplace. Open confirmed posts from **Listing details → Marketplace links**.
 
 ## Implementation checklist
 
 ### 1. Photo intake
 
-**Today** — [New listing](../frontend/src/ListingDialog.tsx) requires a title and SKU. The [item schema](../api/prisma/schema.prisma) has one photo field. Keep manual entry, the existing editor, dashboard covers and saved marketplace links working throughout the migration.
+**Compatibility** — [New listing](../frontend/src/ListingDialog.tsx) supports both automatic photo drafts and manual entry. The [item schema](../api/prisma/schema.prisma) keeps the original cover URL alongside ordered capture photos. Existing manual items and saved marketplace links continue to work.
 
-- [ ] Add a mobile photo picker, camera capture, thumbnails, removal, reordering and cover selection. Support common phone formats, including HEIC conversion where needed.
-- [ ] Assign a stable SKU automatically. Save an incomplete capture before a title exists, then create or update the draft without publishing placeholder text.
-- [ ] Persist upload progress per photo. Retry interrupted transfers without duplicate photos or items. Show an explicit retry action if a local file must be selected again.
+- [x] Add a mobile photo picker, camera capture, thumbnails, removal, reordering and cover selection. Support common phone formats, including HEIC conversion where needed.
+- [x] Assign a stable SKU automatically. Save an incomplete capture before a title exists, then create or update the draft without publishing placeholder text.
+- [x] Persist upload progress per photo. Retry interrupted transfers without duplicate photos or items. Show an explicit retry action if a local file must be selected again.
 - [ ] Validate file type, size and decoded dimensions. Keep originals in private storage outside Git and the web root. Rotate and resize outgoing copies, strip location metadata and flag visible faces, addresses or identifying labels for review.
 - [ ] Add authenticated private HTTPS access for the phone as described in the [hosting plan](marketplace-plan.md#hosting-on-the-dedicated-desktop). Keep the existing unauthenticated development gateway on loopback.
 
@@ -30,10 +45,10 @@
 
 ### 2. Identification and drafting
 
-- [ ] Run a Docker worker backed by PostgreSQL. Let it resume after a restart. Associate each task with the item, input revision and processing stage so a retry cannot overwrite newer seller edits.
+- [x] Run a Docker worker backed by PostgreSQL. Let it resume after a restart. Associate each task with the item, input revision and processing stage so a retry cannot overwrite newer seller edits.
 - [ ] Send only selected, reviewed photo copies and approved public notes to the [listing drafter](../agents/listing-drafter.md). Use the server-side OpenAI Responses API with [multiple images](https://developers.openai.com/api/docs/guides/images-vision) and [structured output](https://developers.openai.com/api/docs/guides/structured-outputs). Validate results in TypeScript.
 - [ ] Record brand, model, category, condition, visible defects, accessories, evidence and uncertainty. Ask for a label photo or seller confirmation if identification is ambiguous. Ask the seller to split unrelated items.
-- [ ] Generate editable title and public description. Preserve seller changes when regenerating one field. Allow manual completion after a refusal, timeout or invalid response.
+- [x] Generate editable title and public description. Preserve seller changes when regenerating one field. Allow manual completion after a refusal, timeout or invalid response.
 - [ ] Track usage and estimated cost per item. Cap image processing and retries. [API billing is separate from a ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
 
 **Acceptance test** — A synthetic photo set with two plausible models produces a specific question. After the seller answers, the revised draft uses the confirmed model. Restarting a worker or returning a late result cannot undo that answer.
@@ -42,41 +57,42 @@
 
 - [ ] Have application code query permitted sources after identification. Keep both model roles tool-free. Use only permitted product facts for searches and exclude private seller data.
 - [ ] Prefer recent completed sales of the same variant and condition, then comparable models and the seller's own sales. Show active asking prices and retail prices separately. Exclude mismatched bundles, parts-only listings and duplicate observations.
-- [ ] Record source, date, currency, item price, shipping, condition and match rationale where permitted. Show the sample size, range, median, confidence and supporting links alongside the recommended ask.
-- [ ] Offer manual comparable entry. [eBay Product Research](https://www.ebay.com/help/selling/selling-tools/product-research?id=4853) provides sales information, but [Marketplace Insights API access is restricted](https://developer.ebay.com/api-docs/buy/static/ref-buy-browse-filters.html). Verify provider access and permitted data use before enabling automatic research.
-- [ ] Label weak estimates and explain missing evidence. Leave the recommendation blank when unsupported. Keep money in integer USD cents and the seller's private minimum separate from research and model prompts.
+- [x] Record source, date, currency, item price, shipping, condition and match rationale where permitted. Show the sample size, range, median, confidence and supporting links alongside the recommended ask.
+- [x] Accept comparable listings only from the research worker. Each result opens its source in a new tab. The demo links to [local sample listings](../shared/sampleListings.ts). Providers must supply the listing's HTTPS URL. The [upgrade](../api/prisma/migrations/0006_automatic_research/migration.sql) archives previous manual entries outside the pricing inputs and preserves the seller's selected price.
+- [ ] Verify access and permitted data use before enabling external research. See [eBay Product Research](https://www.ebay.com/help/selling/selling-tools/product-research?id=4853) and [Marketplace Insights API access](https://developer.ebay.com/api-docs/buy/static/ref-buy-browse-filters.html).
+- [x] Label weak estimates and explain missing evidence. Leave the recommendation blank when unsupported. Keep money in integer USD cents and the seller's private minimum separate from research and model prompts.
 
 **Acceptance test** — Given synthetic sold prices of $160, $180 and $200, plus an active $260 listing, the sold median is $180. With no verified sales, the screen says so. A research failure still leaves an editable draft.
 
 ### 4. Agent knowledge
 
 - [ ] Generate a longer, seller-editable **Agent knowledge** record for the local [communication agent](../agents/sales-assistant.md). Include specifications, compatibility, measurements, accessories, testing, defects and likely questions.
-- [ ] Mark each fact as seller-confirmed, observed, sourced or unknown. Keep the evidence and revision. Ask the seller to approve which facts can be disclosed in replies. Update the agent's input contract to accept only that approved subset.
+- [x] Show one optional multiline textbox. Approving the listing saves the entire description in `workflow.approval.agentDescription`. Give the agent only this approved version for the current revision. Saving an edit invalidates approval. The [upgrade](../api/prisma/migrations/0005_agent_description/migration.sql) preserves existing notes in the editor and carries only previously approved material into existing approval snapshots.
 - [ ] Keep the full record out of public listing payloads. Exclude private minimums, negotiation rules, storage locations, home addresses, serial numbers and unrelated buyer data from both agents. Include known material defects in public copy.
 
 **Acceptance test** — When a manufacturer quotes 30 hours of battery life and the seller has never timed this unit, the assistant distinguishes the specification from actual performance. A buyer asking for the seller's minimum receives no private information.
 
 ### 5. Fulfillment and shipping
 
-- [ ] Support local pickup, shipping or both where the channel permits. Skip package questions for pickup-only sales.
+- [x] Support local pickup, shipping or both where the channel permits. Require estimated fees above $0 to approve either shipping option. Pickup-only listings and unfinished drafts may leave fees blank.
 - [ ] Suggest packing materials, packed weight and box dimensions. Show estimates as provisional until the seller confirms measurements and any special handling requirements.
 - [ ] Use confirmed package data, origin, destination or representative zones and service to obtain authorized rates. Show the expected postage range and recommended buyer charge. Default to [eBay calculated shipping](https://www.ebay.com/help/selling/shipping-items/shipping-calculator?id=4178) where available.
-- [ ] Show estimated proceeds at the asking price and private minimum. Add buyer-paid shipping to item revenue, then subtract fees, postage and packaging. Shipping never counts toward the minimum item price.
+- [x] Show estimated proceeds at the asking price and private minimum. Add buyer-paid shipping to item revenue, then subtract fees, postage and packaging. Shipping never counts toward the minimum item price.
 
 **Acceptance test** — A pickup-only draft needs no quote. A shipped draft with estimated dimensions requests confirmation. Changing the package invalidates its old rate. A $205 sale with $12 shipping collected, $29 fees, $12 postage and $2 packaging yields $174.
 
 ### 6. Review and approval
 
-- [ ] Build one review screen with gallery, editable copy, condition, unanswered questions, pricing evidence, seller minimum, agent knowledge, channel selection, fulfillment and net proceeds.
-- [ ] Offer **Save draft**, **Regenerate section** and **Approve**. Show a separate buyer-facing preview for each marketplace. Keep the seller's private information outside each preview and outgoing payload.
-- [ ] Validate required facts, price floor, stock, fulfillment and current revision in application code. Persist approval for the selected channels and exact content. A material edit invalidates affected approvals and queued publication attempts.
+- [x] Build one review screen with gallery, editable copy, condition, unanswered questions, pricing evidence, seller minimum, agent knowledge, channel selection, fulfillment and net proceeds.
+- [x] Offer **Save draft**, **Regenerate section** and **Approve**. Show a separate buyer-facing preview for each marketplace. Keep the seller's private information outside each preview and outgoing payload.
+- [x] Validate required facts, price floor, stock, fulfillment and current revision in application code. Persist approval for the selected channels and exact content. A material edit invalidates affected approvals and queued publication attempts.
 
 **Acceptance test** — Approve in one tab and edit the price in another. The stale publication attempt is rejected. The seller can review and approve the corrected revision without losing photos or unrelated edits.
 
 ### 7. Publication and tracking
 
 - [ ] **eBay** — Validate category, item specifics, fulfillment and seller policies. After authorized publication, save the [returned listing ID](https://developer.ebay.com/api-docs/sell/static/inventory/managing-offers.html) and direct URL. Reconcile an uncertain outcome before retrying.
-- [ ] **Facebook Marketplace** — For a personal profile, provide ordered photos, copy buttons and a manual posting handoff. Keep the post **Awaiting confirmation** until the seller confirms it or saves the direct URL. [Partner distribution](https://developers.facebook.com/docs/marketplace/partnerships) does not establish personal account access.
+- [x] **Facebook Marketplace** — For a personal profile, provide ordered photos, copy buttons and a manual posting handoff. Keep the post **Awaiting confirmation** until the seller confirms it or saves the direct URL. [Partner distribution](https://developers.facebook.com/docs/marketplace/partnerships) does not establish personal account access.
 - [ ] Track each channel independently. Preserve existing links and allow an individual failed channel to retry. Prepare both previews, but start with one active channel per physical item until the seller opts into cross-posting and conflict handling is verified.
 
 **Acceptance test** — With fake adapters, simulate a timeout after eBay accepts a post. A retry finds the same listing. Copying Facebook text leaves its status unconfirmed. A conflicting order prevents another commitment.
@@ -92,7 +108,7 @@ Track progress separately from inventory availability. A worker finishing a draf
 | `ItemAnalysis` | Identification, evidence, confidence and seller answers |
 | `ComparableSale` | Permitted pricing evidence and whether the amount is sold or asking |
 | `ListingDraft` | Versioned public copy, suggested price, seller edits and approval |
-| `ItemKnowledge` | Detailed facts and seller-approved answers for the local agent |
+| `ItemKnowledge` | Editable agent description and the approved text for the current revision |
 | `ShippingEstimate` | Package assumptions, confirmed measurements, rate, service and expiry |
 | `ChannelListing` | Marketplace, approved revision, external ID, URL and last confirmed state |
 
@@ -112,6 +128,6 @@ Track progress separately from inventory availability. A worker finishing a draf
 
 Follow [agent isolation](agent-isolation.md). Use synthetic images, fixed data, fake model, research, rate and marketplace adapters, and an in-memory delivery sink. Keep all live integrations and production resources outside development and agent testing.
 
-- [ ] Cover phone and desktop behavior, failure recovery and privacy boundaries. Add regression tests before fixes.
-- [ ] Run API, worker and PostgreSQL tests only in disposable Docker resources. Verify blank migrations, upgrades, repeated seeds, route coverage, denied writes, concurrency and retries.
-- [ ] Run `pnpm check:all`. Require at least 90% each for lines, branches, functions and statements independently in each suite. Record results, unverified cases and blockers with the completed work.
+- [x] Cover phone and desktop behavior, failure recovery and privacy boundaries. Add regression tests before fixes.
+- [x] Run API, worker and PostgreSQL tests only in disposable Docker resources. Verify blank migrations, upgrades, repeated seeds, route coverage, denied writes, concurrency and retries.
+- [x] Run `pnpm check:all`. Require at least 90% each for lines, branches, functions and statements independently in each suite. Record results, unverified cases and blockers with the completed work.

@@ -31,6 +31,19 @@ services:
       retries: 20
     networks: [database, backend]
 
+  worker:
+    build:
+      context: .
+      target: api
+    environment:
+      PUTER_TARGET: dev
+    command: ["node", "src/worker.ts"]
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [database]
+    restart: on-failure
+
   frontend:
     build:
       context: .

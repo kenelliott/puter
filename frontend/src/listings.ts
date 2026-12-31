@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { Phase, Workflow } from '../../shared/listing'
 
 export const statuses = ['active', 'pending', 'sold', 'removed', 'draft'] as const
 export type Status = (typeof statuses)[number]
@@ -6,6 +7,7 @@ export type Channel = 'Facebook' | 'eBay'
 type Message = { id: string; sentAt: string; sender: 'buyer' | 'seller'; body: string; unread: boolean }
 type Thread = { id: string; channel: Channel; buyer: string; messages: Message[] }
 export type Listing = {
+  phase: Phase | null
   sku: string
   title: string
   description: string
@@ -22,11 +24,23 @@ export type Listing = {
 }
 
 export type Details = Omit<Listing, 'threads'> & {
+  workflow: Workflow | null
+  photos: { digest: string }[]
   revision: number
   minimumCents: number | null
   facebookUrl: string | null
   ebayUrl: string | null
   threads: Thread[]
+}
+
+export function processing(phase: Phase | null) {
+  return phase === 'analyzing' || phase === 'researching' || phase === 'generating'
+}
+
+export const phaseNames: Record<Phase, string> = {
+  uploading: 'Resume upload', analyzing: 'Analyzing', researching: 'Researching',
+  generating: 'Generating', 'needs-info': 'Needs information', ready: 'Ready for review',
+  approved: 'Approved', failed: 'Needs retry', published: 'Published',
 }
 
 export function money(amount: number | null) {
@@ -48,7 +62,7 @@ export function date(value: string, time = false) {
 }
 
 // Keep late responses from replacing the newly selected listing or a refreshed result.
-export function useResource<T>(path: string) {
+export function useResource<T>(path: string, poll?: (value: T) => boolean) {
   const [attempt, retry] = useState(0)
   const [loaded, setLoaded] = useState<{ path: string; attempt: number; result: T | 'error' }>()
   useEffect(() => {
@@ -67,5 +81,10 @@ export function useResource<T>(path: string) {
     return () => controller.abort()
   }, [path, attempt])
   const result = loaded?.path === path && loaded.attempt === attempt ? loaded.result : undefined
+  useEffect(() => {
+    if (!result || result === 'error' || !poll?.(result)) return
+    const timer = window.setTimeout(() => retry((n) => n + 1), 1800)
+    return () => window.clearTimeout(timer)
+  }, [result, poll])
   return { result, refresh: () => retry((n) => n + 1) }
 }
