@@ -1,0 +1,18 @@
+# Merged only by the opt-in development launcher. No dev secret reaches the build or the API container.
+services:
+  api:
+    environment:
+      PUTER_IMAGE_ANALYSIS: "true"
+  worker:
+    environment:
+      PUTER_IMAGE_ANALYSIS: "true"
+    secrets:
+      - openai_api_key
+    networks: [vision]
+
+secrets:
+  openai_api_key:
+    environment: PUTER_VISION_KEY
+
+networks:
+  vision: {}

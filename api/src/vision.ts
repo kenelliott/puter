@@ -5,15 +5,18 @@ import type { Analysis } from '../../shared/listing.ts'
 const instructions = readFileSync('listing-drafter.md', 'utf8')
 const short = z.string().trim().max(120)
 const result = z.strictObject({
-  multiple: z.boolean(),
-  brand: short, model: short, category: short, accessories: short,
-  observation: z.string().trim().max(500),
-  question: z.string().trim().max(320),
-  confidence: z.enum(['low', 'high']),
   evidence: z.array(z.strictObject({
     photo: z.int().min(1).max(10),
-    detail: z.string().trim().min(1).max(240),
+    detail: z.string().trim().min(1).max(240).describe('Visible features and legible product markings with exact values and units.'),
   })).max(20),
+  multiple: z.boolean(),
+  brand: short,
+  model: short.describe('Exact model quoted in evidence, or empty if only a product family is known.'),
+  category: short.describe('Specific item type, not a department.'),
+  accessories: short,
+  observation: z.string().trim().max(500),
+  question: z.string().trim().max(320),
+  confidence: z.enum(['low', 'high']).describe('Confidence in the exact model, not the brand or item type.'),
   draft: z.strictObject({
     title: z.string().trim().max(80),
     description: z.string().trim().max(2500),

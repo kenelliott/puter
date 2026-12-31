@@ -19,6 +19,35 @@ type Request = ReturnType<typeof visionRequest>
 export type Transport = (url: string, init: RequestInit) => Promise<Response>
 export type Provider = { settings: Settings; send: Transport }
 
+export function devAnalysisEnabled(target: unknown, value: unknown) {
+  const enabled = z.enum(['true', 'false']).default('false').parse(value) === 'true'
+  if (enabled && target !== 'dev') throw new Error('Image analysis requires the development target')
+  return enabled
+}
+
+/** Attach authorization only to the two fixed provider operations, never redirects. */
+export function authenticatedTransport(token: string | undefined, send: Transport): Transport {
+  if (!token || /\s/.test(token)) throw new Error('Missing OpenAI authorization')
+  return (url, init) => {
+    if (!['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/responses/input_tokens'].includes(url)) {
+      throw new Error('Unexpected destination')
+    }
+    const headers = new Headers(init.headers)
+    headers.set('Authorization', 'Bearer ' + token)
+    return send(url, { ...init, method: 'POST', headers, redirect: 'error' })
+  }
+}
+
+/** The disabled worker never opens the secret. Tests supply an in-memory transport. */
+export function devProvider(target: unknown, toggle: unknown, secret: () => string, send: Transport): Provider | undefined {
+  if (!devAnalysisEnabled(target, toggle)) return undefined
+  return {
+    // Leave 30 seconds of the two-minute worker claim for local processing and the result commit.
+    settings: visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: 5, timeoutMs: 90000 }),
+    send: authenticatedTransport(secret(), send),
+  }
+}
+
 const inputCount = z.object({ input_tokens: z.int().positive().max(1_100_000) })
 const usage = inputCount.extend({ output_tokens: z.int().min(0).max(32768) })
 
@@ -31,13 +60,34 @@ export function committedCents(runs: VisionRun[]) {
   return runs.reduce((sum, run) => sum + run.costCents + run.heldCents, 0)
 }
 
-async function post(send: Transport, path: '' | '/input_tokens', body: object, signal: AbortSignal) {
+const providerLimits = new Map<string, VisionRun['limit']>([
+  ['credit_balance_exhausted', 'credits'],
+  ['organization_spend_limit_exceeded', 'organization'],
+  ['project_spend_limit_exceeded', 'project'],
+  ['api_key_spend_limit_exceeded', 'key'],
+  ['organization_usage_limit_exceeded', 'usage'],
+  ['insufficient_quota', 'quota'],
+  ['rate_limit_exceeded', 'rate'],
+  ['rate_limit_error', 'rate'],
+  ['slow_down', 'rate'],
+])
+const providerFailure = z.object({ error: z.object({ code: z.string().nullish(), type: z.string().nullish() }) })
+
+async function post(send: Transport, path: '' | '/input_tokens', body: object, signal: AbortSignal, run: VisionRun) {
   signal.throwIfAborted()
   const response = await send('https://api.openai.com/v1/responses' + path, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  if (!response.ok) throw new Error('Provider unavailable')
+  if (!response.ok) {
+    run.providerStatus = response.status
+    if (response.status === 429) {
+      // Only retain a known category. Error messages may include private project or input details.
+      const error = providerFailure.safeParse(await response.json().catch(() => null)).data?.error
+      run.limit = providerLimits.get(error?.code ?? '') ?? providerLimits.get(error?.type ?? '')
+    } else await response.body?.cancel()
+    throw new Error('Provider unavailable')
+  }
   const parsed: unknown = await response.json()
   signal.throwIfAborted()
   return parsed
@@ -64,7 +114,7 @@ export async function analyze(
   if (spentCents >= limitCents) return failed
   const signal = AbortSignal.timeout(timeoutMs)
   try {
-    const count = inputCount.parse(await post(provider.send, '/input_tokens', payload, signal))
+    const count = inputCount.parse(await post(provider.send, '/input_tokens', payload, signal, run))
     const ceiling = estimate(model, count.input_tokens, maxOutputTokens)
     if (ceiling + spentCents > limitCents) return failed
     run.outcome = 'pending'
@@ -74,7 +124,7 @@ export async function analyze(
       run.heldCents = 0
       return failed
     }
-    const result = await post(provider.send, '', { ...payload, store: false, max_output_tokens: maxOutputTokens }, signal)
+    const result = await post(provider.send, '', { ...payload, store: false, max_output_tokens: maxOutputTokens }, signal, run)
     run.outcome = 'invalid'
     const measured = z.object({ usage }).parse(result).usage
     run.inputTokens = measured.input_tokens
@@ -87,7 +137,10 @@ export async function analyze(
     return { run, analysis }
   } catch {
     // Suppress provider error bodies, which may echo sensitive input.
-    if (run.outcome !== 'invalid') run.outcome = signal.aborted ? 'timeout' : 'provider'
+    if (run.outcome !== 'invalid') {
+      run.failedRequest = run.outcome === 'pending' ? 'generation' : 'count'
+      run.outcome = signal.aborted ? 'timeout' : 'provider'
+    }
     return failed
   }
 }

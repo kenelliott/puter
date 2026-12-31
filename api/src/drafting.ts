@@ -46,6 +46,53 @@ export function research(product: Pick<Analysis, 'brand' | 'model' | 'category'>
   return product.model === 'WH-1000XM5' ? sampleListings : []
 }
 
+// Require a complete identifier in a single photo citation. A prefix such as AB12 must not match AB123.
+function citesModel(analysis: Analysis) {
+  const words = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const name = words(analysis.model)
+  // A correctly transcribed family label is still insufficient for variant-specific prices.
+  if (!name || /\b(?:series|family|collection)\b/.test(name) ||
+      name === words(analysis.brand) || name === words(analysis.category)) return false
+  return analysis.evidence?.some(({ detail }) => (' ' + words(detail) + ' ').includes(' ' + name + ' '))
+}
+
+const serial = /\b(?:serial\s*(?:numbers?|no\b|#)|s\/n\b)/i
+const promise = /\b(?:includes?|comes with|is included|are included|works perfectly|fully functional)\b/i
+
+// Limit edits to generated sentences. Seller notes are appended separately and remain unchanged.
+function without(text: string, pattern: RegExp) {
+  if (!pattern.test(text)) return text
+  return text.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => !pattern.test(sentence)).join(' ').trim()
+}
+
+/** Keep uncertain identifications useful for editing, but out of model-specific research. */
+export function prepareProposal(input: Analysis): Analysis {
+  const publicCopy = (text: string) => without(without(text, serial), promise)
+  const result: Analysis = {
+    ...input,
+    observation: publicCopy(input.observation),
+    evidence: input.evidence?.filter(({ detail }) => !serial.test(detail)),
+    question: without(input.question, serial),
+    draft: input.draft && {
+      title: publicCopy(input.draft.title),
+      description: publicCopy(input.draft.description),
+      condition: publicCopy(input.draft.condition),
+      defects: without(input.draft.defects, serial),
+      agentDescription: without(input.draft.agentDescription, serial),
+    },
+  }
+  if (!citesModel(result) || /\bmodel\b/i.test(input.question)) {
+    result.model = ''
+    result.confidence = 'low'
+    if (result.multiple && !result.question) result.question = 'Please separate these items into individual listings.'
+    if (!result.multiple && !/\bmodel\b/i.test(result.question)) {
+      const ask = 'What exact model is marked on the item?'
+      result.question = [ask, result.question].filter(Boolean).join(' ')
+    }
+  }
+  return result
+}
+
 export function initialReview(): Review {
   return {
     title: '', description: '', model: '', category: '', condition: '', defects: '',

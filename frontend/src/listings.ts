@@ -24,6 +24,7 @@ export type Listing = {
 }
 
 export type Details = Omit<Listing, 'threads'> & {
+  openai?: boolean
   workflow: Workflow | null
   photos: { digest: string }[]
   revision: number

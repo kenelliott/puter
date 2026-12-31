@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { photoInput } from './photo-input.mjs'
+import { visionOverride } from './dev-vision.mjs'
 
 const action = process.argv[2]
 const databaseTask = ['status', 'migrate', 'seed', 'setup', 'diff', 'generate'].includes(action)
@@ -18,6 +19,12 @@ const socket = process.platform === 'win32'
 
 // Pin the local development daemon. Do not inherit remote targets, overrides or secrets.
 const env = { COMPOSE_DISABLE_ENV_FILE: '1' }
+const files = ['-f', file]
+const visionKey = visionOverride(action, process.env.PUTER_IMAGE_ANALYSIS)
+if (visionKey) {
+  files.push('-f', 'docker-compose.vision.yml')
+  env.PUTER_VISION_KEY = visionKey
+}
 for (const key of ['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'LOCALAPPDATA', 'APPDATA']) {
   if (process.env[key]) env[key] = process.env[key]
 }
@@ -31,7 +38,7 @@ if (process.platform === 'win32' && env.LOCALAPPDATA) {
 function compose(...args) {
   // Only the disposable offline check gets photo bytes, never a host directory mount.
   const input = photoTask && args[0] === 'run' ? photoInput() : undefined
-  const result = spawnSync('docker', ['--host', socket, 'compose', '-f', file, '-p', project, ...args], {
+  const result = spawnSync('docker', ['--host', socket, 'compose', ...files, '-p', project, ...args], {
     cwd: fileURLToPath(new URL('../', import.meta.url)),
     input,
     stdio: input ? ['pipe', 'inherit', 'inherit'] : 'inherit',

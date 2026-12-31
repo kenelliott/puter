@@ -10,9 +10,27 @@ An active item needs an asking price. A local pickup requires an active item wit
 
 With the development stack running, choose **New listing → Try sample photo**. Review the synthetic photo, check the privacy box and select **Generate listing**. Open the item under **Drafts**. To try an ambiguous example, select `frontend/public/products/camera.jpg` from the library. Manual entry is still available below the photo controls.
 
-The local worker matches exact synthetic examples. The headphones give a $180 demonstration median and provisional packaging. The camera prompts for model identification. Other images require manual details. Use synthetic files only. No image is sent to a model, research provider, carrier or marketplace. The gateway is local and unauthenticated. Physical phone access over private HTTPS remains an operator setup task.
+By default the local worker matches exact synthetic examples. The headphones give a $180 demonstration median and provisional packaging. The camera prompts for model identification. Other images require manual details. The default mode makes no external calls. The gateway is local and unauthenticated. Physical phone access over private HTTPS remains an operator setup task.
 
 Review the public copy, set the minimum, select channels and confirm measurements if shipping. Approval saves a revision. **Simulate eBay post** writes only to an in-memory sink. Copying Facebook text leaves the post unconfirmed. Confirming one direct listing URL marks that channel active locally. See the [implementation checklist and remaining work](docs/listing-pipeline.md).
+
+### Opt in to OpenAI image analysis
+
+Use the same development stack and the confirmed nonproduction project. The [launcher](scripts/dev-vision.mjs) accepts only the literal `OPENAI_API_KEY` assignment in the approved local source `.env/prd.env`. It never sources that file. The [override](docker-compose.vision.yml) grants the [Compose secret](https://docs.docker.com/reference/compose-file/secrets/) and an outbound network to the worker. The browser and API receive only the mode flag.
+
+```powershell
+$env:PUTER_IMAGE_ANALYSIS = 'true'
+pnpm.cmd stack:up
+```
+
+Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. The estimated limit is five cents per listing. Review the [cost and privacy details](docs/image-analysis.md#processing-and-cost-controls) before use. Original photos remain in local PostgreSQL. Prices, shipping and publication have no live provider.
+
+To return to the demo, run the following and reload the browser. The switch is read at stack startup. Leaving it unset also selects the demo. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
+
+```powershell
+$env:PUTER_IMAGE_ANALYSIS = 'false'
+pnpm.cmd stack:up
+```
 
 ## Run the development stack
 
@@ -26,7 +44,7 @@ Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5
 
 - **frontend/** contains React, MUI, TypeScript and Vite. Nginx serves the built UI and routes `/api/` to Fastify. Only the loopback gateway publishes a host port.
 - **api/** contains Fastify, Zod validation, PostgreSQL, Prisma migrations and Docker integration tests. The API checks database identity, upgrades the original schema and seeds examples on first use.
-- **worker** runs in a separate container on the internal database network. It claims a pending stage for two minutes, releases the database connection during processing and saves only while the same revision and claim are current. Development and tests use fakes. The [operator evaluation](docs/image-analysis.md#operator-evaluation) is separate from both stacks.
+- **worker** runs in a separate container on the internal database network. It claims a pending stage for two minutes, releases the database connection during processing and saves only while the same revision and claim are current. Tests always use fakes. The [operator evaluation](docs/image-analysis.md#operator-evaluation) is separate from both stacks.
 - **scripts/compose.mjs** pins the local development engine and project, disables implicit environment file loading and isolates each test run. Use this wrapper instead of an unqualified Compose command.
 
 | Command from the repository root | Effect |
@@ -63,14 +81,14 @@ The original fixtures cover multiple platforms, a below-minimum camera offer, a 
 
 ## Seller inventory API
 
-Use only synthetic data. These private development endpoints expose the seller's minimum price. There is no seller authentication yet. Keep the gateway local. The write header prevents simple cross-origin form submissions and is not a credential.
+Use synthetic data or explicitly reviewed test photos. These private development endpoints expose the seller's minimum price. There is no seller authentication yet. Keep the gateway local. The write header prevents simple cross-origin form submissions and is not a credential.
 
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/api/health` | Check database connectivity and the inventory table. |
 | GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
 | GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
-| POST | `/api/captures` | Register a reviewed selection. The UUID, ordered SHA-256 photo digests and public notes identify a retry. Returns the assigned SKU. |
+| POST | `/api/captures` | Register a reviewed selection. The UUID, ordered SHA-256 photo digests, public notes and `openai` disclosure identify a retry. Match the current `openai` boolean from `GET /api/listings` or receive 409. Omission means false. Returns the assigned SKU. |
 | PUT | `/api/captures/:sku/photos/:digest` | Upload one original as `application/octet-stream`. Accepts JPEG, PNG, WebP or HEIC up to 12 MiB, up to 10 distinct files per capture. The last upload queues analysis. |
 | GET | `/api/captures/:sku/photos/:digest` | Return a resized JPEG copy with metadata removed. Originals stay in PostgreSQL. |
 | PUT | `/api/captures/:sku` | Apply a revision-checked save, approval, failed analysis retry, simulated post or seller confirmation. See [commands](api/src/captures.ts) and [review fields](shared/listing.ts). |

@@ -14,6 +14,7 @@ const manifest = z.strictObject({
   photos: z.array(digest).min(1).max(10).refine(unique),
   notes: z.string().trim().max(500),
   reviewed: z.literal(true),
+  openai: z.boolean().default(false),
 })
 const revision = z.int32().positive()
 const command = z.union([
@@ -60,20 +61,22 @@ function decide(item: Capture, change: Command) {
   return 'approved'
 }
 
-export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>) {
+export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>, openai: boolean) {
   registerPhotos(app, pool)
   app.post('/api/captures', async (request, reply) => {
-    const { id, photos, notes } = manifest.parse(request.body)
+    const { id, photos, notes, openai: consent } = manifest.parse(request.body)
+    if (consent !== openai) return reply.code(409).send({ error: 'Analysis mode changed' })
     const sku = 'CAP-' + id.toUpperCase()
     const work: Workflow = {
-      photos, notes, attempts: 0, costCents: 0, analysis: null,
+      photos, notes, openai, attempts: 0, costCents: 0, analysis: null,
       research: [], review: initialReview(), approval: null,
     }
     const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
       VALUES ($1,'Photo draft','uploading',$2) ON CONFLICT DO NOTHING`, [sku, work])
     if (!created.rowCount) {
       const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
-        workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3`, [sku, JSON.stringify(photos), notes])
+        workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3 AND
+        COALESCE(workflow->>'openai','false')=$4`, [sku, JSON.stringify(photos), notes, String(openai)])
       if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
     }
     return reply.code(created.rowCount ? 201 : 200).send({ sku })
@@ -85,6 +88,9 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     const { rows: [item] } = await pool.query<Capture>(
       'SELECT revision,phase,status,workflow FROM items WHERE sku=$1 AND workflow IS NOT NULL', [sku])
     if (!item) return reply.code(404).send({ error: 'Capture missing' })
+    if (change.action === 'retry' && item.workflow.openai && !openai) {
+      return reply.code(409).send({ error: 'Image analysis is off' })
+    }
     const phase = decide(item, change)
     if (phase === 'invalid') return reply.code(400).send({ error: 'Check required fields and fulfillment' })
     if (phase === 'conflict' || phase === 'stale') return reply.code(409).send({ error: phase })

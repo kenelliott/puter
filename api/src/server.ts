@@ -1,10 +1,12 @@
 import { buildApp } from './app.ts'
 import { connect, prepare, target } from './database.ts'
+import { devAnalysisEnabled } from './openai.ts'
 
-export async function start(mode: unknown, port: number) {
+export async function start(mode: unknown, port: number, toggle?: string) {
   const validated = target.parse(mode)
+  const openai = devAnalysisEnabled(validated, toggle)
   const pool = await connect(validated)
-  const app = buildApp(pool)
+  const app = buildApp(pool, undefined, undefined, openai)
   app.addHook('onClose', async () => pool.end())
   try {
     await prepare(pool, validated)
@@ -17,7 +19,7 @@ export async function start(mode: unknown, port: number) {
 }
 
 if (import.meta.main) {
-  const app = await start(process.env.PUTER_TARGET, 3000)
+  const app = await start(process.env.PUTER_TARGET, 3000, process.env.PUTER_IMAGE_ANALYSIS)
   process.once('SIGTERM', () => void app.close())
   process.once('SIGINT', () => void app.close())
 }

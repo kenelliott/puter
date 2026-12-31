@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button } from '@mui/material'
-import { photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
+import { limitMessages, photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
 import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
 import { approvalSchema, draftSchema } from '../../shared/review'
@@ -104,6 +104,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   const work = item.workflow!
   const runs = work.visionRuns ?? []
   const last = runs.at(-1)
+  const disabled = work.openai && !item.openai
   const held = runs.reduce((sum, run) => sum + run.heldCents, 0)
   const [review, setReview] = useState(work.review)
   const [amounts, setAmounts] = useState<Partial<Record<MoneyField, string>>>({})
@@ -203,24 +204,30 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
           <Button onClick={() => setEditing(true)}>Edit approved draft</Button>
         </> : <>
           <div className="estimate">
-            <strong>{last ? 'Image analysis' : 'Local demo'} · {work.photos.length} photos · {work.attempts} attempts · {money(work.costCents)} estimated</strong>
+            <strong>{last || work.openai ? 'Image analysis' : 'Local demo'} · {work.photos.length} photos · {work.attempts} attempts · {money(work.costCents)} estimated</strong>
             {last ? <details>
               <summary>Analysis usage</summary>
               {runs.map((run, i) => <small key={i}>
                 {run.model} · {run.outcome} · {run.inputTokens} input tokens · {run.outputTokens} output tokens · {money(run.costCents)}
+                {run.failedRequest && <> · {run.failedRequest === 'count' ? 'Counting input' : 'Generating draft'}
+                  {run.providerStatus ? ' (HTTP ' + run.providerStatus + ')' : ''}</>}
               </small>)}
-            </details> : <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>}
+            </details> : !work.openai && <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>}
             {held > 0 && <small>{money(held)} reserved for unconfirmed usage.</small>}
             {work.analysis && <span>Identification confidence · {work.analysis.confidence}</span>}
             {work.notes && <span>Notes · {work.notes}</span>}
           </div>
           {item.phase === 'failed' && <Alert severity="warning">
-            {last?.outcome === 'budget' ? 'The remaining analysis budget is too low.' :
+            {disabled ? 'OpenAI image analysis is off.' :
+              last?.outcome === 'budget' ? 'The remaining analysis budget is too low.' :
               last?.outcome === 'timeout' ? 'Image analysis timed out.' :
               last?.outcome === 'expired' ? 'Image analysis was interrupted.' :
+              last?.limit ? limitMessages[last.limit] :
+              last?.providerStatus === 429 ? 'OpenAI reported a rate or quota limit. Check the development project’s usage and billing.' :
+              last?.providerStatus === 401 || last?.providerStatus === 403 ? 'OpenAI denied access. Check the development project and key permissions.' :
               last?.outcome === 'invalid' ? 'The response could not be verified.' : 'Analysis failed.'}
             {' '}You can complete the draft manually.
-            {work.attempts < 3 && last?.outcome !== 'budget' &&
+            {!disabled && work.attempts < 3 && last?.outcome !== 'budget' &&
               <Button onClick={() => void send('retry')}>Retry analysis</Button>}
           </Alert>}
           {work.analysis?.question && (!review.model || work.analysis.model === review.model || work.analysis.multiple) && (

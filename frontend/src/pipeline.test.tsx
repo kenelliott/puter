@@ -73,6 +73,78 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('waits for the server disclosure mode before opening the capture dialog', async () => {
+  let finish!: (value: Response) => void
+  const pending = new Promise<Response>((resolve) => { finish = resolve })
+  vi.stubGlobal('fetch', () => pending)
+  render(<App />)
+  const button = screen.getByRole('button', { name: 'New listing' }) as HTMLButtonElement
+  expect(button.disabled).toBe(true)
+  finish(Response.json({ listings: [], openai: true }))
+  await screen.findByText(/No matching/)
+  expect(button.disabled).toBe(false)
+  click('New listing')
+  expect(screen.getByText(/OpenAI image analysis is on/)).toBeTruthy()
+})
+
+it('shows the external analysis disclosure and submits only reviewed photos in the advertised mode', async () => {
+  browserFiles()
+  const api = vi.fn(async (path: string) => {
+    if (path === '/api/listings') return Response.json({ listings: [], openai: true })
+    return failed(409)
+  })
+  vi.stubGlobal('fetch', api)
+  render(<App />)
+  await screen.findByText(/No matching/)
+  click('New listing')
+  expect(screen.getByText(/OpenAI image analysis is on/)).toBeTruthy()
+  expect(screen.queryByText('Try sample photo')).toBeNull()
+  pick('Choose from library', 'first')
+  const generate = screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement
+  expect(generate.disabled).toBe(true)
+  check(/agree to send them to OpenAI/)
+  input(/Public notes/, 'Test')
+  expect(generate.disabled).toBe(true)
+  check(/agree to send them to OpenAI/)
+  click('Generate listing')
+  await screen.findByText(/analysis settings or draft changed/)
+  expect(lastBody()).toMatchObject({ openai: true, reviewed: true, photos: [digest('first')] })
+  expect(api).toHaveBeenCalledTimes(2)
+})
+
+it.each([[401, /denied access/], [403, /denied access/], [429, /rate or quota limit/]] as const)(
+  'explains provider error %s without exposing provider text', (providerStatus, message) => {
+    const item = details('failed')
+    item.workflow!.visionRuns = [{
+      outcome: 'provider', providerStatus, failedRequest: 'count', model: 'test', promptVersion: 'v1',
+      inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0,
+    }]
+    editor(item)
+    expect(screen.getByText(message)).toBeTruthy()
+    expect(screen.getByText(/Counting input/).textContent).toContain('HTTP ' + providerStatus)
+  })
+
+it.each([['quota', /insufficient API quota/], ['rate', /Wait before retrying/]] as const)(
+  'distinguishes the %s limit on the review screen', (limit, message) => {
+    const item = details('failed')
+    item.workflow!.visionRuns = [{
+      outcome: 'provider', limit, providerStatus: 429, failedRequest: 'generation', model: 'test',
+      promptVersion: 'v1', inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 1,
+    }]
+    editor(item)
+    expect(screen.getByText(message)).toBeTruthy()
+    expect(screen.getByText(/Generating draft/).textContent).toContain('HTTP 429')
+  })
+
+it('keeps a failed OpenAI capture editable without offering a demo retry when disabled', () => {
+  const item = details('failed')
+  item.workflow!.openai = true
+  editor(item)
+  expect(screen.getByText(/OpenAI image analysis is off/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry analysis' })).toBeNull()
+  input('Product or model', 'Mixer')
+})
+
 it('orders, removes and reviews multiple photos and retries only outstanding transfers', async () => {
   browserFiles()
   const api = vi.fn(async (path: string) => {
@@ -110,7 +182,7 @@ it('orders, removes and reviews multiple photos and retries only outstanding tra
   const manifests = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/captures')
     .map(([,init]) => JSON.parse(String(init!.body)))
   expect(manifests).toHaveLength(3)
-  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, photos: [digest('two'), digest('one')] })
+  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, openai: false, photos: [digest('two'), digest('one')] })
   expect(manifests[2]).toEqual(manifests[0])
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('two')))).toHaveLength(1)
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('one')))).toHaveLength(2)

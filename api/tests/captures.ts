@@ -10,7 +10,7 @@ import { readAnalysis, visionRequest } from '../src/vision.ts'
 import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
 import { processNext } from '../src/worker.ts'
-import { visionSettings, type Transport } from '../src/openai.ts'
+import { devProvider, visionSettings, type Transport } from '../src/openai.ts'
 import { photoPath, pricing, proceeds, publicPost, samplePostage, suggestedCopy } from '../../shared/listing.ts'
 
 const headers = { 'x-puter-client': 'local' }
@@ -363,14 +363,49 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   })
 
   const settings = visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: 1 })
+  const enabled = buildApp(pool, undefined, undefined, true)
+  app.addHook('onClose', async () => { await enabled.close() })
+  const reviewed = (n: number, file: Buffer) => ({
+    ...post(n, [file]), payload: { ...capture(n, [file]), openai: true },
+  })
+  const uploadReviewed = async (n: number, file: Buffer) => {
+    expect((await enabled.inject(reviewed(n, file))).statusCode).toBe(201)
+    expect((await enabled.inject(put(n, file))).statusCode).toBe(204)
+  }
   const counted = () => Response.json({ input_tokens: 10000 })
   const analyzed = () => Response.json({
     ...responseFor({ ...mixer, evidence: [{ photo: 1, detail: 'Brand visible.' }] }),
     usage: { input_tokens: 10000, output_tokens: 500 },
   })
 
+  it('requires matching consent, keeps demo captures local and never downgrades reviewed captures', async () => {
+    expect((await enabled.inject('/api/listings')).json().openai).toBe(true)
+    expect((await app.inject('/api/listings')).json().openai).toBe(false)
+    expect((await app.inject(reviewed(13, camera))).statusCode).toBe(409)
+    expect((await enabled.inject(post(13, [camera]))).statusCode).toBe(409)
+    expect((await app.inject('/api/listings/' + sku(13))).statusCode).toBe(404)
+    await upload(13, camera)
+    expect((await enabled.inject(reviewed(13, camera))).statusCode).toBe(409)
+    const send = vi.fn<Transport>(async (url) => url.endsWith('/input_tokens') ? counted() : analyzed())
+    const vision = devProvider('dev', 'true', () => 'synthetic', send)!
+    await processNext(pool, { vision, research })
+    await drain()
+    expect(send).not.toHaveBeenCalled()
+    expect((await get(13)).workflow.analysis.brand).toBe('Fujifilm')
+    await uploadReviewed(14, lamp)
+    expect((await enabled.inject(reviewed(14, lamp))).statusCode).toBe(200)
+    await processNext(pool)
+    expect(await get(14)).toMatchObject({ phase: 'failed', workflow: { openai: true, analysis: null } })
+    expect((await app.inject(edit(14, 2, 'retry'))).statusCode).toBe(409)
+    expect((await enabled.inject(edit(14, 2, 'retry'))).statusCode).toBe(204)
+    await processNext(pool, { vision, research })
+    await drain()
+    expect(send).toHaveBeenCalledTimes(2)
+    expect((await get(14)).workflow.review.title).toBe(mixer.draft.title)
+  })
+
   it('releases locks during a provider call and commits one measured result despite concurrent workers', async () => {
-    await upload(9, lamp)
+    await uploadReviewed(9, lamp)
     let competing: boolean | undefined
     let held: number | undefined
     const send = vi.fn<Transport>(async (url) => {
@@ -395,10 +430,11 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   })
 
   it('keeps demo prices, packing and agent claims out of a provider result for the same model', async () => {
-    await upload(12, headphones)
+    await uploadReviewed(12, headphones)
     const answer = identify([fingerprint(headphones)], visionRequest([headphones], ''))
     const send: Transport = async (url) => url.endsWith('/input_tokens') ? counted() : Response.json({
-      ...responseFor({ ...answer, draft: { ...answer.draft, agentDescription: '' } }),
+      ...responseFor({ ...answer, evidence: [{ photo: 1, detail: 'WH-1000XM5 on headband.' }],
+        draft: { ...answer.draft, agentDescription: '' } }),
       usage: { input_tokens: 10000, output_tokens: 500 },
     })
     await processNext(pool, { vision: { settings, send }, research })
@@ -411,8 +447,39 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(workflow.review.agentDescription).not.toContain('sample')
   })
 
+  it('keeps a product series out of exact-model research and separates pictured items from promises', async () => {
+    const files = [camera, lamp, second, headphones]
+    const manifest = { ...capture(15, files), notes: '', openai: true }
+    expect((await enabled.inject({ ...post(15, files), payload: manifest })).statusCode).toBe(201)
+    for (const file of files) expect((await enabled.inject(put(15, file))).statusCode).toBe(204)
+    const uncertain = {
+      ...mixer, model: 'Example Series Stand Mixer', confidence: 'high',
+      question: 'Has it been tested? Please provide the model number.',
+      draft: {
+        ...mixer.draft, description: 'Metallic finish. Includes the pictured bowl.',
+        agentDescription: 'Confirm operation. Ask for the model or serial number.',
+      },
+    }
+    const send = vi.fn<Transport>(async (url) => url.endsWith('/input_tokens') ? counted() : Response.json({
+      ...responseFor(uncertain), usage: { input_tokens: 11000, output_tokens: 400 },
+    }))
+    const lookup = vi.fn(research)
+    const adapters = { vision: { settings, send }, research: lookup }
+    for (let stage = 0; stage < 3; stage++) await processNext(pool, adapters)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(lookup).not.toHaveBeenCalled()
+    const item = await get(15)
+    expect(item).toMatchObject({
+      phase: 'needs-info', status: 'draft', workflow: {
+        approval: null, analysis: { model: '', confidence: 'low', question: uncertain.question },
+        review: { title: mixer.draft.title, model: '', askingCents: null, defects: mixer.draft.defects,
+          description: 'Metallic finish.', agentDescription: 'Confirm operation.' },
+      },
+    })
+  })
+
   it('recovers expired claims without duplicate inference or overwriting a newer seller revision', async () => {
-    await upload(10, lamp)
+    await uploadReviewed(10, lamp)
     let recovered = false
     let edited = 0
     const send = vi.fn<Transport>(async (url) => {
@@ -434,14 +501,14 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   })
 
   it('retains an uncertain charge across a retry and stops before another provider request', async () => {
-    await upload(11, lamp)
+    await uploadReviewed(11, lamp)
     const send = vi.fn<Transport>(async (url) => {
       if (url.endsWith('/input_tokens')) return counted()
       throw new Error('Lost response')
     })
     const adapters = { vision: { settings, send }, research }
     await processNext(pool, adapters)
-    expect((await app.inject(edit(11, 2, 'retry'))).statusCode).toBe(204)
+    expect((await enabled.inject(edit(11, 2, 'retry'))).statusCode).toBe(204)
     await processNext(pool, adapters)
     expect(send).toHaveBeenCalledTimes(2)
     expect(await get(11)).toMatchObject({
@@ -449,7 +516,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
         visionRuns: [{ outcome: 'provider', heldCents: 1 }, { outcome: 'budget', heldCents: 0 }],
       },
     })
-    expect((await app.inject(edit(11, 4, 'retry'))).statusCode).toBe(409)
+    expect((await enabled.inject(edit(11, 4, 'retry'))).statusCode).toBe(409)
     expect((await get(11)).revision).toBe(4)
   })
 

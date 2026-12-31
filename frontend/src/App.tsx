@@ -93,7 +93,7 @@ function Card({ item, open }: { item: Listing; open: () => void }) {
   )
 }
 
-const hasJobs = (data: { listings: Listing[] }) => data.listings.some((item) => processing(item.phase))
+const hasJobs = (data: { listings: Listing[]; openai?: boolean }) => data.listings.some((item) => processing(item.phase))
 
 function App() {
   const sample = sampleListings.find((item) => item.url === window.location.pathname + window.location.search)
@@ -122,7 +122,8 @@ function Dashboard() {
   const [sort, setSort] = useState(sorts[0])
   const [list, setList] = useState(false)
   const [selected, open] = useState('')
-  const [creating, setCreating] = useState(false)
+  // Pin the disclosure while this dialog is open, including during dashboard polling.
+  const [creating, setCreating] = useState<{ openai: boolean }>()
 
   const listings = result && result !== 'error' ? result.listings : []
   const messages = listings
@@ -189,9 +190,10 @@ function Dashboard() {
             <Button
               className="add"
               variant="contained"
+              disabled={!result || result === 'error'}
               disableElevation
               startIcon={<Plus size={20} />}
-              onClick={() => setCreating(true)}
+              onClick={() => setCreating({ openai: !!result && result !== 'error' && result.openai === true })}
             >
               New listing
             </Button>
@@ -326,9 +328,10 @@ function Dashboard() {
       {selected && <ListingDialog sku={selected} close={() => open('')} saved={refresh} />}
       {creating && (
         <NewDraft
-          close={() => setCreating(false)}
+          openai={creating.openai}
+          close={() => setCreating(undefined)}
           saved={(another) => {
-            setCreating(another)
+            if (!another) setCreating(undefined)
             reset()
             setStatus('draft')
             refresh()

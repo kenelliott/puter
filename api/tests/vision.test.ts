@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
-import { analyze, visionSettings, type Transport } from '../src/openai.ts'
+import { analyze, devProvider, visionSettings, type Transport } from '../src/openai.ts'
 import { visionRequest } from '../src/vision.ts'
+import { prepareProposal } from '../src/drafting.ts'
 import { evaluateMixer, operatorTransport } from '../src/evaluation.ts'
 import { inspectMixer } from '../src/mixer-rubric.ts'
 import { prepareCopies } from '../src/photos.ts'
@@ -25,6 +26,58 @@ const count = { input_tokens: 10000 }
 const reserve = async () => true
 const fake = (result: object = completed) => vi.fn<Transport>(async (url) =>
   Response.json(url.endsWith('/input_tokens') ? count : result))
+
+it('requires a full model citation consistent with the seller question before trusting a variant', () => {
+  const exact = {
+    ...answer, model: 'MX-42', confidence: 'high' as const, question: 'Has it been tested?',
+    evidence: [{ photo: 1, detail: 'Model MX 42 on the housing.' }],
+  }
+  expect(prepareProposal(exact)).toEqual(exact)
+  for (const change of [
+    { evidence: [{ photo: 1, detail: 'Model MX-420' }] },
+    { evidence: [{ photo: 1, detail: 'Metal housing' }] },
+    { question: 'Please confirm the model number.' },
+  ]) {
+    const result = prepareProposal({ ...exact, ...change })
+    expect(result).toMatchObject({ model: '', confidence: 'low', draft: exact.draft })
+    expect(result.question).toMatch(/model/i)
+  }
+  expect(prepareProposal({ ...answer, multiple: true, question: 'Separate these items.' }).question)
+    .toBe('Separate these items.')
+  expect(prepareProposal({ ...answer, multiple: true, question: 'Send serial numbers.' }).question)
+    .toContain('separate these items')
+  for (const model of ['KitchenAid', 'Mixer', 'Studio Collection', 'Example Family']) {
+    expect(prepareProposal({ ...exact, model, evidence: [{ photo: 1, detail: model }] }).model).toBe('')
+  }
+})
+
+it('removes generated promises and serial number requests without changing the original evidence', () => {
+  const input = {
+    ...answer, observation: 'A bowl is included. Metal housing.', question: 'Can you provide a serial number?',
+    draft: { ...answer.draft, description: 'Bowl pictured. Comes with attachments.',
+      condition: 'Used. Fully functional.', agentDescription: 'Ask for the serial number. Check included parts.' },
+  }
+  const result = prepareProposal(input)
+  expect(result).toMatchObject({
+    observation: 'Metal housing.', question: 'What exact model is marked on the item?',
+    draft: { condition: 'Used.', description: 'Bowl pictured.', agentDescription: 'Check included parts.' },
+  })
+  expect(input.draft.description).toBe('Bowl pictured. Comes with attachments.')
+})
+
+it('does not use a cited series name as the exact model even without an identity question', () => {
+  const proposal = {
+    ...answer, model: 'Studio Series', category: 'Stand mixer', confidence: 'high' as const,
+    question: 'Is the bowl included?',
+    evidence: [{ photo: 2, detail: 'The Studio Series mixer name is visible.' },
+      { photo: 3, detail: '5 QT and 325 W markings.' }],
+    draft: { ...answer.draft, title: 'Studio Series stand mixer', description: 'Marked 5 QT and 325 W.' },
+  }
+  expect(prepareProposal(proposal)).toMatchObject({
+    model: '', confidence: 'low', draft: proposal.draft, evidence: proposal.evidence,
+    question: 'What exact model is marked on the item? Is the bowl included?',
+  })
+})
 
 it('prices the selected model, reserves before generation and sends only approved input with a fixed deadline', async () => {
   const send = fake()
@@ -75,8 +128,35 @@ it('charges reported usage even when a draft fails validation and holds unknown 
   const missing = await analyze({ settings, send: fake({}) }, request, 0, reserve)
   expect(missing.run).toMatchObject({ outcome: 'invalid', heldCents: 1, costCents: 0 })
   const send = fake().mockResolvedValueOnce(new Response(null, { status: 429 }))
-  expect((await analyze({ settings, send }, request, 0, reserve)).run).toMatchObject({ outcome: 'provider', heldCents: 0 })
+  expect((await analyze({ settings, send }, request, 0, reserve)).run).toMatchObject({
+    outcome: 'provider', heldCents: 0, providerStatus: 429, failedRequest: 'count',
+  })
   expect(send).toHaveBeenCalledTimes(1)
+})
+
+it('retains only allowlisted limit categories after a rejected generation', async () => {
+  for (const [code, limit] of [['insufficient_quota', 'quota'], ['rate_limit_exceeded', 'rate'],
+    ['other', undefined], ['unauthorized', undefined]]) {
+    const status = code === 'unauthorized' ? 401 : 429
+    const send = fake().mockResolvedValueOnce(Response.json(count))
+      .mockResolvedValueOnce(Response.json({ error: { code, message: 'private text' } }, { status }))
+    const result = await analyze({ settings, send }, request, 0, reserve)
+    expect(result.run).toMatchObject({ outcome: 'provider', providerStatus: status, failedRequest: 'generation' })
+    expect(result.run.limit).toBe(limit)
+    expect(JSON.stringify(result)).not.toContain('private text')
+  }
+})
+
+it('prefers the specific credit or spending limit code to a broad quota error type', async () => {
+  for (const [code, limit] of [
+    ['credit_balance_exhausted', 'credits'], ['organization_spend_limit_exceeded', 'organization'],
+    ['project_spend_limit_exceeded', 'project'], ['api_key_spend_limit_exceeded', 'key'],
+    ['organization_usage_limit_exceeded', 'usage'], [null, 'quota'], ['slow_down', 'rate'],
+  ]) {
+    const send = fake().mockResolvedValueOnce(Response.json({ error: { code, type: 'insufficient_quota' } }, { status: 429 }))
+    expect((await analyze({ settings, send }, request, 0, reserve)).run.limit).toBe(limit)
+    expect(send).toHaveBeenCalledTimes(1)
+  }
 })
 
 it('stops on deadline without dispatching a second request', async () => {
@@ -91,6 +171,43 @@ it('stops on deadline without dispatching a second request', async () => {
     expect(timeout).toHaveBeenCalledWith(settings.timeoutMs)
     expect(result.run.outcome).toBe('timeout')
     expect(send).toHaveBeenCalledTimes(1)
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
+it('only loads a worker secret on explicit dev opt-in and applies the five-cent limit', async () => {
+  const secret = vi.fn(() => 'synthetic')
+  const send = fake()
+  expect(devProvider('dev', undefined, secret, send)).toBeUndefined()
+  expect(devProvider('test', 'false', secret, send)).toBeUndefined()
+  for (const target of ['test', 'prod', undefined, 'operator-evaluation']) {
+    expect(() => devProvider(target, 'true', secret, send)).toThrow()
+  }
+  expect(() => devProvider('dev', 'yes', secret, send)).toThrow()
+  expect(secret).not.toHaveBeenCalled()
+  expect(() => devProvider('dev', 'true', () => '', send)).toThrow()
+  const provider = devProvider('dev', 'true', secret, send)!
+  expect(provider.settings).toEqual({ ...settings, timeoutMs: 90000 })
+  await analyze(provider, request, 0, reserve)
+  expect(send).toHaveBeenCalledTimes(2)
+  expect(send.mock.calls.every(([, init]) => new Headers(init.headers).has('Authorization'))).toBe(true)
+})
+
+it('retains a single hold on a late generation with no automatic resubmission', async () => {
+  const controller = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(controller.signal)
+  try {
+    const send = fake().mockResolvedValueOnce(Response.json(count)).mockImplementationOnce(async () => {
+      controller.abort()
+      return Response.json(completed)
+    })
+    const provider = devProvider('dev', 'true', () => 'synthetic', send)!
+    const result = await analyze(provider, request, 0, reserve)
+    expect(timeout).toHaveBeenCalledWith(90000)
+    expect(result.analysis).toBeNull()
+    expect(result.run).toMatchObject({ outcome: 'timeout', failedRequest: 'generation', heldCents: 1, costCents: 0 })
+    expect(send).toHaveBeenCalledTimes(2)
   } finally {
     timeout.mockRestore()
   }

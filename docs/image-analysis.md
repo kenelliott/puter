@@ -10,11 +10,11 @@ Measure three outcomes separately.
 
 1. **Image preparation.** Can the same code used by the worker decode every file, correct orientation, remove metadata, preserve order and prepare a bounded request?
 2. **Draft behavior.** Does an offline replay turn observations into useful editable fields, keep uncertain details private, and prevent unsupported pricing or publication?
-3. **Recognition accuracy.** Does a real model correctly identify an item it has never seen? Only an authorized operator can run this evaluation outside development and CI. A replay cannot establish accuracy.
+3. **Recognition accuracy.** Does a real model correctly identify an item it has never seen? Use the [opt-in development workflow](../README.md#opt-in-to-openai-image-analysis) for a single reviewed listing or the operator comparison below for a controlled evaluation. A replay cannot establish accuracy.
 
 ## How to run the first exercise
 
-- Keep the originals in the designated test folder outside the repository. Use only reviewed test images of one product. Do not put them in public assets, Git, build contexts, CI fixtures or the unauthenticated development gateway.
+- Keep the originals in the designated test folder outside the repository. Use only reviewed test images of one product. Do not put them in public assets, Git, build contexts or CI fixtures. The opt-in development test stores uploads in the local PostgreSQL volume and serves previews on the unauthenticated loopback gateway.
 - Run `pnpm test:photos` from the repository root for an offline check. Use an isolated Docker test container, stream only the selected images over standard input, and discard the container. Do not mount Downloads. Report counts and sizes only. No database writes, inference, publication or image logs.
 - Record the expected product type, distinguishing features, visible wear, uncertain details and useful follow-up in a separate rubric. Use sanitized, synthetic examples for repeatable regression tests. Never identify this product by its filename or add its photo fingerprints to the demo catalog.
 - Run `pnpm check:all` for deterministic frontend and Docker tests. Exercise the real router, PostgreSQL and worker using synthetic images and provider responses.
@@ -68,24 +68,30 @@ The seller selects 1–10 photos of one product, orders them and reviews any pub
 
 The [request builder and response parser](../api/src/vision.ts) validate completed structured output with Zod. Reject extra draft fields, invalid photo numbers, refusals, incomplete output and malformed JSON. Fail safely to a reviewable draft with bounded retries. The model cannot set prices, select destinations, authorize a sale or publish. Pricing uses independently linked evidence. Packed dimensions, fees and shipping require seller confirmation.
 
+The [worker's draft checks](../api/src/drafting.ts) require a full model match within a single evidence citation. A brand, category or family label such as “Architect Series” can stay in the public copy but cannot trigger exact-model pricing. An unsupported model or a follow-up that asks about the model lowers confidence and clears the model field. A citation still needs visual review because the same model writes the observation and the proposed identification.
+
+The worker also filters common promises about included parts and operation from generated public copy and removes sentences that ask for serial numbers. These English phrase checks cannot catch every variation and may omit useful wording. Review the copy and the agent description before approval. Seller notes remain separate and unchanged.
+
 The [offline check](../api/tests/photo-check.ts) uses each regular JPEG directly inside `Downloads/test images` in filename order, up to 12 MiB per image. The [worker replay](../api/tests/captures.ts) uses synthetic image inputs for transport and a separate hand-written response for the mixer case. It checks field mapping, photo order, pricing and approval boundaries. It does not test whether a model can see what the response describes.
 
 ## Processing and cost controls
 
 The [worker](../api/src/worker.ts) claims one stage in PostgreSQL for two minutes. It releases the connection before waiting for analysis. A reservation or result can be saved only for the same draft, revision, stage and unexpired claim. A replacement worker marks an expired job failed and preserves any outstanding reservation. A late answer cannot overwrite newer edits.
 
-The [server adapter](../api/src/openai.ts) accepts a model snapshot and a required USD limit in whole cents. The default worker in development and CI always uses fixtures. Only the separate operator entry point constructs an authenticated transport.
+The [server adapter](../api/src/openai.ts) accepts a model snapshot and a required USD limit in whole cents. Development defaults to fixtures. With `PUTER_IMAGE_ANALYSIS=true`, the dev worker uses `gpt-4.1-mini-2025-04-14` and a five-cent limit for new captures reviewed for OpenAI. A changed disclosure returns a conflict at submission. Older captures cannot opt in through a retry. CI always uses fixtures.
 
 1. Count the proposed input with the [input token endpoint](https://developers.openai.com/api/docs/guides/token-counting). Counting also transmits the normalized images, so review them **before** any external evaluation. Use the same model, instructions, high-detail photo order and output schema for both requests.
 2. Estimate the input plus maximum output cost. Round each attempt up to a whole cent. Use standard uncached rates from [GPT-4.1 mini](https://developers.openai.com/api/docs/models/gpt-4.1-mini) or [GPT-4.1](https://developers.openai.com/api/docs/models/gpt-4.1). Verify rates before the first run and whenever changing models.
-3. Skip generation when prior costs, outstanding holds and this estimate would exceed the limit. Persist a hold before dispatching the generation request with `store: false`. The default deadline is 45 seconds across both HTTP calls. The maximum is 90 seconds.
+3. Skip generation when prior costs, outstanding holds and this estimate would exceed the limit. Persist a hold before dispatching the generation request with `store: false`. The development worker allows 90 seconds across both requests, leaving 30 seconds of its claim for local work. The separate operator evaluation defaults to 45 seconds.
 4. Replace the hold with a usage estimate when valid token counts arrive, even for a rejected draft. Preserve the hold if usage is unknown. Review **Analysis usage** for model, outcome, tokens and estimated costs. A seller can retry a failed analysis up to three total attempts, or complete the draft manually. A budget stop blocks further retries.
 
 The cap controls whether Puter starts generation. Actual billing can differ if prices or measured token counts change. A response over the reserved cost fails validation and its reported usage still counts. Limits apply per listing, or per invocation of the evaluation below. There is no account-wide spending control or automatic reconciliation of uncertain charges.
 
+For HTTP 429, open **Analysis usage**. Puter records which request failed and a recognized limit category, without storing the provider message. See the [OpenAI error guide](https://developers.openai.com/api/docs/guides/error-codes) for rate limits, credit balances and spending caps. If the cause is unclear, check the development project's usage and billing before retrying the same draft. A reservation for unconfirmed usage does not establish a charge.
+
 ## Operator evaluation
 
-The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. Coding agents must never run a live evaluation.
+The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, pricing tools or publishing capability. It is separate from the local app, CI and `pnpm test:photos`. The standalone runner is operator-only. The agent exception covers a single development listing.
 
 1. An authorized operator reviews the four photos for readable personal information, reflections, unique identifiers and background details. Redact or replace sensitive views. Confirm permission to transmit them for counting and inference and approve the cost ceiling.
 2. Use a separate operator-managed Docker job with the API image, no database access, no mounted photo directories and outbound access limited to the OpenAI API. Run `node src/evaluation.ts` in the image's API working directory. The job must provide the explicit runtime target `operator-evaluation` and server-only API authorization through its secret manager. Do not put credentials in arguments, standard input or the repository.
@@ -121,4 +127,4 @@ The [mixer rubric](../api/src/mixer-rubric.ts) checks whether the variant is lef
 
 ## Before routine use
 
-Keep live recognition and billing marked unverified until an operator has run the comparison. Provide private review of draft wording before using it to measure unsupported claims, missed defects, privacy issues and seller corrections. Check each against seller-confirmed facts. Expand to unfamiliar products and ambiguous or contradictory views before enabling a provider in the listing service. Keep approval mandatory and keep development and CI on fakes.
+Review draft wording privately against seller-confirmed facts. Check for unsupported claims, missed defects and privacy issues. Compare estimated usage with actual billing. Expand to unfamiliar products and ambiguous or contradictory views before enabling routine use. Keep approval mandatory and automated tests on fakes.

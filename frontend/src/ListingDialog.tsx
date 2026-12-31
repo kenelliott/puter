@@ -163,7 +163,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
   )
 }
 
-export function NewDraft({ close, saved }: Close & { saved: (another: boolean) => void }) {
+export function NewDraft({ close, saved, openai }: Close & { saved: (another: boolean) => void; openai: boolean }) {
   const [state, setState] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -201,7 +201,7 @@ export function NewDraft({ close, saved }: Close & { saved: (another: boolean) =
     <Dialog open onClose={close} fullWidth maxWidth="xs" aria-label="New listing">
       <Heading title="New listing" close={close} />
       <DialogContent>
-        <Capture done={saved}>
+        <Capture done={saved} openai={openai}>
         <form className="draft" onSubmit={submit}>
           <TextField required name="title" label="Title" slotProps={{ htmlInput: { maxLength: 150 } }} />
           <TextField

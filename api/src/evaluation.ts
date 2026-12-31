@@ -1,6 +1,6 @@
 import { json } from 'node:stream/consumers'
 import { z } from 'zod'
-import { analyze, committedCents, visionSettings, type Provider, type Transport } from './openai.ts'
+import { analyze, authenticatedTransport, committedCents, visionSettings, type Provider, type Transport } from './openai.ts'
 import { inspectMixer } from './mixer-rubric.ts'
 import { prepareCopies } from './photos.ts'
 import { visionRequest } from './vision.ts'
@@ -53,16 +53,7 @@ export async function compareMixer(copies: Buffer[], compareViews: boolean, prov
 /** The interactive application and Compose targets never construct this transport. */
 export function operatorTransport(target: unknown, secret: () => string | undefined, send: Transport): Transport {
   if (target !== 'operator-evaluation') throw new Error('Operator evaluation only')
-  const token = secret()
-  if (!token || /\s/.test(token)) throw new Error('Missing operator authorization')
-  return (url, init) => {
-    if (!['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/responses/input_tokens'].includes(url)) {
-      throw new Error('Unexpected destination')
-    }
-    const headers = new Headers(init.headers)
-    headers.set('Authorization', 'Bearer ' + token)
-    return send(url, { ...init, method: 'POST', headers, redirect: 'error' })
-  }
+  return authenticatedTransport(secret(), send)
 }
 
 if (import.meta.main) {

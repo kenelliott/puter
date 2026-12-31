@@ -23,7 +23,7 @@ The development API and PostgreSQL run in Docker. The test runner uses a separat
 
 | Environment | Database and storage | Allowed service traffic |
 | --- | --- | --- |
-| Development | Dedicated Docker project, PostgreSQL role, volume and synthetic seed set | Internal API, database, fake adapters and local notification sink |
+| Development | Dedicated Docker project, PostgreSQL role, volume and synthetic seed set | Internal API, database, fake adapters and local notification sink. Only the explicitly enabled worker can use the [image analysis exception](../AGENTS.md#development-image-analysis-exception). |
 | Test or CI | Unique Docker project per run, migrated disposable PostgreSQL and temporary media | Test containers and fakes only, with external egress blocked |
 | Production | Operator-managed host or VM, separate daemon, service identities, volumes and backups | Only approved application services can reach required providers. No agent access. |
 
@@ -33,4 +33,6 @@ The development API and PostgreSQL run in Docker. The test runner uses a separat
 4. **Seed and verify.** Apply versioned migrations from empty and from the previous supported schema. Seed synthetic inventory, channel listings, separate buyers, offers around the minimum, pickup conflicts, pending reservations and sold orders. Run the seed twice and assert stable IDs and counts. Keep seed and reset tools out of production images.
 5. **Prove the boundaries without contacting production.** Use synthetic targets to verify that an invalid environment fails before a connection attempt, a fake delivery stays local, retries do not duplicate it and a test reset cannot select development. Test denied file access using empty disposable markers in a dedicated harness. Never use a real secret, service or production account as a probe.
 
-Production credentials, integration verification, deployments, migrations and recovery belong to the operator. Real notifications and marketplace actions are outside agent test plans.
+The [development switch](../README.md#opt-in-to-openai-image-analysis) enables one exception. The dedicated launcher selects a worker-only Compose secret and adds a network for outbound requests. The application limits authenticated requests to the two fixed OpenAI endpoints and rejects redirects. The network itself does not filter destinations. The test project never loads this override. Original images persist in the development volume, so use only reviewed test material.
+
+Production credentials, production integration verification, deployments, migrations and recovery belong to the operator. Real notifications and marketplace actions are outside agent test plans.

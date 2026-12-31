@@ -25,9 +25,9 @@ function pickedFiles(files: FileList | null) {
   return Array.from(files ?? [])
 }
 
-type Props = { children: ReactNode; done: (another: boolean) => void }
+type Props = { children: ReactNode; done: (another: boolean) => void; openai: boolean }
 
-export function Capture({ children, done }: Props) {
+export function Capture({ children, done, openai }: Props) {
   const [files, setFiles] = useState<Selection[]>([])
   const [notes, setNotes] = useState('')
   const [checked, setChecked] = useState(false)
@@ -106,8 +106,12 @@ export function Capture({ children, done }: Props) {
       setRequestId(id)
       const response = await fetch('/api/captures', {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, photos, notes, reviewed: checked }),
+        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai }),
       })
+      if (response.status === 409) {
+        setError('The analysis settings or draft changed. Reload and review the photos again.')
+        return
+      }
       if (!response.ok) throw new Error('Capture unavailable')
       const { sku } = await response.json()
       for (let i = count; i < files.length; i++) {
@@ -133,6 +137,10 @@ export function Capture({ children, done }: Props) {
     <>
       <div className="capture">
         <p>Choose photos of one item. The first photo is the cover.</p>
+        {openai && <Alert severity="info">
+          OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
+          Estimated limit $0.05 per listing. Pricing and shipping are still simulated.
+        </Alert>}
         <div className="pickers">
           <label><Camera size={22} />Take photos
             <input type="file" accept={types} capture="environment" onChange={(e) => pick(e.currentTarget)} disabled={busy} />
@@ -141,7 +149,7 @@ export function Capture({ children, done }: Props) {
             <input type="file" accept={types} multiple onChange={(e) => pick(e.currentTarget)} disabled={busy} />
           </label>
         </div>
-        {!files.length && <Button disabled={busy} onClick={() => void sample()}>Try sample photo</Button>}
+        {!openai && !files.length && <Button disabled={busy} onClick={() => void sample()}>Try sample photo</Button>}
         {success && <Alert severity="success">Photos saved. You can close this window or start another item.</Alert>}
         {error && <Alert severity="error">{error}</Alert>}
         {files.length > 0 && (
@@ -171,9 +179,10 @@ export function Capture({ children, done }: Props) {
             </label>
             <label className="tick">
               <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
-              I checked photos and notes for faces, addresses and serial numbers. These are safe to share.
+              I checked photos and notes for faces, addresses and serial numbers.
+              {openai ? ' I agree to send them to OpenAI for analysis.' : ' These are safe to share.'}
             </label>
-            <small>Local demo · Use synthetic photos only. Sample analysis and rates are simulated.</small>
+            {!openai && <small>Local demo · Use synthetic photos only. Sample analysis and rates are simulated.</small>}
             {busy ? <span role="status">Saving photos · {count} of {files.length}. Keep this window open.</span> :
               <>
                 <Button disabled={!checked} variant="contained" onClick={() => void generate(false)}>
@@ -226,6 +235,7 @@ export function Resume({ item, reload }: { item: Details; reload: () => void }) 
         ))}
       </div>
       <p>{item.workflow!.notes}</p>
+      {item.workflow!.openai && <Alert severity="info">This listing was reviewed for OpenAI image analysis.</Alert>}
       {message && <Alert severity="warning">{message}</Alert>}
       {busy ? <CircularProgress /> : <label>Retry missing photos
         <input type="file" accept={types} multiple onChange={(e) => void resume(e.currentTarget)} />

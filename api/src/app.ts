@@ -7,7 +7,7 @@ import { listingEdit, saveListing, withChannels } from './listing.ts'
 import { demoPublisher, registerCaptures } from './captures.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
-export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher()) {
+export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher(), openai = false) {
   const app = Fastify({ exposeHeadRoutes: false, bodyLimit: 32_768 })
   observe?.(app)
   const items = inventory(pool)
@@ -27,7 +27,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
     }
   })
 
-  registerCaptures(app, pool, publisher)
+  registerCaptures(app, pool, publisher, openai)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1 FROM items LIMIT 1')
     return { status: 'ok' }
@@ -35,6 +35,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
 
   // The grid only needs the latest preview per buyer. Load full histories on demand.
   app.get('/api/listings', async () => ({
+    openai,
     listings: (await db.item.findMany({
       omit: { minimumCents: true, workflow: true },
       orderBy: [{ createdAt: 'desc' }, { sku: 'asc' }],
@@ -62,7 +63,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
         },
       },
     })
-    return listing ? withChannels(listing) : reply.code(404).send({ error: 'Listing not found' })
+    return listing ? { ...withChannels(listing), openai } : reply.code(404).send({ error: 'Listing not found' })
   })
 
   app.put('/api/listings/:sku', async (request, reply) => {

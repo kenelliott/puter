@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Pool } from 'pg'
 import { pricing, type Phase, type Workflow } from '../../shared/listing.ts'
 import { linkedResearch } from '../../shared/review.ts'
 import { connect, target } from './database.ts'
-import { generate, identify, research } from './drafting.ts'
-import { analyze, committedCents, type Provider } from './openai.ts'
+import { generate, identify, prepareProposal, research } from './drafting.ts'
+import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
 
 type Adapters = { research: typeof research } & ({ identify: typeof identify } | { vision: Provider })
@@ -46,11 +47,13 @@ async function identifyItem(pool: Pool, job: Job, id: string, adapters: Adapters
     [sku, work.photos])
   if (photos.rowCount !== work.photos.length) return 'failed'
   const request = visionRequest(photos.rows.map((p) => p.preview), work.notes)
-  if ('identify' in adapters) {
-    // A restarted demo worker must never replace an external analysis with fixture data.
+  if (work.openai !== true) {
+    // Enabling the provider cannot opt in a queued, resumed or legacy capture.
     if (work.visionRuns?.length) return 'failed'
-    work.analysis = adapters.identify(work.photos, request)
+    const local = 'identify' in adapters ? adapters.identify : identify
+    work.analysis = local(work.photos, request)
   } else {
+    if (!('vision' in adapters)) return 'failed'
     const runs = work.visionRuns ??= []
     const result = await analyze(adapters.vision, request, committedCents(runs), async (pending) => {
       // Persist the attempt and hold together, leaving the claim intact if this worker crashes.
@@ -60,7 +63,7 @@ async function identifyItem(pool: Pool, job: Job, id: string, adapters: Adapters
     })
     runs.push(result.run)
     work.costCents += result.run.costCents
-    work.analysis = result.analysis
+    work.analysis = result.analysis && prepareProposal(result.analysis)
     if (!result.analysis) return 'failed'
   }
   return 'researching'
@@ -110,9 +113,12 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
 }
 
 if (import.meta.main) {
-  // This entry point can only use the isolated dev/test database and synthetic adapters.
-  const pool = await connect(target.parse(process.env.PUTER_TARGET))
+  const mode = target.parse(process.env.PUTER_TARGET)
+  const vision = devProvider(mode, process.env.PUTER_IMAGE_ANALYSIS,
+    () => readFileSync('/run/secrets/openai_api_key', 'utf8').trim(), fetch)
+  const adapters = vision ? { vision, research } : { identify, research }
+  const pool = await connect(mode)
   while (true) {
-    if (!await processNext(pool)) await sleep(1000)
+    if (!await processNext(pool, adapters)) await sleep(1000)
   }
 }

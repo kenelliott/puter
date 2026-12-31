@@ -17,8 +17,21 @@ export type Analysis = {
   evidence?: { photo: number; detail: string }[]
   draft?: Pick<Review, 'title' | 'description' | 'condition' | 'defects' | 'agentDescription'>
 }
+export const limitMessages = {
+  quota: 'OpenAI reported insufficient API quota. Check billing for the development project before retrying.',
+  rate: 'OpenAI reached a temporary rate limit. Wait before retrying.',
+  credits: 'OpenAI reported an exhausted credit balance. Check which balance funds this project.',
+  organization: 'The OpenAI organization reached its spending limit.',
+  project: 'The OpenAI project reached its spending limit.',
+  key: 'The OpenAI API key reached its spending limit.',
+  usage: 'The OpenAI organization reached its approved usage limit.',
+}
+
 export type VisionRun = {
   model: string
+  providerStatus?: number
+  limit?: keyof typeof limitMessages
+  failedRequest?: 'count' | 'generation'
   promptVersion: string
   inputTokens: number
   outputTokens: number
@@ -28,6 +41,8 @@ export type VisionRun = {
 }
 
 export type Workflow = {
+  // Absent on older drafts. Only a capture reviewed for OpenAI can leave the dev stack.
+  openai?: boolean
   photos: string[]
   notes: string
   review: Review
