@@ -15,6 +15,21 @@ model CompsCache {
   @@map("comps_cache")
 }
 
+model ListingRewrite {
+  id         String   @id @db.Uuid
+  sku        String
+  item       Item     @relation(fields: [sku], references: [sku], onDelete: Cascade)
+  revision   Int
+  field      String
+  fields     Json?
+  run        Json?
+  suggestion String?
+  finished   Boolean  @default(false)
+  expiresAt  DateTime @map("expires_at") @db.Timestamptz(3)
+  @@index([sku])
+  @@map("listing_rewrites")
+}
+
 model Item {
   sku          String   @id
   title        String
@@ -35,6 +50,7 @@ model Item {
   phase        String?
   workflow     Json?
   photos       ItemPhoto[]
+  rewrites     ListingRewrite[]
   threads      Conversation[]
   @@map("items")
 }

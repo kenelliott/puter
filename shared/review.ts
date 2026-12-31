@@ -49,6 +49,16 @@ const review = z.strictObject({
   }),
 })
 
+// Rewrites are allowed before the listing is complete, including when the target is empty.
+export const rewriteFields = review.pick({
+  model: true, category: true, condition: true, title: true, description: true, defects: true,
+}).extend({ title: z.string().trim().max(150) })
+export const rewriteField = z.enum(['title', 'description'])
+export type RewriteField = z.infer<typeof rewriteField>
+export const rewriteResult = (field: RewriteField) => z.strictObject({
+  suggestion: z.string().trim().min(1).max(field === 'title' ? 80 : 5000),
+})
+
 /** Incomplete drafts may omit approval details, but must always respect the seller's floor. */
 export const draftSchema = review.refine(
   (value) => (value.minimumCents ?? 0) <= (value.askingCents ?? 0),

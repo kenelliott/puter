@@ -16,6 +16,9 @@ export const visionSettings = z.strictObject({
 })
 type Settings = z.infer<typeof visionSettings>
 type Request = ReturnType<typeof visionRequest>
+type ProposalRequest = Pick<Request, 'instructions' | 'input'> & {
+  text: { format: { type: string; name: string; strict: boolean; schema: object } }
+}
 export type Transport = (url: string, init: RequestInit) => Promise<Response>
 export type Provider = { settings: Settings; send: Transport }
 
@@ -98,10 +101,10 @@ async function post(send: Transport, path: '' | '/input_tokens', body: object, s
  * A lost response could still be billable. Keep its reservation across retries.
  * Only validated usage replaces a hold, even on a refused or malformed draft.
  */
-export async function analyze(
-  provider: Provider, request: Request, spentCents: number,
-  reserve: (run: VisionRun) => Promise<boolean>,
-): Promise<{ run: VisionRun; analysis: Analysis | null }> {
+export async function generateProposal<T>(
+  provider: Provider, request: ProposalRequest, spentCents: number,
+  reserve: (run: VisionRun) => Promise<boolean>, parse: (result: unknown) => T,
+): Promise<{ run: VisionRun; proposal: T | null }> {
   const settings = visionSettings.parse(provider.settings)
   const { model, limitCents, maxOutputTokens, timeoutMs } = settings
   const { input, instructions, text } = request
@@ -110,7 +113,7 @@ export async function analyze(
     model, promptVersion: createHash('sha256').update(JSON.stringify({ instructions, text })).digest('hex').slice(0, 16),
     inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0, outcome: 'budget',
   }
-  const failed = { run, analysis: null }
+  const failed = { run, proposal: null }
   if (spentCents >= limitCents) return failed
   const signal = AbortSignal.timeout(timeoutMs)
   try {
@@ -132,9 +135,9 @@ export async function analyze(
     run.costCents = estimate(model, run.inputTokens, run.outputTokens)
     run.heldCents = 0
     if (run.costCents > ceiling || run.outputTokens > maxOutputTokens) return failed
-    const analysis = readAnalysis(result, input[0].content.length - 1)
+    const proposal = parse(result)
     run.outcome = 'completed'
-    return { run, analysis }
+    return { run, proposal }
   } catch {
     // Suppress provider error bodies, which may echo sensitive input.
     if (run.outcome !== 'invalid') {
@@ -143,4 +146,12 @@ export async function analyze(
     }
     return failed
   }
+}
+
+export async function analyze(
+  provider: Provider, request: Request, spentCents: number, reserve: (run: VisionRun) => Promise<boolean>,
+): Promise<{ run: VisionRun; analysis: Analysis | null }> {
+  const { run, proposal } = await generateProposal(provider, request, spentCents, reserve,
+    (result) => readAnalysis(result, request.input[0].content.length - 1))
+  return { run, analysis: proposal }
 }

@@ -10,6 +10,7 @@ import { readAnalysis, visionRequest } from '../src/vision.ts'
 import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
 import { processNext, recoverCachedPrices } from '../src/worker.ts'
+import { processRewrite } from '../src/rewrites.ts'
 import { compsSales, type SoldLookup } from '../src/comps.ts'
 import { devProvider, visionSettings, type Transport } from '../src/openai.ts'
 import { photoPath, pricing, proceeds, publicPost, samplePostage, suggestedCopy } from '../../shared/listing.ts'
@@ -386,6 +387,96 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   const analyzed = () => Response.json({
     ...responseFor({ ...mixer, evidence: [{ photo: 1, detail: 'Brand visible.' }] }),
     usage: { input_tokens: 10000, output_tokens: 500 },
+  })
+
+  it('rewrites one public field without saving, double billing, resending photos or exposing private fields', async () => {
+    const fields = { title: 'My mixer', model: 'KSM150PSS', category: 'Stand mixer',
+      description: 'Metal mixer\nNo box 40', condition: 'Used', defects: 'Scuff on base' }
+    const request = (n: number, field = 'title', revision = 4) =>
+      edit(40, revision, 'regenerate', { id: id(n), field, fields })
+    expect((await enabled.inject(request(40))).statusCode).toBe(404)
+    await uploadReviewed(40, camera)
+    expect((await enabled.inject(request(40, 'title', 1))).statusCode).toBe(409)
+    const send = vi.fn<Transport>(async (url) => url.endsWith('/input_tokens') ? counted() : analyzed())
+    const vision = { settings: { ...settings, limitCents: 5 }, send }
+    for (let i = 0; i < 3; i++) await processNext(pool, { vision, research })
+    const before = await get(40)
+    expect(before.revision).toBe(4)
+    expect((await app.inject(request(40))).statusCode).toBe(409)
+    expect((await enabled.inject({ ...request(40), headers: {} })).statusCode).toBe(403)
+    expect((await enabled.inject(request(40, 'agentDescription'))).statusCode).toBe(400)
+    expect((await enabled.inject(request(40, 'title', 3))).statusCode).toBe(409)
+    expect((await enabled.inject(edit(40, 4, 'regenerate', { id: id(40), field: 'title',
+      fields: { ...fields, minimumCents: 1 } }))).statusCode).toBe(400)
+    const waitForQueue = async (n: number) => vi.waitFor(async () => {
+      expect((await pool.query('SELECT 1 FROM listing_rewrites WHERE id=$1 AND fields IS NOT NULL', [id(n)])).rowCount).toBe(1)
+    })
+    let suggestion = 'KitchenAid KSM150PSS mixer'
+    send.mockClear().mockImplementation(async (url) => url.endsWith('/input_tokens') ? counted() :
+      Response.json({ ...responseFor({ suggestion }), usage: { input_tokens: 10000, output_tokens: 40 } }))
+    const title = enabled.inject(request(40)).then(r => r)
+    await waitForQueue(40)
+    expect((await enabled.inject(request(41))).statusCode).toBe(409)
+    expect((await Promise.all([processRewrite(pool, vision), processRewrite(pool, vision)])).sort()).toEqual([false, true])
+    expect((await title).json()).toEqual({ suggestion })
+    expect((await enabled.inject(request(40))).statusCode).toBe(409)
+    expect(send).toHaveBeenCalledTimes(2)
+    for (const [, init] of send.mock.calls) {
+      const body = JSON.parse(String(init.body))
+      expect(body.input[0].content).toEqual([{ type: 'input_text', text: expect.any(String) }])
+      expect(JSON.parse(body.input[0].content[0].text)).toEqual({ fields, context: { brand: 'KitchenAid' },
+        edited: expect.arrayContaining(['model', 'title', 'description', 'defects']), publicNotes: 'No box 40' })
+      expect(body.instructions).toContain('listing title')
+    }
+    const rewrite = async (n: number) => {
+      const result = enabled.inject(request(n, 'description')).then(r => r)
+      await waitForQueue(n)
+      expect(await processRewrite(pool, vision)).toBe(true)
+      return result
+    }
+    fields.title = suggestion
+    suggestion = 'Selling my KitchenAid stand mixer.'
+    expect((await rewrite(42)).json()).toEqual({ suggestion: suggestion + '\nNo box 40' })
+    suggestion = 'This works perfectly.'
+    expect((await rewrite(43)).statusCode).toBe(503)
+    suggestion = 'Metal mixer'
+    expect((await rewrite(44)).statusCode).toBe(503)
+    expect((await rewrite(45)).statusCode).toBe(429)
+    expect(send).toHaveBeenCalledTimes(8)
+    expect(await get(40)).toEqual(before)
+    expect((await pool.query('SELECT fields,finished,suggestion FROM listing_rewrites WHERE sku=$1', [sku(40)])).rows)
+      .toEqual(Array(5).fill({ fields: null, finished: true, suggestion: null }))
+  })
+
+  it('discards a rewrite if another tab saves during generation and never retries expired input', async () => {
+    await uploadReviewed(41, camera)
+    const send = vi.fn<Transport>(async (url) => url.endsWith('/input_tokens') ? counted() : analyzed())
+    const vision = { settings: { ...settings, limitCents: 5 }, send }
+    for (let i = 0; i < 3; i++) await processNext(pool, { vision, research })
+    const { workflow: { review }, revision } = await get(41)
+    const { title, model, description, category, condition, defects } = review
+    const fields = { title, model, description, category, condition, defects }
+    send.mockClear().mockImplementation(async (url, init) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      const body = JSON.parse(String(init.body))
+      expect(JSON.parse(body.input[0].content[0].text).context).toEqual({ brand: mixer.brand, observation: mixer.observation })
+      const saved = await enabled.inject(edit(41, revision, 'save', { review: { ...review, title: 'My correction' } }))
+      expect(saved.statusCode).toBe(204)
+      return Response.json({ ...responseFor({ suggestion: 'Another title' }), usage: { input_tokens: 10000, output_tokens: 40 } })
+    })
+    const result = enabled.inject(edit(41, revision, 'regenerate', { field: 'title', id: id(50), fields })).then(r => r)
+    await vi.waitFor(async () => {
+      expect((await pool.query('SELECT 1 FROM listing_rewrites WHERE id=$1', [id(50)])).rowCount).toBe(1)
+    })
+    expect(await processRewrite(pool, vision)).toBe(true)
+    expect((await result).statusCode).toBe(503)
+    expect((await get(41)).title).toBe('My correction')
+    await pool.query(`INSERT INTO listing_rewrites(id,sku,revision,field,fields,expires_at)
+      VALUES ($1,$2,$3,'title',$4,now()-interval '1 minute')`, [id(51),sku(41),revision+1,fields])
+    expect(await processRewrite(pool, vision)).toBe(false)
+    expect((await pool.query('SELECT fields,finished FROM listing_rewrites WHERE id=$1',[id(51)])).rows)
+      .toEqual([{ fields: null, finished: true }])
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it('requires matching consent, keeps demo captures local and never downgrades reviewed captures', async () => {

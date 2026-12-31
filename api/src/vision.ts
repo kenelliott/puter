@@ -55,11 +55,15 @@ const completed = z.object({
 })
 
 /** Only one completed text answer can produce a proposal. Never execute tool calls or parse refusals. */
-export function readAnalysis(response: unknown, count: number): Analysis {
-  photoCount.parse(count)
+export function readProposal(response: unknown): unknown {
   const messages = completed.parse(response).output.filter((entry) => entry.type === 'message')
   if (messages.length !== 1) throw new Error('Expected one analysis message')
-  const analysis = result.parse(JSON.parse(messages[0].content[0].text))
+  return JSON.parse(messages[0].content[0].text)
+}
+
+export function readAnalysis(response: unknown, count: number): Analysis {
+  photoCount.parse(count)
+  const analysis = result.parse(readProposal(response))
   if (analysis.evidence.some((item) => item.photo > count)) throw new Error('Unknown evidence photo')
   if (analysis.multiple || analysis.confidence === 'low' || !analysis.model) {
     if (analysis.model || !analysis.question) throw new Error('Ambiguous identification requires clarification')

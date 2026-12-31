@@ -7,6 +7,7 @@ import { initialReview } from './drafting.ts'
 import { params } from './inventory.ts'
 import { listingEdit } from './listing.ts'
 import { digest, registerPhotos } from './photos.ts'
+import { requestRewrite, rewriteCommand } from './rewrites.ts'
 
 const unique = (values: string[]) => new Set(values).size === values.length
 const manifest = z.strictObject({
@@ -19,6 +20,7 @@ const manifest = z.strictObject({
 }).refine(({ openai, compsPricing }) => !compsPricing || openai)
 const revision = z.int32().positive()
 const command = z.union([
+  rewriteCommand,
   z.strictObject({ revision, action: z.literal('save'), review: draftSchema }),
   z.strictObject({ revision, action: z.literal('approve'), review: approvalSchema }),
   z.strictObject({ revision, action: z.enum(['retry', 'simulate']) }),
@@ -91,6 +93,12 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     const { rows: [item] } = await pool.query<Capture>(
       'SELECT revision,phase,status,workflow FROM items WHERE sku=$1 AND workflow IS NOT NULL', [sku])
     if (!item) return reply.code(404).send({ error: 'Capture missing' })
+    if (change.action === 'regenerate') {
+      if (!openai) return reply.code(409).send({ error: 'OpenAI is disabled' })
+      const result = await requestRewrite(pool, sku, change)
+      return reply.code(result.status).send(result.suggestion
+        ? { suggestion: result.suggestion } : { error: 'Rewrite unavailable' })
+    }
     if (change.action === 'retry' && item.workflow.openai && !openai) {
       return reply.code(409).send({ error: 'Image analysis is off' })
     }

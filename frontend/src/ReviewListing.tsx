@@ -3,7 +3,7 @@ import { Alert, Button } from '@mui/material'
 import { limitMessages, matchesResearch, photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
 import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
-import { approvalSchema, draftSchema } from '../../shared/review'
+import { approvalSchema, draftSchema, rewriteFields, rewriteResult, type RewriteField } from '../../shared/review'
 import { Field, ReviewErrors } from './ReviewField'
 
 export function Gallery({ item }: { item: Details }) {
@@ -112,6 +112,8 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   const [editing, setEditing] = useState(!work.approval)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [rewriting, setRewriting] = useState<RewriteField>()
+  const [rewriteError, setRewriteError] = useState<{ field: RewriteField; message: string }>()
   const form = useRef<HTMLFieldSetElement>(null)
   const [attempt, setAttempt] = useState<{ action: 'save' | 'approve' }>()
   function validate(action: 'save' | 'approve') {
@@ -163,7 +165,46 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
       }
     },
   }
-  const copy = suggestedCopy(work.analysis, review, work.notes)
+  async function regenerate(field: RewriteField) {
+    if (!work.openai) {
+      update({ [field]: suggestedCopy(work.analysis, review, work.notes)[field] })
+      return
+    }
+    const { model, category, condition, title, description, defects } = review
+    setRewriting(field)
+    setRewriteError(undefined)
+    try {
+      const fields = rewriteFields.parse({ model, category, condition, title, description, defects })
+      const response = await fetch('/api/captures/' + item.sku, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Puter-Client': 'local' },
+        body: JSON.stringify({ revision: item.revision, action: 'regenerate', id: crypto.randomUUID(), field, fields }),
+        signal: AbortSignal.timeout(55000),
+      })
+      if (!response.ok) {
+        const message = response.status === 429 ? 'This draft has reached its AI budget. You can still edit it manually.'
+          : response.status === 409 ? 'This draft changed, is busy or has AI disabled. Your edits are still here.'
+            : 'No new suggestion was available. Your edits are still here.'
+        setRewriteError({ field, message })
+        return
+      }
+      const { suggestion } = rewriteResult(field).parse(await response.json())
+      setReview((current) => ({ ...current, [field]: suggestion }))
+    } catch {
+      setRewriteError({ field, message: 'Could not regenerate the ' + field + '. Your edits are still here.' })
+    } finally {
+      setRewriting(undefined)
+    }
+  }
+
+  function rewriteButton(field: RewriteField) {
+    if (work.openai && (disabled || !work.analysis || multiple)) return null
+    return <>
+      <button type="button" className="regenerate" onClick={() => void regenerate(field)}>
+        {rewriting === field ? 'Regenerating ' + field + '…' : 'Regenerate ' + field}
+      </button>
+      {rewriteError?.field === field && <Alert severity="warning">{rewriteError.message}</Alert>}
+    </>
+  }
   const send: Command = async (action, fields) => {
     setBusy(true)
     setError('')
@@ -194,7 +235,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   }
 
   return (
-    <fieldset ref={form} disabled={busy} className="review">
+    <fieldset ref={form} disabled={busy || !!rewriting} className="review">
       <ReviewErrors error={validation?.error} multiple={attempt?.action === 'approve' && multiple}>
         <small>{phaseNames[item.phase!]} · {item.sku}</small>
         <Field name="photos">{(props) => (
@@ -255,15 +296,19 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
           <Field name="condition">{(props) => (
             <label>Condition<input {...props} value={review.condition} maxLength={120} onChange={(e) => update({ condition: e.target.value })} /></label>
           )}</Field>
+          {work.openai && !disabled && work.analysis && !multiple && <small>
+            Regenerate sends your current public text to OpenAI and replaces only the selected field.
+            It shares the $0.05 draft limit with image analysis.
+          </small>}
           <Field name="title">{(props) => (
             <label>Title<input {...props} value={review.title} maxLength={150} onChange={(e) => update({ title: e.target.value })} /></label>
           )}</Field>
-          <button className="regenerate" onClick={() => update({ title: copy.title })}>Regenerate title</button>
+          {rewriteButton('title')}
           <Field name="description">{(props) => (
             <label>Description<textarea {...props} value={review.description} rows={4} maxLength={5000}
               onChange={(e) => update({ description: e.target.value })} /></label>
           )}</Field>
-          <button className="regenerate" onClick={() => update({ description: copy.description })}>Regenerate description</button>
+          {rewriteButton('description')}
           <Field name="defects">{(props) => (
             <label>Defects to disclose<textarea {...props} rows={2} value={review.defects} maxLength={500}
               onChange={(e) => update({ defects: e.target.value })} /></label>

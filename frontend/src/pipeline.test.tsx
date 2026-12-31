@@ -673,6 +673,53 @@ it('clears sample prices, packaging confirmation and observations after a model 
   expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value).toBe('')
 })
 
+it('rewrites just the selected field using the latest six public edits, without saving the draft', async () => {
+  browserFiles()
+  const item = details('ready')
+  item.openai = item.workflow!.openai = true
+  const { api, reload } = editor(item)
+  input('Product or model', 'X-T30')
+  input('Category', 'Mirrorless')
+  input('Condition', 'Used')
+  input('Title', 'My camera')
+  input('Description', 'Selling my silver camera')
+  input('Defects to disclose', 'Scratched dial')
+  input(/Private minimum/, '100')
+  input('Agent knowledge', 'Private testing note')
+  expect(api).not.toHaveBeenCalled()
+  api.mockResolvedValueOnce(Response.json({ suggestion: 'Silver Fuji X-T30' }))
+  click('Regenerate title')
+  expect(screen.getByLabelText('Description').matches(':disabled')).toBe(true)
+  await screen.findByDisplayValue('Silver Fuji X-T30')
+  const fields = { model: 'X-T30', category: 'Mirrorless', condition: 'Used', title: 'My camera',
+    description: 'Selling my silver camera', defects: 'Scratched dial' }
+  expect(lastBody()).toEqual({ revision: 4, action: 'regenerate', field: 'title', id: expect.any(String), fields })
+  api.mockResolvedValueOnce(Response.json({ suggestion: 'My silver Fuji is a mirrorless camera.' }))
+  click('Regenerate description')
+  await screen.findByDisplayValue('My silver Fuji is a mirrorless camera.')
+  expect(lastBody().fields).toEqual({ ...fields, title: 'Silver Fuji X-T30' })
+  expect(lastBody().field).toBe('description')
+  for (const text of ['Silver Fuji X-T30', 'Private testing note', 'Scratched dial', '100']) {
+    expect(screen.getByDisplayValue(text)).toBeTruthy()
+  }
+  expect(reload).not.toHaveBeenCalled()
+})
+
+it('keeps edits when an AI suggestion fails, conflicts, exceeds budget or has an invalid shape', async () => {
+  browserFiles()
+  const item = details('ready')
+  item.openai = item.workflow!.openai = true
+  const { api } = editor(item)
+  input('Title', 'Keep this')
+  for (const [response, message] of [[failed(409), /draft changed/], [failed(429), /AI budget/],
+    [failed(503), /No new suggestion/], [Response.json({ suggestion: '' }), /Could not regenerate/]] as const) {
+    api.mockResolvedValueOnce(response)
+    click('Regenerate title')
+    await screen.findByText(message)
+    expect(screen.getByDisplayValue('Keep this')).toBeTruthy()
+  }
+})
+
 it('regenerates the seller paragraph without repeating a heading, public notes or private advice', () => {
   const item = details()
   const paragraph = 'This Fujifilm has a silver top and a textured black body.'

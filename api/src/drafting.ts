@@ -74,9 +74,12 @@ function without(text: string, pattern: RegExp) {
   return text.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => !pattern.test(sentence)).join(' ').trim()
 }
 
+export function publicCopy(text: string) {
+  return without(without(text, serial), promise)
+}
+
 /** Keep uncertain identifications useful for editing, but out of model-specific research. */
 export function prepareProposal(input: Analysis): Analysis {
-  const publicCopy = (text: string) => without(without(text, serial), promise)
   const result: Analysis = {
     ...input,
     observation: publicCopy(input.observation),

@@ -10,6 +10,7 @@ import { analyze, committedCents, devProvider, type Provider } from './openai.ts
 import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
 import { cachedSales, compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
+import { processRewrite } from './rewrites.ts'
 
 type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
@@ -157,6 +158,13 @@ export async function recoverCachedPrices(pool: Pool, today: string) {
   }
 }
 
+// Interactive rewrites must not wait behind a long photo or pricing job.
+async function serveRewrites(pool: Pool, provider: Provider) {
+  while (true) {
+    if (!await processRewrite(pool, provider)) await sleep(500)
+  }
+}
+
 if (import.meta.main) {
   const mode = target.parse(process.env.PUTER_TARGET)
   const vision = devProvider(mode, process.env.PUTER_IMAGE_ANALYSIS,
@@ -165,6 +173,7 @@ if (import.meta.main) {
     () => readFileSync('/run/secrets/comps_api_key', 'utf8').trim(), fetch)
   const adapters = vision ? { vision, research, comps } : { identify, research }
   const pool = await connect(mode)
+  if (vision) void serveRewrites(pool, vision)
   if (comps) await recoverCachedPrices(pool, new Date().toISOString().slice(0, 10))
   while (true) {
     if (!await processNext(pool, adapters)) await sleep(1000)
