@@ -1,10 +1,36 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button } from '@mui/material'
-import { limitMessages, matchesResearch, photoPath, publicPost, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
+import { limitMessages, matchesResearch, photoPath, publicPost, reviewOriginalDefects, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
 import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
-import { approvalSchema, draftSchema, rewriteFields, rewriteResult, type RewriteField } from '../../shared/review'
+import { approvalSchema, draftSchema, rewriteFailure, rewriteFields, rewriteResult, type RewriteFailure, type RewriteField } from '../../shared/review'
 import { Field, ReviewErrors } from './ReviewField'
+
+const rewriteMessages: Record<RewriteFailure, string> = {
+  unchanged: 'OpenAI returned the same wording. Try adding a specific detail.',
+  performance: 'The suggestion made an unverified claim about how the item works. Add any test results to Condition.',
+  accessories: 'We could not verify what comes with the item. List included accessories in the description.',
+  serial: 'The suggestion mentioned a serial number. Keep private identifiers out of the listing.',
+  length: 'The suggestion was too long. Titles can have 80 characters and descriptions can have 5,000 including notes.',
+  multiline: 'The suggested title used multiple lines. A title must fit on one line.',
+  empty: 'OpenAI returned empty text. Check the item details and try again.',
+  invalid: 'OpenAI returned an unexpected response format. Try again or edit manually.',
+  refused: 'OpenAI declined the rewrite. Review the public details or edit manually.',
+  incomplete: 'OpenAI stopped before finishing the rewrite. Try shortening the text.',
+  usage: 'We could not verify the AI usage for this request. You can still edit manually.',
+  provider: 'The OpenAI request failed. Try again later.',
+  timeout: 'OpenAI took too long to respond. Try again later.',
+  expired: 'The request expired or the draft changed before the suggestion arrived. Check the current draft.',
+  budget: 'This draft has reached its AI budget. You can still edit it manually.',
+}
+
+async function rewriteMessage(response: Response) {
+  if (response.status === 429) return rewriteMessages.budget
+  if (response.status === 409) return 'This draft changed, is busy or has AI disabled. Your edits are still here.'
+  const body = await response.json().catch(() => null)
+  const reason = rewriteFailure.safeParse(body?.reason).data
+  return reason ? rewriteMessages[reason] : 'No new suggestion was available. Your edits are still here.'
+}
 
 export function Gallery({ item }: { item: Details }) {
   const [selected, select] = useState(0)
@@ -181,10 +207,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
         signal: AbortSignal.timeout(55000),
       })
       if (!response.ok) {
-        const message = response.status === 429 ? 'This draft has reached its AI budget. You can still edit it manually.'
-          : response.status === 409 ? 'This draft changed, is busy or has AI disabled. Your edits are still here.'
-            : 'No new suggestion was available. Your edits are still here.'
-        setRewriteError({ field, message })
+        setRewriteError({ field, message: await rewriteMessage(response) })
         return
       }
       const { suggestion } = rewriteResult(field).parse(await response.json())
@@ -313,6 +336,9 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
             <label>Defects to disclose<textarea {...props} rows={2} value={review.defects} maxLength={500}
               onChange={(e) => update({ defects: e.target.value })} /></label>
           )}</Field>
+          {work.openai && reviewOriginalDefects(work.analysis, review) && <Alert severity="info">
+            Review the original defect disclosure against your updated condition. It will still appear in the public listing.
+          </Alert>}
           <MarketPrices {...editor} research={sameProduct ? work.research : []} search={sameProduct ? work.marketSearch : undefined} />
           <Knowledge {...editor} />
           <Fulfillment {...editor} />

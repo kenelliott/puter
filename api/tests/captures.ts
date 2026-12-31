@@ -438,14 +438,56 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     suggestion = 'Selling my KitchenAid stand mixer.'
     expect((await rewrite(42)).json()).toEqual({ suggestion: suggestion + '\nNo box 40' })
     suggestion = 'This works perfectly.'
-    expect((await rewrite(43)).statusCode).toBe(503)
+    const unsupported = await rewrite(43)
+    expect(unsupported.statusCode).toBe(503)
+    expect(unsupported.json().reason).toBe('performance')
     suggestion = 'Metal mixer'
-    expect((await rewrite(44)).statusCode).toBe(503)
+    const repeated = await rewrite(44)
+    expect(repeated.statusCode).toBe(503)
+    expect(repeated.json().reason).toBe('unchanged')
     expect((await rewrite(45)).statusCode).toBe(429)
     expect(send).toHaveBeenCalledTimes(8)
     expect(await get(40)).toEqual(before)
     expect((await pool.query('SELECT fields,finished,suggestion FROM listing_rewrites WHERE sku=$1', [sku(40)])).rows)
       .toEqual(Array(5).fill({ fields: null, finished: true, suggestion: null }))
+  })
+
+  it('prioritizes saved and unsaved corrections, accepts supported claims and records only safe rejection codes', async () => {
+    await uploadReviewed(42, lamp)
+    const send = vi.fn<Transport>(async (url) => url.endsWith('/input_tokens') ? counted() : analyzed())
+    const vision = { settings: { ...settings, limitCents: 5 }, send }
+    for (let i = 0; i < 3; i++) await processNext(pool, { vision, research })
+    const { workflow: { review }, revision } = await get(42)
+    const condition = 'Brand new with no known issues'
+    const { title, model, category, defects } = review
+    const description = 'My mixer includes a bowl.\nNo box 42'
+    const fields = { title, model, category, description, condition, defects }
+    const rewrite = async (n: number, version: number, suggestion: string) => {
+      send.mockClear().mockImplementation(async url => url.endsWith('/input_tokens') ? counted() :
+        Response.json({ ...responseFor({ suggestion }), usage: { input_tokens: 10000, output_tokens: 40 } }))
+      const response = enabled.inject(edit(42, version, 'regenerate', { field: 'description', id: id(n), fields })).then(r => r)
+      await vi.waitFor(async () => {
+        expect((await pool.query('SELECT 1 FROM listing_rewrites WHERE id=$1', [id(n)])).rowCount).toBe(1)
+      })
+      expect(await processRewrite(pool, vision)).toBe(true)
+      const result = await response
+      const body = JSON.parse(String(send.mock.calls[1][1].body))
+      const data = JSON.parse(body.input[0].content[0].text)
+      expect(data.edited).toEqual(expect.arrayContaining(['condition','description']))
+      expect(data.fields.condition).toBe(condition)
+      expect(data.context).toEqual({ brand: 'KitchenAid' })
+      expect(data.fields.defects).toBe('')
+      return result
+    }
+    const copy = 'This brand new KitchenAid mixer comes with a bowl.'
+    expect((await rewrite(61, revision, copy)).json()).toEqual({ suggestion: copy + '\nNo box 42' })
+    expect((await enabled.inject(edit(42, revision, 'save', { review: { ...review, ...fields } }))).statusCode).toBe(204)
+    const rejection = await rewrite(62, revision + 1, 'This mixer includes a spare whisk.')
+    expect(rejection.json()).toEqual({ error: 'Rewrite unavailable', reason: 'accessories' })
+    const { rows: [saved] } = await pool.query('SELECT run,fields,suggestion FROM listing_rewrites WHERE id=$1', [id(62)])
+    expect(saved).toMatchObject({ run: { outcome: 'invalid', reason: 'accessories', costCents: 1 }, fields: null, suggestion: null })
+    expect(JSON.stringify(saved)).not.toContain('whisk')
+    expect((await get(42)).workflow.review).toMatchObject(fields)
   })
 
   it('discards a rewrite if another tab saves during generation and never retries expired input', async () => {

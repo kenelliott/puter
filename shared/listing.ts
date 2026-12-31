@@ -80,6 +80,12 @@ export function suggestedAgentDescription(analysis: Analysis) {
   return analysis.draft?.agentDescription || 'Operation and included accessories have not been verified.'
 }
 
+/** A condition correction doesn't silently remove the original public disclosure. */
+export function reviewOriginalDefects(analysis: Analysis | null, fields: Pick<Review, 'condition' | 'defects'>) {
+  const draft = analysis?.draft
+  return !!draft?.defects && fields.defects.trim() === draft.defects && fields.condition.trim() !== draft.condition
+}
+
 export function suggestedCopy(analysis: Analysis | null, review: Review, notes: string) {
   const draft = analysis?.model === review.model && analysis.category === review.category ? analysis.draft : undefined
   const title = draft?.title || [analysis?.brand, review.model, review.category].filter(Boolean).join(' ').slice(0, 150)

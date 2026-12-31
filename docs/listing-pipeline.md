@@ -55,6 +55,8 @@ Follow the [image analysis plan](image-analysis.md) for the four-photo exercise,
 
   The [rewrite worker](../api/src/rewrites.ts) shares the draft's estimated five-cent limit with image analysis. A request ID can be claimed once. PostgreSQL wakes the waiting API request when generation finishes. The editor replaces only the selected field and leaves the saved revision and any approval untouched until **Save draft** or **Approve**. Failed requests leave the editor intact. An interrupted generation can retain a cost reservation.
 
+  Rewrites compare the six fields with both the saved review and the initial AI proposal. A condition correction takes priority over old observations and unchanged AI defect text. The original disclosure stays in the editor and appears in the public post until the seller revises it. The [copy checks](../api/src/rewrite-copy.ts) compare common accessory and performance claims with explicit edits and public notes. They use wording heuristics, so sellers should check the final text. A rejected suggestion records a reason code in the existing usage record. The editor maps that code to a message without exposing provider output.
+
 - [x] Track usage and estimated cost per item. Cap image processing and retries. [API billing is separate from a ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
 - [x] Rehearse the full, front-only, missing-label and reversed photo sets offline. Check the image sequence for both requests and map citations back to the original photos.
 - [ ] Compare the four reviewed test views with partial sets in a separate operator evaluation. Check recognition, unsupported claims and actual billing before allowing routine external analysis.

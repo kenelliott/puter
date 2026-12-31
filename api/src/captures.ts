@@ -97,7 +97,7 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       if (!openai) return reply.code(409).send({ error: 'OpenAI is disabled' })
       const result = await requestRewrite(pool, sku, change)
       return reply.code(result.status).send(result.suggestion
-        ? { suggestion: result.suggestion } : { error: 'Rewrite unavailable' })
+        ? { suggestion: result.suggestion } : { error: 'Rewrite unavailable', reason: result.reason })
     }
     if (change.action === 'retry' && item.workflow.openai && !openai) {
       return reply.code(409).send({ error: 'Image analysis is off' })

@@ -65,7 +65,7 @@ function citesModel(analysis: Analysis) {
   })
 }
 
-const serial = /\b(?:serial\s*(?:numbers?|no\b|#)|s\/n\b)/i
+export const serial = /\b(?:serial\s*(?:numbers?|no\b|#)|s\/n\b)/i
 const promise = /\b(?:includes?|comes with|is included|are included|works perfectly|fully functional)\b/i
 
 // Limit edits to generated sentences. Seller notes are appended separately and remain unchanged.
@@ -74,7 +74,7 @@ function without(text: string, pattern: RegExp) {
   return text.split(/(?<=[.!?])\s+|\n+/).filter((sentence) => !pattern.test(sentence)).join(' ').trim()
 }
 
-export function publicCopy(text: string) {
+function publicCopy(text: string) {
   return without(without(text, serial), promise)
 }
 

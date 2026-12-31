@@ -58,6 +58,12 @@ export type RewriteField = z.infer<typeof rewriteField>
 export const rewriteResult = (field: RewriteField) => z.strictObject({
   suggestion: z.string().trim().min(1).max(field === 'title' ? 80 : 5000),
 })
+// Only these codes may cross from a failed generation into the editor.
+export const rewriteFailure = z.enum([
+  'unchanged', 'performance', 'accessories', 'serial', 'length', 'multiline', 'empty',
+  'invalid', 'refused', 'incomplete', 'usage', 'provider', 'timeout', 'expired', 'budget',
+])
+export type RewriteFailure = z.infer<typeof rewriteFailure>
 
 /** Incomplete drafts may omit approval details, but must always respect the seller's floor. */
 export const draftSchema = review.refine(

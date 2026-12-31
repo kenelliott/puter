@@ -720,6 +720,31 @@ it('keeps edits when an AI suggestion fails, conflicts, exceeds budget or has an
   }
 })
 
+it('explains a rejected rewrite and flags unchanged AI defects without discarding a seller correction', async () => {
+  browserFiles()
+  const item = details('ready')
+  const work = item.workflow!
+  item.openai = work.openai = true
+  work.review.condition = 'Used'
+  work.review.defects = 'Wear on the body.'
+  work.analysis!.draft = { ...work.review }
+  const { api } = editor(item)
+  input('Condition', 'Brand new with no known issues')
+  expect(screen.getByText(/Review the original defect disclosure/)).toBeTruthy()
+  api.mockResolvedValueOnce(Response.json({ reason: 'accessories', error: 'untrusted text' }, { status: 503 }))
+  click('Regenerate description')
+  await screen.findByText(/could not verify what comes with the item/i)
+  expect(screen.queryByText(/untrusted text/)).toBeNull()
+  expect(screen.getByDisplayValue('Brand new with no known issues')).toBeTruthy()
+  expect(screen.getByDisplayValue('Wear on the body.')).toBeTruthy()
+  input('Defects to disclose', '')
+  expect(screen.queryByText(/Review the original defect disclosure/)).toBeNull()
+  api.mockResolvedValueOnce(Response.json({ reason: 'unchanged' }, { status: 503 }))
+  click('Regenerate title')
+  await screen.findByText(/returned the same wording/i)
+  expect(screen.getByLabelText<HTMLInputElement>('Title').value).toBe('Camera')
+})
+
 it('regenerates the seller paragraph without repeating a heading, public notes or private advice', () => {
   const item = details()
   const paragraph = 'This Fujifilm has a silver top and a textured black body.'
