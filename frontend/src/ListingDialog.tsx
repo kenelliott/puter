@@ -9,8 +9,8 @@ import {
   IconButton,
   TextField,
 } from '@mui/material'
-import { ExternalLink, MessageSquare, Pencil, X } from 'lucide-react'
-import { date, money, useResource, type Details } from './listings'
+import { ExternalLink, Link2, MessageSquare, Pencil, Plus, X } from 'lucide-react'
+import { date, money, useResource, type Channel, type Details } from './listings'
 import { EditListing } from './EditListing'
 
 type Close = { close: () => void }
@@ -31,21 +31,56 @@ function Heading({ title, close, edit }: Close & { title: string; edit?: () => v
   )
 }
 
+function MarketplaceLinks({ item, add }: { item: Details; add: (channel: Channel) => void }) {
+  const marketplaces = [
+    { channel: 'Facebook', name: 'Facebook Marketplace', url: item.facebookUrl },
+    { channel: 'eBay', name: 'eBay', url: item.ebayUrl },
+  ] as const
+  return (
+    <section className="listing-links" aria-label="Marketplace links">
+      <h3><Link2 size={18} /> Marketplace links</h3>
+      {marketplaces.map(({ channel, name, url }) =>
+        url ? (
+          <a key={channel} href={url} target="_blank" rel="noopener noreferrer" aria-label={name}>
+            {name}
+            <span>Open listing <ExternalLink size={15} /></span>
+          </a>
+        ) : (
+          <button key={channel} onClick={() => add(channel)} aria-label={`Add ${name} link`}>
+            {name}
+            <span><Plus size={16} /> Add link</span>
+          </button>
+        ),
+      )}
+    </section>
+  )
+}
+
 export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
   const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku))
-  const [editing, setEditing] = useState(false)
+  const [editing, setEditing] = useState<Channel | 'details' | null>(null)
   function reload() {
-    setEditing(false)
+    setEditing(null)
     refresh()
     saved()
   }
   if (editing && item && item !== 'error') {
-    return <EditListing item={item} cancel={() => setEditing(false)} reload={reload} />
+    return (
+      <EditListing
+        item={item}
+        focusLink={editing === 'details' ? undefined : editing}
+        cancel={() => setEditing(null)}
+        reload={reload}
+      />
+    )
   }
   return (
     <Dialog open onClose={close} fullWidth maxWidth="sm" aria-label="Listing details">
-      <Heading title="Listing details" close={close}
-        edit={item && item !== 'error' ? () => setEditing(true) : undefined} />
+      <Heading
+        title="Listing details"
+        close={close}
+        edit={item && item !== 'error' ? () => setEditing('details') : undefined}
+      />
       <DialogContent>
         {!item ? (
           <CircularProgress />
@@ -64,6 +99,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
                 <p>Minimum {money(item.minimumCents)}</p>
               </div>
             </div>
+            <MarketplaceLinks item={item} add={setEditing} />
             <p className="description">{item.description}</p>
             <div className="facts">
               <span>
@@ -72,20 +108,6 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
               <span>
                 {item.channels.join(' & ') || 'Unpublished'} · Created {date(item.createdAt, true)} CT
               </span>
-              {(item.facebookUrl || item.ebayUrl) && (
-                <div className="listing-links">
-                  {item.facebookUrl && (
-                    <a href={item.facebookUrl} target="_blank" rel="noopener noreferrer">
-                      Facebook Marketplace <ExternalLink size={15} />
-                    </a>
-                  )}
-                  {item.ebayUrl && (
-                    <a href={item.ebayUrl} target="_blank" rel="noopener noreferrer">
-                      eBay <ExternalLink size={15} />
-                    </a>
-                  )}
-                </div>
-              )}
               {item.eventAt && (
                 <strong>
                   {item.status === 'pending' ? 'Pickup' : item.status === 'sold' ? 'Sold' : 'Removed'}{' '}

@@ -79,6 +79,30 @@ afterEach(() => {
 const facebookUrl = 'https://www.facebook.com/marketplace/item/123456/'
 const ebayUrl = 'https://www.ebay.com/itm/987654'
 
+it('shows each marketplace in details and focuses the missing link when adding it', async () => {
+  const api = mockServer()
+  render(<App />)
+  await screen.findByText('Camera')
+  click('Open Camera')
+  const links = await screen.findByRole('region', { name: 'Marketplace links' })
+  expect(within(links).queryByRole('link')).toBeNull()
+  click('Add Facebook Marketplace link')
+  expect(document.activeElement).toBe(screen.getByLabelText('Facebook Marketplace URL'))
+  change('Facebook Marketplace URL', facebookUrl)
+  api.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  api.mockImplementation(async (url) =>
+    Response.json(url === '/api/listings' ? { listings } : { ...camera, facebookUrl, revision: 4 }),
+  )
+  click('Save changes')
+  const link = await screen.findByRole('link', { name: 'Facebook Marketplace' })
+  expect(link.getAttribute('href')).toBe(facebookUrl)
+  expect(link.getAttribute('target')).toBe('_blank')
+  expect(screen.queryByRole('button', { name: 'Add Facebook Marketplace link' })).toBeNull()
+  click('Add eBay link')
+  expect(document.activeElement).toBe(screen.getByLabelText('eBay URL'))
+  expect(screen.getByDisplayValue(facebookUrl)).toBeTruthy()
+})
+
 async function edit(title = 'Camera', data = listings) {
   const api = mockServer(data)
   render(<App />)
@@ -115,6 +139,7 @@ it('prefills the editor, saves the revision and shows updated details and links'
   for (const [name, url] of [['Facebook Marketplace', facebookUrl], ['eBay', ebayUrl]]) {
     const link = screen.getByRole('link', { name })
     expect(link.getAttribute('href')).toBe(url)
+    expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toContain('noreferrer')
   }
   click('Edit listing')

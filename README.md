@@ -2,7 +2,7 @@
 
 Puter is a local seller dashboard. Browse a photo grid or list, filter by channel or status, search titles and SKUs, and open a listing for pricing and conversations. Messages and Sales show synthetic buyer activity, pickup times and sale amounts. New listing saves an unpublished draft. All examples are local. The app cannot publish, send messages, verify payment or contact a sales channel.
 
-Open an item and choose **Edit listing** to update its title, description, asking price, local status and links. Paste a direct HTTPS Facebook Marketplace item URL or eBay.com item URL. Saved links open in a new tab. Clear a field to remove a link. Puter removes tracking parameters and preserves any separately recorded channels. Demo items start without links.
+Open an item and choose **Edit listing** to update its title, description, asking price, local status and links. Under **Marketplace links**, choose **Open listing** to open the item in a new tab or **Add link** to enter a direct HTTPS Facebook Marketplace or eBay.com item URL. Clear a field in the editor to remove a link. Puter removes tracking parameters and preserves any separately recorded channels. Demo items start without links.
 
 An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. A pending item can be sold at the agreed price or removed after the seller confirms an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
 

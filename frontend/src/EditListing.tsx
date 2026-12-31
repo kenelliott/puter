@@ -3,7 +3,7 @@ import {
   Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, TextField,
 } from '@mui/material'
-import { money, statuses, type Details, type Status } from './listings'
+import { money, statuses, type Channel, type Details, type Status } from './listings'
 
 const dollars = (value: number | null) => value === null ? '' : (value / 100).toFixed(2)
 const priceInput = { min: '0.01', step: '0.01', max: '21474836.47' }
@@ -61,9 +61,9 @@ function confirmation(item: Details, status: Status, form: FormData) {
   if (item.status === 'pending') return { kind: 'release', unpaidAndCancelled: form.has('release') }
 }
 
-type Props = { item: Details; cancel: () => void; reload: () => void }
+type Props = { item: Details; focusLink?: Channel; cancel: () => void; reload: () => void }
 
-export function EditListing({ item, cancel, reload }: Props) {
+export function EditListing({ item, focusLink, cancel, reload }: Props) {
   const [status, setStatus] = useState(item.status)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -143,8 +143,10 @@ export function EditListing({ item, cancel, reload }: Props) {
             <small>Use direct item URLs from facebook.com or ebay.com. Clear a field to remove its link.</small>
           </div>
           <TextField type="url" name="facebookUrl" label="Facebook Marketplace URL"
+            autoFocus={focusLink === 'Facebook'}
             placeholder="https://www.facebook.com/marketplace/item/…" defaultValue={item.facebookUrl ?? ''} />
           <TextField type="url" name="ebayUrl" label="eBay URL"
+            autoFocus={focusLink === 'eBay'}
             placeholder="https://www.ebay.com/itm/…" defaultValue={item.ebayUrl ?? ''} />
           {item.status === 'active' && item.channels.includes('eBay') && (
             <small>Local pickup reservations are unavailable while this item is listed on eBay.</small>

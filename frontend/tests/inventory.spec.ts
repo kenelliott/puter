@@ -23,6 +23,15 @@ for (const width of [1440, 390]) {
     await camera.click()
     await expect(page.getByText('Maya Chen · Facebook')).toBeVisible()
     await expect(page.getByText('Would you take $700 for the kit?')).toBeVisible()
+    const links = page.getByRole('region', { name: 'Marketplace links' })
+    await expect(links).toBeVisible()
+    for (const name of ['Facebook Marketplace', 'eBay']) {
+      await expect(links.getByRole('link', { name }).or(
+        links.getByRole('button', { name: 'Add ' + name + ' link' }),
+      )).toBeInViewport()
+    }
+    expect(await links.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.screenshot({ path: info.outputPath('marketplace-links.png'), animations: 'disabled' })
     await page.getByRole('button', { name: 'Edit listing' }).click()
     const editor = page.getByRole('dialog', { name: 'Edit listing' })
     await expect(editor.getByLabel(/Title/)).toHaveValue('Fujifilm X-T30 II Camera')

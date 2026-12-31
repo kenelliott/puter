@@ -449,20 +449,38 @@ main.wrap {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.listing-links,
-.listing-links a {
+.listing-links h3 {
+  margin: 0 0 9px;
+}
+.listing-links :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-align: left;
+  color: inherit;
+  font-weight: 550;
+  text-decoration: none;
+}
+.listing-links :is(a, button) + :is(a, button) {
+  margin-top: 8px;
+}
+.listing-links :is(a, button):hover {
+  border-color: #92a9e6;
+  background: #f6f9ff;
+}
+.listing-links span {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-.listing-links {
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
-.listing-links a {
+  white-space: nowrap;
   color: var(--accent);
+  font-size: 13px;
   font-weight: 600;
-  text-underline-offset: 3px;
 }
 .edit-row,
 .terms {
