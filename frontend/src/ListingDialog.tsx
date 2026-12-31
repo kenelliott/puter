@@ -9,15 +9,21 @@ import {
   IconButton,
   TextField,
 } from '@mui/material'
-import { MessageSquare, X } from 'lucide-react'
+import { ExternalLink, MessageSquare, Pencil, X } from 'lucide-react'
 import { date, money, useResource, type Details } from './listings'
+import { EditListing } from './EditListing'
 
 type Close = { close: () => void }
 
-function Heading({ title, close }: Close & { title: string }) {
+function Heading({ title, close, edit }: Close & { title: string; edit?: () => void }) {
   return (
     <DialogTitle className="heading">
       {title}
+      {edit && (
+        <Button className="edit-action" startIcon={<Pencil size={16} />} onClick={edit}>
+          Edit listing
+        </Button>
+      )}
       <IconButton aria-label="Close" onClick={close}>
         <X size={20} />
       </IconButton>
@@ -25,11 +31,21 @@ function Heading({ title, close }: Close & { title: string }) {
   )
 }
 
-export function ListingDialog({ sku, close }: Close & { sku: string }) {
+export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
   const { result: item, refresh } = useResource<Details>('/api/listings/' + encodeURIComponent(sku))
+  const [editing, setEditing] = useState(false)
+  function reload() {
+    setEditing(false)
+    refresh()
+    saved()
+  }
+  if (editing && item && item !== 'error') {
+    return <EditListing item={item} cancel={() => setEditing(false)} reload={reload} />
+  }
   return (
     <Dialog open onClose={close} fullWidth maxWidth="sm" aria-label="Listing details">
-      <Heading title="Listing details" close={close} />
+      <Heading title="Listing details" close={close}
+        edit={item && item !== 'error' ? () => setEditing(true) : undefined} />
       <DialogContent>
         {!item ? (
           <CircularProgress />
@@ -48,7 +64,7 @@ export function ListingDialog({ sku, close }: Close & { sku: string }) {
                 <p>Minimum {money(item.minimumCents)}</p>
               </div>
             </div>
-            <p>{item.description}</p>
+            <p className="description">{item.description}</p>
             <div className="facts">
               <span>
                 {item.sku} · {item.condition || 'Condition not set'}
@@ -56,6 +72,20 @@ export function ListingDialog({ sku, close }: Close & { sku: string }) {
               <span>
                 {item.channels.join(' & ') || 'Unpublished'} · Created {date(item.createdAt, true)} CT
               </span>
+              {(item.facebookUrl || item.ebayUrl) && (
+                <div className="listing-links">
+                  {item.facebookUrl && (
+                    <a href={item.facebookUrl} target="_blank" rel="noopener noreferrer">
+                      Facebook Marketplace <ExternalLink size={15} />
+                    </a>
+                  )}
+                  {item.ebayUrl && (
+                    <a href={item.ebayUrl} target="_blank" rel="noopener noreferrer">
+                      eBay <ExternalLink size={15} />
+                    </a>
+                  )}
+                </div>
+              )}
               {item.eventAt && (
                 <strong>
                   {item.status === 'pending' ? 'Pickup' : item.status === 'sold' ? 'Sold' : 'Removed'}{' '}

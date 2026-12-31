@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { ZodError } from 'zod'
 import { client } from './database.ts'
 import { createBody, deleteQuery, inventory, params, replaceBody } from './inventory.ts'
+import { listingEdit, saveListing, withChannels } from './listing.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
 export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
@@ -32,7 +33,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
 
   // The grid only needs the latest preview per buyer. Load full histories on demand.
   app.get('/api/listings', async () => ({
-    listings: await db.item.findMany({
+    listings: (await db.item.findMany({
       omit: { minimumCents: true },
       orderBy: [{ createdAt: 'desc' }, { sku: 'asc' }],
       include: {
@@ -44,7 +45,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
           },
         },
       },
-    }),
+    })).map(withChannels),
   }))
   app.get('/api/listings/:sku', async (request, reply) => {
     const listing = await db.item.findUnique({
@@ -58,7 +59,15 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void) {
         },
       },
     })
-    return listing ?? reply.code(404).send({ error: 'Listing not found' })
+    return listing ? withChannels(listing) : reply.code(404).send({ error: 'Listing not found' })
+  })
+
+  app.put('/api/listings/:sku', async (request, reply) => {
+    const { sku } = params.parse(request.params)
+    const result = await saveListing(pool, sku, listingEdit.parse(request.body))
+    if (result === 'ok') return reply.code(204).send()
+    const status = result === 'missing' ? 404 : result === 'invalid' ? 400 : 409
+    return reply.code(status).send({ error: result })
   })
 
   app.get('/api/items', async () => ({ items: await items.list() }))

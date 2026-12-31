@@ -17,6 +17,9 @@ const thread = {
 }
 const camera = {
   sku: 'A',
+  revision: 3,
+  facebookUrl: null,
+  ebayUrl: null,
   title: 'Camera',
   photo: '/camera.jpg',
   description: 'Silver kit',
@@ -40,7 +43,7 @@ const listings = [
     eventAt: sentAt,
     notes: 'Collected',
   },
-  { ...camera, sku: 'C', title: 'Chair', status: 'pending', eventAt: sentAt, threads: [] },
+  { ...camera, sku: 'C', title: 'Chair', status: 'pending', agreedCents: 6000, eventAt: sentAt, threads: [] },
   { ...camera, sku: 'D', title: 'Table', status: 'removed', eventAt: sentAt, threads: [] },
   {
     ...camera,
@@ -50,6 +53,7 @@ const listings = [
     channels: [],
     threads: [],
     askingCents: null,
+    minimumCents: null,
     photo: null,
     condition: null,
   },
@@ -70,6 +74,134 @@ function mockServer(data = listings) {
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+})
+
+const facebookUrl = 'https://www.facebook.com/marketplace/item/123456/'
+const ebayUrl = 'https://www.ebay.com/itm/987654'
+
+async function edit(title = 'Camera', data = listings) {
+  const api = mockServer(data)
+  render(<App />)
+  await screen.findByText('Camera')
+  click('Open ' + title)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit listing' }))
+  return api
+}
+
+it('prefills the editor, saves the revision and shows updated details and links', async () => {
+  const api = await edit()
+  expect(screen.getByDisplayValue('Camera')).toBeTruthy()
+  expect(screen.getByDisplayValue('Silver kit')).toBeTruthy()
+  expect(screen.getByDisplayValue('89.00')).toBeTruthy()
+  change(/Title/, 'Camera kit')
+  change('Description', 'Includes lens')
+  change(/Asking price/, '92.05')
+  change('Status', 'removed')
+  change('Facebook Marketplace URL', facebookUrl)
+  change('eBay URL', ebayUrl)
+  const changes = {
+    title: 'Camera kit', description: 'Includes lens', status: 'removed', askingCents: 9205,
+    facebookUrl, ebayUrl, revision: 3,
+  }
+  const updated = { ...camera, ...changes, revision: 4 }
+  api.mockImplementation(async (url) =>
+    Response.json(url === '/api/listings' ? { listings: [updated] } : updated))
+  click('Save changes')
+  await screen.findByText('Includes lens')
+  expect(api).toHaveBeenCalledWith('/api/listings/A', expect.objectContaining({
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Puter-Client': 'local' },
+  }))
+  expect(lastEdit()).toEqual(changes)
+  for (const [name, url] of [['Facebook Marketplace', facebookUrl], ['eBay', ebayUrl]]) {
+    const link = screen.getByRole('link', { name })
+    expect(link.getAttribute('href')).toBe(url)
+    expect(link.getAttribute('rel')).toContain('noreferrer')
+  }
+  click('Edit listing')
+  expect(screen.getByDisplayValue(ebayUrl)).toBeTruthy()
+  change(/Title/, 'Discard')
+  click('Cancel')
+  click('Close')
+  expect(await screen.findByRole('button', { name: 'Open Camera kit' })).toBeTruthy()
+  click(/^Removed/)
+  expect(screen.getByText('$92.05')).toBeTruthy()
+})
+
+it('keeps changes on errors, enforces the minimum and can reload a stale item', async () => {
+  const api = await edit()
+  change(/Asking price/, '49.99')
+  click('Save changes')
+  await screen.findByText(/at or above/)
+  change(/Asking price/, '50')
+  api.mockRejectedValueOnce(new Error('Offline'))
+  click('Save changes')
+  await screen.findByText(/Unable to save/)
+  api.mockResolvedValueOnce(new Response(null, { status: 400 }))
+  click('Save changes')
+  await screen.findByText(/Check the listing/)
+  api.mockResolvedValueOnce(new Response(null, { status: 409 }))
+  click('Save changes')
+  await screen.findByText(/Reload listing/)
+  expect(screen.getByDisplayValue('50')).toBeTruthy()
+  click('Reload listing')
+  await screen.findByText('Silver kit')
+})
+
+function lastEdit() {
+  const write = vi.mocked(fetch).mock.calls.findLast(([, options]) => options?.method === 'PUT')
+  return JSON.parse(String(write?.[1]?.body))
+}
+
+it('saves empty draft prices and links, and locks completed sale status', async () => {
+  await edit('Desk')
+  click('Save changes')
+  await screen.findByText(/Unpublished/)
+  expect(lastEdit()).toMatchObject({ askingCents: null, facebookUrl: null, ebayUrl: null })
+  click('Close')
+  click('Open Lamp')
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit listing' }))
+  expect(screen.getByLabelText('Status').hasAttribute('disabled')).toBe(true)
+  expect(screen.getByDisplayValue('89.00')).toBeTruthy()
+})
+
+it('collects the confirmed pickup terms and handles competing reservations', async () => {
+  const api = await edit('Camera', [{ ...camera, channels: ['Facebook'] }])
+  change('Status', 'pending')
+  change(/Agreed price/, '60.55')
+  change(/Pickup time/, '2099-12-30T16:00')
+  fireEvent.click(screen.getByRole('checkbox'))
+  api.mockResolvedValueOnce(Response.json({ error: 'occupied' }, { status: 409 }))
+  click('Save changes')
+  await screen.findByText(/time is taken/)
+  expect(lastEdit().confirmation).toEqual({
+    kind: 'pickup', agreedCents: 6055, agreed: true, pickupAt: new Date('2099-12-30T16:00').toISOString(),
+  })
+  api.mockResolvedValueOnce(Response.json({ error: 'conflict' }, { status: 409 }))
+  click('Save changes')
+  await screen.findByText(/status conflicts/)
+})
+
+it('requires a cancelled, unpaid pickup to release an item', async () => {
+  await edit('Chair')
+  expect(screen.queryByRole('option', { name: 'Active' })).toBeNull()
+  change('Status', 'removed')
+  fireEvent.click(screen.getByRole('checkbox'))
+  click('Save changes')
+  await screen.findByText(/Pickup Dec/)
+  expect(lastEdit().confirmation).toEqual({ kind: 'release', unpaidAndCancelled: true })
+})
+
+it('keeps the pending amount and collects payment and handoff separately', async () => {
+  await edit('Chair')
+  change('Status', 'sold')
+  expect(screen.getByText('Agreed price $60')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText(/received payment/))
+  click('Save changes')
+  expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+  fireEvent.click(screen.getByLabelText(/handed over/))
+  click('Save changes')
+  await screen.findByText(/Pickup Dec/)
+  expect(lastEdit().confirmation).toEqual({ kind: 'sale', paid: true, handedOver: true, agreedCents: 6000 })
 })
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))

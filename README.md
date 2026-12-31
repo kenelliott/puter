@@ -2,6 +2,10 @@
 
 Puter is a local seller dashboard. Browse a photo grid or list, filter by channel or status, search titles and SKUs, and open a listing for pricing and conversations. Messages and Sales show synthetic buyer activity, pickup times and sale amounts. New listing saves an unpublished draft. All examples are local. The app cannot publish, send messages, verify payment or contact a sales channel.
 
+Open an item and choose **Edit listing** to update its title, description, asking price, local status and links. Paste a direct HTTPS Facebook Marketplace item URL or eBay.com item URL. Saved links open in a new tab. Clear a field to remove a link. Puter removes tracking parameters and preserves any separately recorded channels. Demo items start without links.
+
+An active item needs an asking price. A local pickup requires an active item without an eBay listing, a confirmed price and a free future half-hour slot. Enter pickup time in the browser's time zone. Details display Central time. A pending item can be sold at the agreed price or removed after the seller confirms an unpaid cancellation. Recording a completed sale requires separate payment and handoff confirmations. Its status and final amount stay fixed when editing listing details.
+
 ## Run the development stack
 
 Use Node 26, pnpm 12.31.0 and Docker Desktop with Linux containers on Windows, or a local Linux Docker engine with Compose. Use a dedicated development engine. No credentials or environment files are required.
@@ -55,11 +59,12 @@ Use only synthetic data. These private development endpoints expose the seller's
 | GET | `/api/health` | Check database connectivity and the inventory table. |
 | GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
 | GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
+| PUT | `/api/listings/:sku` | Save the current listing revision. Returns 204, 400 for invalid fields, 404 for an unknown SKU, or 409 for a stale revision, unavailable status or occupied slot. |
 | GET | `/api/items` | List inventory ordered by SKU. |
 | GET | `/api/items/DEMO-1` | Return a single item or 404. |
 | POST | `/api/items` | Create a draft with a unique SKU. Returns 201 or 409 on a duplicate. |
 | PUT | `/api/items/:sku` | Replace a draft using its current revision. Omit the SKU from the body. |
-| DELETE | `/api/items/:sku?revision=1` | Delete only the matching draft. Returns 204 on success. |
+| DELETE | `/api/items/:sku?revision=1` | Delete only the matching draft without conversations. Returns 204 on success. |
 
 Send `X-Puter-Client: local` for writes and `Content-Type: application/json` for request bodies. An example POST body follows.
 
@@ -73,7 +78,9 @@ Send `X-Puter-Client: local` for writes and `Content-Type: application/json` for
 }
 ```
 
-SKUs use uppercase letters, digits, underscores and hyphens. Prices use positive integer USD cents. A minimum requires an asking price at least as high. For PUT, supply the current `revision` in place of `sku`. Omitted prices reset to null and an omitted description resets to an empty string. Refresh after a 409 because the draft may be missing, stale or no longer editable.
+SKUs use uppercase letters, digits, underscores and hyphens. Prices use positive integer USD cents. A minimum requires an asking price at least as high. For draft replacement at `PUT /api/items/:sku`, supply the current `revision` in place of `sku`. Omitted prices reset to null and an omitted description resets to an empty string. Refresh after a 409 because the draft may be missing, stale or no longer editable.
+
+For `PUT /api/listings/:sku`, send all of `revision`, `title`, `description`, `askingCents`, `status`, `facebookUrl` and `ebayUrl`. Use null for missing links or an unset price. The private minimum stays unchanged. Only include [confirmation](api/src/listing.ts) when recording a pickup, sale or cancellation. Reload the current revision after saving.
 
 ## Project guidance
 

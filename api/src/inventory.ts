@@ -2,8 +2,8 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 
 const sku = z.string().regex(/^[A-Z0-9][A-Z0-9_-]{0,63}$/)
-const cents = z.int32().positive().nullable()
-const fields = {
+export const cents = z.int32().positive().nullable()
+export const fields = {
   title: z.string().trim().min(1).max(150),
   description: z.string().trim().max(5000).default(''),
   askingCents: cents.default(null),
@@ -62,7 +62,9 @@ export function inventory(pool: Pool) {
       return result.rows[0]
     },
     async remove(key: string, revision: number) {
-      const result = await pool.query("DELETE FROM items WHERE sku=$1 AND revision=$2 AND status='draft'", [
+      // Returning a listing to draft must not make conversation history disposable.
+      const result = await pool.query(`DELETE FROM items WHERE sku=$1 AND revision=$2 AND status='draft'
+        AND NOT EXISTS (SELECT 1 FROM conversations WHERE item_sku=$1)`, [
         key,
         revision,
       ])

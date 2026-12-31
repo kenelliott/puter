@@ -21,7 +21,13 @@ export type Listing = {
   threads: (Thread & { _count: { messages: number } })[]
 }
 
-export type Details = Omit<Listing, 'threads'> & { minimumCents: number | null; threads: Thread[] }
+export type Details = Omit<Listing, 'threads'> & {
+  revision: number
+  minimumCents: number | null
+  facebookUrl: string | null
+  ebayUrl: string | null
+  threads: Thread[]
+}
 
 export function money(amount: number | null) {
   if (amount === null) return 'Unpriced'
@@ -44,22 +50,22 @@ export function date(value: string, time = false) {
 // Keep late responses from replacing the newly selected listing or a refreshed result.
 export function useResource<T>(path: string) {
   const [attempt, retry] = useState(0)
-  const [result, setResult] = useState<T | 'error'>()
+  const [loaded, setLoaded] = useState<{ path: string; attempt: number; result: T | 'error' }>()
   useEffect(() => {
     const controller = new AbortController()
-    setResult(undefined)
     fetch(path, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error('Unable to load')
         return response.json()
       })
       .then((data) => {
-        if (!controller.signal.aborted) setResult(data)
+        if (!controller.signal.aborted) setLoaded({ path, attempt, result: data })
       })
       .catch(() => {
-        if (!controller.signal.aborted) setResult('error')
+        if (!controller.signal.aborted) setLoaded({ path, attempt, result: 'error' })
       })
     return () => controller.abort()
   }, [path, attempt])
+  const result = loaded?.path === path && loaded.attempt === attempt ? loaded.result : undefined
   return { result, refresh: () => retry((n) => n + 1) }
 }

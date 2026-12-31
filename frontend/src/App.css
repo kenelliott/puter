@@ -441,6 +441,48 @@ main.wrap {
   margin: 2px 0;
   color: var(--secondary);
 }
+.heading .edit-action {
+  margin-left: auto;
+  margin-right: 8px;
+}
+.description {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.listing-links,
+.listing-links a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.listing-links {
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.listing-links a {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.edit-row,
+.terms {
+  display: grid;
+  gap: 16px;
+}
+.edit-row {
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+}
+.terms {
+  border-radius: 10px;
+  background: #f3f6fc;
+  padding: 18px;
+  gap: 10px;
+}
+.editor small {
+  display: block;
+  font-size: 13px;
+  color: var(--secondary);
+}
 .facts,
 .thread,
 .draft {

@@ -23,6 +23,18 @@ const draft = { sku: 'NEW-1', title: 'Desk', askingCents: 12000, minimumCents: 9
 const replacement = { title: 'Solid oak desk', revision: 1, askingCents: 11000, minimumCents: 9000 }
 
 beforeAll(async () => {
+  // Exercise the complete SQL chain on an empty schema before the legacy upgrade.
+  const blank = await pool.connect()
+  try {
+    await blank.query('BEGIN')
+    for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links']) {
+      await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
+    }
+    expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
+  } finally {
+    await blank.query('ROLLBACK')
+    blank.release()
+  }
   // Simulate an existing pre-Prisma volume, including the old seed marker.
   await pool.query(readFileSync('prisma/migrations/0000_inventory/migration.sql', 'utf8'))
   await pool.query("INSERT INTO items(sku,title) VALUES ('OLD','Existing unpriced draft')")
@@ -219,4 +231,112 @@ it('deletes a current draft only and does not resurrect it on restart', async ()
   await prepare(pool, 'test')
   expect((await app.inject('/api/items/DEMO-1')).statusCode).toBe(404)
   expect((await app.inject('/api/items/DEMO-2')).json().revision).toBe(1)
+})
+
+const edit = {
+  title: 'Updated kit', description: 'Body and lens', askingCents: 75000, revision: 1,
+  status: 'active', facebookUrl: null, ebayUrl: null,
+}
+const update = (sku: string, changes: object = {}) =>
+  app.inject({ method: 'PUT', url: '/api/listings/' + sku, headers, payload: { ...edit, ...changes } })
+const detail = async (sku: string) => (await app.inject('/api/listings/' + sku)).json()
+
+it('denies unauthorized or invalid edits without changing the item', async () => {
+  const original = await detail('DEMO-5')
+  expect(original).toMatchObject({ facebookUrl: null, ebayUrl: null })
+  expect((await app.inject({ method: 'PUT', url: '/api/listings/DEMO-5', payload: edit })).statusCode).toBe(403)
+  expect((await update('bad')).statusCode).toBe(400)
+  expect((await update('MISSING')).statusCode).toBe(404)
+  for (const changes of [
+    { title: ' ' }, { description: 'x'.repeat(5001) }, { revision: 0 }, { askingCents: 1.2 },
+    { status: 'other' }, { minimumCents: 1 }, { agreedCents: 90000 }, { askingCents: null },
+    { facebookUrl: 'javascript:alert(1)' }, { ebayUrl: 'https://www.ebay.com.example.org/itm/12' },
+    { facebookUrl: 'https://www.facebook.com/redirect/123' }, { ebayUrl: 'http://ebay.com/itm/12' },
+    { ebayUrl: 'https://user@www.ebay.com/itm/1' }, { ebayUrl: 'https://www.ebay.com:8888/itm/1' },
+    { status: 'sold' }, { status: 'pending' }, { askingCents: 74999 },
+  ]) {
+    expect((await update('DEMO-5', changes)).statusCode).toBe(400)
+  }
+  expect(await detail('DEMO-5')).toEqual(original)
+})
+
+it('saves one revision, normalizes listing URLs and preserves history on retries', async () => {
+  const original = await detail('DEMO-5')
+  const links = {
+    facebookUrl: 'https://www.facebook.com/marketplace/item/123/',
+    ebayUrl: 'https://www.ebay.com/itm/Camera/456',
+  }
+  const save = () => update('DEMO-5', { ...links, ebayUrl: links.ebayUrl + '?tracking=123', status: 'removed' })
+  const results = await Promise.all([save(), save()])
+  expect(results.map((result) => result.statusCode).sort()).toEqual([204, 409])
+  expect((await save()).statusCode).toBe(409)
+  expect(await detail('DEMO-5')).toEqual({
+    ...original, ...edit, ...links, status: 'removed', revision: 2, eventAt: expect.any(String),
+  })
+  expect((await update('DEMO-5', { revision: 2 })).statusCode).toBe(204)
+  expect(await detail('DEMO-5')).toMatchObject({ ...edit, revision: 3, eventAt: null })
+  expect((await update('DEMO-5', { revision: 3, status: 'draft' })).statusCode).toBe(204)
+  const deletion = await app.inject({ method: 'DELETE', url: '/api/items/DEMO-5?revision=4', headers })
+  expect(deletion.statusCode).toBe(409)
+  expect((await detail('DEMO-5')).threads).toEqual(original.threads)
+})
+
+it('supports unpriced drafts and updates dashboard channels when a link is added or cleared', async () => {
+  await app.inject({ method: 'POST', url: '/api/items', headers, payload: { sku: 'EDIT', title: 'Kit' } })
+  expect((await update('EDIT', { status: 'draft', askingCents: null })).statusCode).toBe(204)
+  expect((await update('EDIT', { revision: 2, ebayUrl: 'https://ebay.com/itm/123' })).statusCode).toBe(204)
+  const grid = async () => (await app.inject('/api/listings')).json().listings
+    .find((listing: { sku: string }) => listing.sku === 'EDIT')
+  expect(await grid()).toMatchObject({ channels: ['eBay'], status: 'active' })
+  expect((await update('EDIT', { revision: 3, status: 'draft' })).statusCode).toBe(204)
+  expect((await grid()).channels).toEqual([])
+})
+
+const pickup = {
+  status: 'pending',
+  confirmation: { kind: 'pickup', agreedCents: 50000, pickupAt: '2099-12-30T16:00:00.000Z', agreed: true },
+}
+
+it('reserves only available items at a confirmed price and free pickup slot', async () => {
+  expect((await update('DEMO-8', pickup)).statusCode).toBe(409)
+  expect((await update('DEMO-9', pickup)).statusCode).toBe(409)
+  expect((await update('DEMO-2', { ...pickup, ebayUrl: 'https://ebay.com/itm/123' })).statusCode).toBe(409)
+  expect((await update('DEMO-2', { ...pickup, confirmation: { ...pickup.confirmation, agreed: false } })).statusCode).toBe(400)
+  expect((await update('DEMO-2', { confirmation: pickup.confirmation })).statusCode).toBe(400)
+  expect((await update('DEMO-2', { status: 'sold', confirmation: pickup.confirmation })).statusCode).toBe(400)
+  expect((await update('DEMO-2', { ...pickup, confirmation: { ...pickup.confirmation, agreedCents: 1799 } })).statusCode).toBe(400)
+  for (const pickupAt of ['2020-01-01T05:30:00.000Z', '2099-12-30T16:10:00.000Z']) {
+    expect((await update('DEMO-2', { ...pickup, confirmation: { ...pickup.confirmation, pickupAt } })).statusCode).toBe(400)
+  }
+  await app.inject({ method: 'POST', url: '/api/items', headers, payload: { sku: 'OTHER', title: 'Kit' } })
+  expect((await update('OTHER')).statusCode).toBe(204)
+  const attempts = await Promise.all([update('DEMO-2', pickup), update('OTHER', { ...pickup, revision: 2 })])
+  expect(attempts.map((r) => r.statusCode).sort()).toEqual([204, 409])
+  const winner = attempts[0].statusCode === 204 ? 'DEMO-2' : 'OTHER'
+  const held = await detail(winner)
+  const loser = await detail(winner === 'OTHER' ? 'DEMO-2' : 'OTHER')
+  expect(loser).toMatchObject({ status: 'active', agreedCents: null, eventAt: null })
+  expect(held).toMatchObject({ status: 'pending', agreedCents: 50000, eventAt: pickup.confirmation.pickupAt })
+  expect((await update(winner, { revision: held.revision })).statusCode).toBe(409)
+  expect((await update(winner, { revision: held.revision, status: 'removed',
+    confirmation: { kind: 'release', unpaidAndCancelled: true } })).statusCode).toBe(204)
+  expect(await detail(winner)).toMatchObject({ status: 'removed', agreedCents: null })
+})
+
+it('protects pending terms and requires seller confirmation to record a sale', async () => {
+  const sale = { kind: 'sale', paid: true, handedOver: true, agreedCents: 30000 }
+  const original = await detail('DEMO-6')
+  expect((await update('DEMO-6', { status: 'removed' })).statusCode).toBe(409)
+  for (const change of [{ paid: false }, { handedOver: false }, { agreedCents: 29999 }]) {
+    expect((await update('DEMO-6', { status: 'sold', confirmation: { ...sale, ...change } })).statusCode).toBe(400)
+  }
+  expect((await update('DEMO-6', { status: 'sold', confirmation: { ...sale, agreedCents: 31000 } })).statusCode).toBe(409)
+  expect(await detail('DEMO-6')).toEqual(original)
+  expect((await update('DEMO-6', { status: 'pending' })).statusCode).toBe(204)
+  expect((await update('DEMO-6', { revision: 2, status: 'sold', confirmation: sale })).statusCode).toBe(204)
+  expect((await update('DEMO-6', { revision: 3 })).statusCode).toBe(409)
+  expect((await update('DEMO-6', { revision: 3, status: 'sold', askingCents: 33000 })).statusCode).toBe(204)
+  expect(await detail('DEMO-6')).toMatchObject({
+    revision: 4, status: 'sold', askingCents: 33000, agreedCents: 30000, notes: null,
+  })
 })

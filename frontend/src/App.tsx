@@ -266,7 +266,7 @@ function App() {
           <div className="rows">
             {messages.map(({ item, thread, last }) => (
               <button key={thread.id} onClick={() => open(item.sku)}>
-                <img src={item.photo!} alt="" />
+                {item.photo ? <img src={item.photo} alt="" /> : <Package size={32} />}
                 <span>
                   <strong>
                     {thread.buyer} · {item.title}
@@ -285,7 +285,7 @@ function App() {
           <div className="rows">
             {sales.map((item) => (
               <button key={item.sku} onClick={() => open(item.sku)}>
-                <img src={item.photo!} alt="" />
+                {item.photo ? <img src={item.photo} alt="" /> : <Package size={32} />}
                 <span>
                   <strong>{item.title}</strong>
                   <small>
@@ -300,7 +300,7 @@ function App() {
           </div>
         )}
       </main>
-      {selected && <ListingDialog sku={selected} close={() => open('')} />}
+      {selected && <ListingDialog sku={selected} close={() => open('')} saved={refresh} />}
       {creating && (
         <NewDraft
           close={() => setCreating(false)}

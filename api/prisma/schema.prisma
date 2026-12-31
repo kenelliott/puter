@@ -18,6 +18,8 @@ model Item {
   photo        String?
   condition    String?
   channels     String[] @default([])
+  facebookUrl  String?  @map("facebook_url")
+  ebayUrl      String?  @map("ebay_url")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   eventAt      DateTime? @map("event_at") @db.Timestamptz(3)
   agreedCents  Int?     @map("agreed_cents")
