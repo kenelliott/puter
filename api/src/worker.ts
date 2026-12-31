@@ -9,7 +9,7 @@ import { generate, identify, prepareProposal, research } from './drafting.ts'
 import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
-import { cachedSales, compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
+import { cachedSales, compsSales, devSoldLookup, verifiedSales, type SoldLookup } from './comps.ts'
 import { processRewrite } from './rewrites.ts'
 
 type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
@@ -125,36 +125,51 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
   return saved.rowCount === 1
 }
 
-/** Offer cached alternatives to untouched, unpriced drafts from the original exact-only search.
+/** Repair untouched first-pass suggestions from saved evidence and cached pages only.
  * No transport is available here. A concurrent seller edit wins the revision check. */
 export async function recoverCachedPrices(pool: Pool, today: string) {
   const { rows } = await pool.query<Pick<Job, 'sku' | 'revision' | 'workflow'>>(`
     SELECT sku, revision, workflow FROM items
     WHERE status='draft' AND phase IN ('needs-info','ready') AND revision=4
-      AND asking_cents IS NULL AND minimum_cents IS NULL
+      AND minimum_cents IS NULL
       AND workflow @> '{"openai":true,"compsPricing":true,"approval":null,"attempts":1,
-        "review":{"askingCents":null,"minimumCents":null},
+        "review":{"minimumCents":null},
         "marketSearch":{"provider":"compsapi","status":"complete"}}'
+      AND workflow #> '{review,askingCents}' = COALESCE(to_jsonb(asking_cents),'null'::jsonb)
       AND workflow #> '{review,markets}'='[]'::jsonb
       AND workflow #>> '{analysis,model}' <> ''
       AND jsonb_typeof(workflow -> 'research')='array'
-      AND NOT (workflow -> 'marketSearch' ? 'cachedPages')`)
+      AND ((asking_cents IS NULL AND NOT (workflow -> 'marketSearch' ? 'cachedPages'))
+        OR (asking_cents IS NOT NULL AND workflow #>> '{analysis,category}' ILIKE '%mixer%'))`)
   for (const { sku, revision, workflow } of rows) {
-    if (!workflow.analysis || workflow.webPricing || workflow.research.length >= minimumLiveSales) continue
+    if (!workflow.analysis || workflow.webPricing) continue
     const product = productTerms(workflow.analysis)
     if (!product?.model) continue
-    const { research, marketSearch } = await cachedSales(pool, product, today)
-    const estimate = pricing(research, minimumLiveSales)
-    if (!estimate) continue
-    // Do not lose a saved sale when its original page has expired or changed.
-    if (workflow.research.some(old => !research.some(row => row.url === old.url && row.price === old.price))) continue
-    // Preserve the original API usage alongside the cache hits from this refresh.
-    marketSearch.searches = workflow.marketSearch!.searches
-    marketSearch.cached = marketSearch.searches === 0
+    const prior = workflow.review.askingCents
+    let research = workflow.research
+    let marketSearch = workflow.marketSearch!
+    if (prior !== null) {
+      // Require the original computed ask in both places. Never adjust a manual price.
+      if (pricing(research, minimumLiveSales)?.recommended !== prior) continue
+      research = verifiedSales(product, research)
+      if (research.length === workflow.research.length) continue
+    } else if (research.length >= minimumLiveSales) continue
+
+    if (!pricing(research, minimumLiveSales)) {
+      const cached = await cachedSales(pool, product, today)
+      // Only substitute a fresh set if it retains every valid sale at its recorded price.
+      if (pricing(cached.research, minimumLiveSales) &&
+          research.every(old => cached.research.some(row => row.url === old.url && row.price === old.price))) {
+        research = cached.research
+        marketSearch = { ...cached.marketSearch, searches: marketSearch.searches, cached: marketSearch.searches === 0 }
+      } else if (prior === null) continue
+    }
+    // If the invalid matches were the only support, withdraw the automatic suggestion.
+    const asking = pricing(research, minimumLiveSales)?.recommended ?? null
     await pool.query(`UPDATE items SET asking_cents=$3, revision=revision+1,
-        workflow=jsonb_set(workflow, '{review,askingCents}', to_jsonb($3::integer)) || $4::jsonb
-      WHERE sku=$1 AND revision=$2 AND status='draft' AND asking_cents IS NULL`,
-    [sku, revision, estimate.recommended, { research, marketSearch }])
+        workflow=jsonb_set(workflow, '{review,askingCents}', COALESCE(to_jsonb($3::integer),'null'::jsonb)) || $4::jsonb
+      WHERE sku=$1 AND revision=$2 AND status='draft' AND asking_cents IS NOT DISTINCT FROM $5::integer`,
+    [sku, revision, asking, { research, marketSearch }, prior])
   }
 }
 

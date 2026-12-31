@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { compsSales, devSoldLookup, type SoldLookup } from '../src/comps.ts'
+import { pricing } from '../../shared/listing.ts'
 
 const today = '2026-12-31'
 const product = { brand: 'Example', category: 'Stand mixer', model: '', specs: ['5 QT', '325 W'] }
@@ -15,6 +16,50 @@ function sold(index: number, model: string, price = 160) {
   return { ...row, item_id, price, url: 'https://www.ebay.com/itm/' + item_id,
     title: 'Example ' + model + ' 5 QT Stand Mixer' }
 }
+
+it('prices the mixer even when the provider mislabels a majority of family accessories as whole items', async () => {
+  const parts = [
+    '5 QT Stainless Steel Mixing Bowl with Handle',
+    'Mixer Bowl 5 Qt Stainless Steel Tilt Head',
+    '5 Qt Mixing Bowl Artisan Tilt-Head Stand Mixer',
+    'Tilt Head Mixer 5 Qt Stainless Steel Mixing Bowl w Pour Shield',
+    'Mixer Bowl Whisk Dough Hook Flat Beater',
+    'Stand Mixer Dough Hook',
+    'Stand Mixer Motor Assembly',
+  ]
+  const items = [10,15,18,19,20,21,22,22.99,24,25,26,28,30,33,35,50].map((price, i) => ({
+    ...sold(i,'KSM150',price), title: 'Example KSM150 ' + parts[i % parts.length],
+  }))
+  const mixers = ['Pink Tilt-Head Stand Mixer 325 W', 'Stand Mixer w/ Bowl and Whisk', 'Artisan Mixer + attachments']
+    .map((name, i) => ({ ...sold(i+20,'KSM150',[125,175,210][i]), title: 'Example KSM150 ' + name }))
+  const lookup = vi.fn<SoldLookup>().mockResolvedValueOnce(page([])).mockResolvedValueOnce(page([...items, ...mixers]))
+  const { research } = await compsSales(lookup, variant, today)
+  expect(pricing(research, 3)).toMatchObject({ recommended: 17500, count: 3, low: 12500 })
+  expect(research.map(sale => sale.source)).toEqual(mixers.map(item => item.title))
+  expect(lookup).toHaveBeenCalledTimes(2)
+})
+
+it('keeps broadening when exact or family codes refer to attachments and filters category results too', async () => {
+  const item = (i: number, name: string) => ({ ...sold(i, ''), title: 'Example ' + name })
+  const lookup = vi.fn<SoldLookup>()
+    .mockResolvedValueOnce(page([item(1,'KSM150PACS Replacement Bowl'), item(2,'KSM150PACS Stand Mixer Beater'),
+      item(3,'KSM150PACS Mixer Base'), item(4,'KSM150PACS 5qt Mixer Bowl')]))
+    .mockResolvedValueOnce(page([item(5,'Whisk for KSM150 Stand Mixer'), item(6,'Stand Mixer w/KSM150 Bowl'),
+      item(7,'KSM150 Bowl-Lift Stand Mixer')]))
+    .mockResolvedValueOnce(page([item(8,'5 QT Stand Mixer Cover'), item(9,'5 QT Stand Mixer with Bowl'),
+      item(10,'5 QT Stand Mixer W/Attachments'), item(11,'5 QT Stand Mixer, Bowl + 3 Tools'),
+      item(12,'KSM150 Stand Mixer with 6 qt Bowl'), item(13,'KSM150 Stand Mixer Motor')]))
+  const { research } = await compsSales(lookup, variant, today)
+  expect(lookup).toHaveBeenCalledTimes(3)
+  expect(research.map(r => r.match)).toEqual(['Family', 'Similar', 'Similar', 'Similar'])
+  expect(research[0].source).toContain('Bowl-Lift')
+})
+
+it('does not treat an accessory as a mismatch when the bowl itself is being priced', async () => {
+  const bowl = { ...sold(1, variant.model), title: 'Example KSM150PACS 5qt Stand Mixer Bowl' }
+  const result = await compsSales(async () => page([bowl]), { ...variant, category: 'Stand mixer bowl' }, today)
+  expect(result.research).toMatchObject([{ source: bowl.title, match: 'Exact' }])
+})
 
 it('stops at three qualifying exact sales and skips every broader query', async () => {
   const lookup = vi.fn(async () => page([1, 2, 3].map(i => sold(i, variant.model))))

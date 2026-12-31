@@ -715,7 +715,11 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       price: [120, 157.49, 170, 260][i], last_sold: '2026-12-20T12:00:00Z', ai: { kind: 'item', junk: false },
     }))
     const response = (rows: typeof items) => Response.json({ ok: true, source: 'ebay', site: 'US', items: rows })
-    await compsSales(async () => response(items), product, today, pool)
+    const misleading = {
+      ...items[0], title: 'KitchenAid KSM150PACS 5qt Stand Mixer Bowl', price: 23,
+      item_id: '300000000099', url: 'https://www.ebay.com/itm/300000000099',
+    }
+    await compsSales(async () => response([...items, misleading]), product, today, pool)
     const request = reviewed(20, camera)
     expect((await configured.inject({ ...request, payload: { ...request.payload, compsPricing: true } })).statusCode).toBe(201)
     expect((await configured.inject(put(20, camera))).statusCode).toBe(204)
@@ -731,7 +735,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(send).toHaveBeenCalledTimes(2)
     const item = await get(20)
     expect(item).toMatchObject({ askingCents: 15500, workflow: {
-      marketSearch: { cached: false, searches: 2, cachedPages: 1, returned: 4 },
+      marketSearch: { cached: false, searches: 2, cachedPages: 1, returned: 5 },
       review: { askingCents: 15500, model: 'KSM150PACS' },
       research: [{ match: 'Family' }, { match: 'Family' }, { match: 'Family' }, { match: 'Similar' }],
     } })
@@ -753,7 +757,34 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     for (const n of [21, 22]) expect(await get(n)).toMatchObject({ askingCents: null, workflow: old })
     expect(await get(23)).toMatchObject({ revision: 4, askingCents: null, workflow: missing })
     expect(await get(24)).toMatchObject({ revision: 5, askingCents: 15500, workflow: { research: item.workflow.research } })
-    await pool.query('DELETE FROM items WHERE sku=ANY($1)', [[20,21,22,23,24].map(sku)])
+
+    // A majority of bowls made the old estimator discard the complete mixers.
+    const bowls = Array.from({ length: 8 }, (_, i) => ({
+      ...item.workflow.research[0], source: misleading.title, price: 2300, url: 'https://www.ebay.com/itm/40000000000' + i,
+    }))
+    const contaminated = { ...item.workflow, research: [...bowls, ...item.workflow.research],
+      review: { ...item.workflow.review, askingCents: 2300 } }
+    expect(pricing(contaminated.research)?.recommended).toBe(2300)
+    const unsupported = { ...contaminated, analysis: { ...contaminated.analysis, brand: 'OtherBrand' }, research: bowls }
+    for (const [n, revision, price, work] of [
+      [25, 4, 2300, contaminated], [26, 5, 2300, contaminated], [27, 4, 2300, unsupported],
+      [28, 4, 9900, { ...contaminated, review: { ...contaminated.review, askingCents: 9900 } }],
+      [29, 4, 2300, { ...contaminated, research: bowls }],
+    ] as const) {
+      await pool.query(`INSERT INTO items(sku,title,revision,phase,workflow,asking_cents)
+        VALUES ($1,'Mixer',$2,'ready',$3,$4)`, [sku(n), revision, work, price])
+    }
+    await recoverCachedPrices(pool, today)
+    await recoverCachedPrices(pool, today)
+    for (const n of [25,29]) {
+      expect(await get(n)).toMatchObject({ revision: 5, askingCents: 15500, workflow: {
+        research: item.workflow.research, review: item.workflow.review, marketSearch: { searches: 2 },
+      } })
+    }
+    expect(await get(26)).toMatchObject({ revision: 5, askingCents: 2300, workflow: contaminated })
+    expect(await get(27)).toMatchObject({ revision: 5, askingCents: null, workflow: { review: { askingCents: null }, research: [] } })
+    expect(await get(28)).toMatchObject({ revision: 4, askingCents: 9900 })
+    await pool.query('DELETE FROM items WHERE sku=ANY($1)', [[20,21,22,23,24,25,26,27,28,29].map(sku)])
     expect(comps).toHaveBeenCalledTimes(2)
   })
 

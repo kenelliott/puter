@@ -39,6 +39,18 @@ export function matchesMechanism(specs: string[], title: string) {
   return specs.filter((spec) => feature(spec).unit === 'mechanism').every((spec) => hasSpecification(title, spec))
 }
 
+const mixerPart = /\b(?:bowls?(?![ -]?lift\b)|beaters?|whisks?|whips?|hooks?|shields?|attachments?|accessor(?:y|ies)|covers?|bases?|housings?|gears?|cords?|mixer motor|motor assembly|speed control board)\b/i
+const includedExtras = /\bwith\b|\bw\s*\/|\s\+|(?:,|\bw)\s+(?=(?:bowl(?![ -]?lift)|attachment|whisk|beater))/i
+
+/** A model on a compatible bowl identifies the mixer it fits, not the item sold.
+ * Match identity on the main product, before any list of included accessories. */
+export function saleSubject(category: string, title: string) {
+  if (!/^(?:mixers?|.*\b(?:stand|food|kitchen|tilt[ -]?head|bowl[ -]?lift)[ -]+mixers?)$/i.test(category)) return title
+  const [subject] = title.split(includedExtras, 1)
+  if (!/\bmixers?\b/i.test(subject) || mixerPart.test(subject)) return null
+  return subject
+}
+
 export function includesModel(title: string, model: string) {
   // Match WH-1000XM5 across spacing differences without accepting WH-1000XM50.
   const parts = model.toLowerCase().match(/[\p{L}\d]+/gu)

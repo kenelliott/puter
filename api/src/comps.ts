@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Pool } from 'pg'
 import { cachedPage, readCachedPage, type SoldPage } from './comps-cache.ts'
 import { minimumLiveSales, saleBreakdown, type Comparable, type Workflow } from '../../shared/listing.ts'
-import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, type Product } from './market.ts'
+import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, modelFamily, saleSubject, type Product } from './market.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
 export type SoldLookup = (query: string) => Promise<Response>
@@ -83,25 +83,32 @@ function searchPlan(product: Product) {
   return { product, family, spec, queries }
 }
 
-function comparable(row: SoldPage['items'][number], plan: ReturnType<typeof searchPlan>, scope: Scope,
-  today: string): Comparable | null {
+function matchTitle(source: string, plan: ReturnType<typeof searchPlan>, scope: Scope): Scope | null {
   const { product, family, spec } = plan
-  const { url, date, title } = row
-  if (!includesModel(title, product.brand) || date > today ||
-      Date.parse(today) - Date.parse(date) > days * 86400000 || incompatible(product.specs, title)) return null
+  const title = saleSubject(product.category, source)
+  if (!title || !includesModel(title, product.brand) || incompatible(product.specs, source)) return null
 
   // A broad page can still contain an exact sale. Classify by the title, not the query.
-  let match: Scope = 'Exact'
-  if (!product.model || !includesModel(title, product.model)) {
-    if (scope === 'Exact' || !matchesMechanism(product.specs, title)) return null
-    if (family?.matches.test(title)) match = 'Family'
-    else {
-      if (scope !== 'Similar' || !includesModel(title, product.category)) return null
-      if (spec && !hasSpecification(title, spec)) return null
-      match = 'Similar'
-    }
-  }
-  return { source: title, url, price: row.price, date, shipping: row.shipping, kind: 'Sold', condition: 'Used', match }
+  if (product.model && includesModel(title, product.model)) return 'Exact'
+  if (scope === 'Exact' || !matchesMechanism(product.specs, title)) return null
+  if (family?.matches.test(title)) return 'Family'
+  if (scope !== 'Similar' || !includesModel(title, product.category)) return null
+  if (spec && !hasSpecification(title, spec)) return null
+  return 'Similar'
+}
+
+function comparable(row: SoldPage['items'][number], plan: ReturnType<typeof searchPlan>, scope: Scope,
+  today: string): Comparable | null {
+  const { url, date, title, price, shipping } = row
+  if (date > today || Date.parse(today) - Date.parse(date) > days * 86400000) return null
+  const match = matchTitle(title, plan, scope)
+  return match && { source: title, url, price, date, shipping, kind: 'Sold', condition: 'Used', match }
+}
+
+/** Recheck saved evidence against the same product rules, preserving its original sale window. */
+export function verifiedSales(product: Product, sales: Comparable[]) {
+  const plan = searchPlan(product)
+  return sales.filter(sale => sale.match !== 'Exclude' && matchTitle(sale.source, plan, sale.match) === sale.match)
 }
 
 type PageResult = { page: SoldPage; cached?: boolean; fetchedAt?: string }
