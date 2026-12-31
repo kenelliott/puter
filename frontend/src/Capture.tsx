@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, CircularProgress } from '@mui/material'
 import { ArrowLeft, ArrowRight, Camera, Images, X } from 'lucide-react'
-import { photoPath } from '../../shared/listing'
-import type { Details } from './listings'
+import { draftAiLimitCents, photoPath } from '../../shared/listing'
+import { money, type Details } from './listings'
 import './pipeline.css'
 
 type Selection = { file: File; url: string }
@@ -139,7 +139,7 @@ export function Capture({ children, done, openai, comps }: Props) {
         <p>Choose photos of one item. The first photo is the cover.</p>
         {openai && <Alert severity="info">
           OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
-          Image analysis has a $0.05 estimated limit. {comps
+          Image analysis and rewrites share an estimated limit of {money(draftAiLimitCents)} per draft. {comps
             ? 'Pricing uses CompsAPI sales cached for seven days. If fewer than three sales qualify, we broaden the search. Up to three requests send only product terms.'
             : 'Automatic pricing is off. Enter your asking price during review.'} Shipping rates are simulated.
         </Alert>}

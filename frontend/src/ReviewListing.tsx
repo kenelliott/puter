@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Button } from '@mui/material'
-import { limitMessages, matchesResearch, photoPath, publicPost, reviewOriginalDefects, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
+import { draftAiLimitCents, limitMessages, matchesResearch, photoPath, publicPost, reviewOriginalDefects, suggestedAgentDescription, suggestedCopy, type Market, type Review } from '../../shared/listing'
 import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
 import { approvalSchema, draftSchema, rewriteFailure, rewriteFields, rewriteResult, type RewriteFailure, type RewriteField } from '../../shared/review'
@@ -321,7 +321,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
           )}</Field>
           {work.openai && !disabled && work.analysis && !multiple && <small>
             Regenerate sends your current public text to OpenAI and replaces only the selected field.
-            It shares the $0.05 draft limit with image analysis.
+            It shares the {money(draftAiLimitCents)} draft limit with image analysis.
           </small>}
           <Field name="title">{(props) => (
             <label>Title<input {...props} value={review.title} maxLength={150} onChange={(e) => update({ title: e.target.value })} /></label>

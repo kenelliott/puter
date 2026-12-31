@@ -29,7 +29,7 @@ $env:PUTER_IMAGE_ANALYSIS = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. The five-cent [estimated limit](docs/image-analysis.md#processing-and-cost-controls) covers image analysis. Original photos remain in local PostgreSQL.
+Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. Image analysis and rewrites share a [$0.25 estimated limit](docs/image-analysis.md#processing-and-cost-controls) per draft. Original photos remain in local PostgreSQL.
 
 OpenAI handles photo analysis and drafting. With image analysis alone, enter an asking price during review. Enable CompsAPI below for automatic pricing. Shipping rates and publication remain simulated.
 

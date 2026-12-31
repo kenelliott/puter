@@ -179,7 +179,7 @@ it('stops on deadline without dispatching a second request', async () => {
   }
 })
 
-it('only loads a worker secret on explicit dev opt-in and applies the five-cent limit', async () => {
+it('only loads a worker secret on explicit dev opt-in and applies the 25-cent draft limit', async () => {
   const secret = vi.fn(() => 'synthetic')
   const send = fake()
   expect(devProvider('dev', undefined, secret, send)).toBeUndefined()
@@ -191,8 +191,9 @@ it('only loads a worker secret on explicit dev opt-in and applies the five-cent 
   expect(secret).not.toHaveBeenCalled()
   expect(() => devProvider('dev', 'true', () => '', send)).toThrow()
   const provider = devProvider('dev', 'true', secret, send)!
-  expect(provider.settings).toEqual({ ...settings, timeoutMs: 90000 })
-  await analyze(provider, request, 0, reserve)
+  expect(provider.settings).toEqual({ ...settings, limitCents: 25, timeoutMs: 90000 })
+  expect((await analyze(provider, request, 24, reserve)).run.outcome).toBe('completed')
+  expect((await analyze(provider, request, 25, reserve)).run.outcome).toBe('budget')
   expect(send).toHaveBeenCalledTimes(2)
   expect(send.mock.calls.every(([, init]) => new Headers(init.headers).has('Authorization'))).toBe(true)
 })

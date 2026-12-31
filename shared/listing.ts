@@ -2,6 +2,8 @@
 import { maxPriceCents, type Comparable, type Review } from './review.ts'
 
 export type { Comparable, Review }
+/** Shared estimated ceiling for image analysis and all rewrites on one development draft. */
+export const draftAiLimitCents = 25
 export type Market = Review['markets'][number]
 export type Parcel = Review['parcel']
 export type Analysis = {

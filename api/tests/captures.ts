@@ -450,6 +450,16 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(await get(40)).toEqual(before)
     expect((await pool.query('SELECT fields,finished,suggestion FROM listing_rewrites WHERE sku=$1', [sku(40)])).rows)
       .toEqual(Array(5).fill({ fields: null, finished: true, suggestion: null }))
+
+    // A draft that exhausted the former cap can use the increase without resetting its history.
+    const provider = devProvider('dev', 'true', () => 'synthetic', send)!
+    suggestion = 'My mixer has a metal finish.'
+    const resumed = enabled.inject(request(46, 'description')).then(r => r)
+    await waitForQueue(46)
+    expect(await processRewrite(pool, provider)).toBe(true)
+    expect((await resumed).json()).toEqual({ suggestion: suggestion + '\nNo box 40' })
+    expect((await pool.query('SELECT id FROM listing_rewrites WHERE sku=$1', [sku(40)])).rowCount).toBe(6)
+    expect(await get(40)).toEqual(before)
   })
 
   it('prioritizes saved and unsaved corrections, accepts supported claims and records only safe rejection codes', async () => {
@@ -473,7 +483,8 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       const result = await response
       const body = JSON.parse(String(send.mock.calls[1][1].body))
       const data = JSON.parse(body.input[0].content[0].text)
-      expect(data.edited).toEqual(expect.arrayContaining(['condition','description']))
+      if (fields.description === review.description) expect(data.edited).toEqual(['condition'])
+      else expect(data.edited).toEqual(expect.arrayContaining(['condition','description']))
       expect(data.fields.condition).toBe(condition)
       expect(data.context).toEqual({ brand: 'KitchenAid' })
       expect(data.fields.defects).toBe('')
@@ -481,6 +492,11 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     }
     const copy = 'This brand new KitchenAid mixer comes with a bowl.'
     expect((await rewrite(61, revision, copy)).json()).toEqual({ suggestion: copy + '\nNo box 42' })
+    const conditionOnly = 'This KitchenAid stand mixer is brand new. It has a 325-watt motor.'
+    fields.description = review.description
+    const mixed = 'This KitchenAid stand mixer is brand new. It comes with a whisk. It has a 325-watt motor.'
+    expect((await rewrite(63, revision, mixed)).json()).toEqual({ suggestion: conditionOnly + '\nNo box 42' })
+    fields.description = description
     expect((await enabled.inject(edit(42, revision, 'save', { review: { ...review, ...fields } }))).statusCode).toBe(204)
     const rejection = await rewrite(62, revision + 1, 'This mixer includes a spare whisk.')
     expect(rejection.json()).toEqual({ error: 'Rewrite unavailable', reason: 'accessories' })

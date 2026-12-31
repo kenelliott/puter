@@ -21,14 +21,24 @@ function includedObjects(clause: string) {
   return objects.map(object => object.replace(/\b(?:a|an|the)\b/g, '').replace(/[\s-]+/g, ' ').trim())
 }
 
-function unsupportedClaim(text: string, facts: string[]): RewriteFailure | undefined {
+const sentences = new Intl.Segmenter('en', { granularity: 'sentence' })
+type CheckedCopy = { suggestion: string } | { reason: RewriteFailure }
+
+// A pictured component is not a promise of inclusion. Drop only whole sentences
+// so removing an unsupported claim cannot turn a qualification into an assertion.
+function checkClaims(text: string, field: RewriteField, facts: string[]): CheckedCopy {
   const confirmed = facts.flatMap(clauses).filter(part => !uncertain.test(part) && !part.includes('?'))
   const accessories = new Set(confirmed.flatMap(includedObjects))
   const operation = new Set(confirmed.flatMap(part => part.match(performance) ?? []))
-  for (const clause of clauses(text)) {
-    if (clause.match(performance)?.some(claim => !operation.has(claim))) return 'performance'
-    if (includedObjects(clause).some(object => !object || !accessories.has(object))) return 'accessories'
+  if (clauses(text).some(part => part.match(performance)?.some(claim => !operation.has(claim)))) {
+    return { reason: 'performance' }
   }
+  const parts = [...sentences.segment(text)]
+  const safe = parts.filter(({ segment }) => clauses(segment).every(part =>
+    includedObjects(part).every(object => object && accessories.has(object))))
+  if (safe.length === parts.length) return { suggestion: text }
+  if (field === 'title' || !safe.length) return { reason: 'accessories' }
+  return { suggestion: safe.map(part => part.segment.trim()).join(' ') }
 }
 
 const singleSuggestion = z.strictObject({ suggestion: z.string().trim() })
@@ -36,7 +46,7 @@ const refusal = z.object({ output: z.array(z.object({ content: z.array(z.object(
 
 /** Return only validated copy or a bounded reason. Never persist provider content on rejection. */
 export function checkRewrite(result: unknown, field: RewriteField, current: string, notes: string,
-  facts: string[]): { suggestion: string } | { reason: RewriteFailure } {
+  facts: string[]): CheckedCopy {
   if (z.object({ status: z.literal('incomplete') }).safeParse(result).success) return { reason: 'incomplete' }
   if (refusal.safeParse(result).data?.output.some(message => message.content?.some(part => part.type === 'refusal'))) {
     return { reason: 'refused' }
@@ -50,9 +60,11 @@ export function checkRewrite(result: unknown, field: RewriteField, current: stri
   if (!suggestion) return { reason: 'empty' }
   if (serial.test(suggestion)) return { reason: 'serial' }
   if (field === 'title' && /[\r\n]/.test(suggestion)) return { reason: 'multiline' }
+  const checked = checkClaims(suggestion, field, facts)
+  if ('reason' in checked) return checked
+  suggestion = checked.suggestion
   const text = field === 'description' && notes && !suggestion.endsWith(notes) ? suggestion + '\n' + notes : suggestion
   if (!rewriteResult(field).safeParse({ suggestion: text }).success) return { reason: 'length' }
   if (text.toLowerCase() === current.toLowerCase()) return { reason: 'unchanged' }
-  const reason = unsupportedClaim(suggestion, facts)
-  return reason ? { reason } : { suggestion: text }
+  return { suggestion: text }
 }

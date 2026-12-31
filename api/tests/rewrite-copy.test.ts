@@ -20,6 +20,20 @@ it('allows supported promises while keeping each accessory and performance claim
   expect(check('Includes a bowl.', 'Includes a bowl.')).toEqual({ suggestion: 'Includes a bowl.' })
 })
 
+it('keeps the corrected condition and verified features when one sentence promises an unconfirmed accessory', () => {
+  const current = 'The mixer has some surface wear.\nNo box'
+  const copy = 'This KitchenAid mixer is brand new. It comes with a 5-quart bowl and whisk. The motor is rated at 325 watts.'
+  expect(checkRewrite(response(copy), 'description', current, 'No box', ['Brand new with no known issues']))
+    .toEqual({ suggestion: 'This KitchenAid mixer is brand new. The motor is rated at 325 watts.\nNo box' })
+  expect(check('This mixer includes a whisk. The finish is new.')).toEqual({ suggestion: 'The finish is new.' })
+  expect(check('This mixer is unused. The bowl is included.')).toEqual({ suggestion: 'This mixer is unused.' })
+  expect(check('Brand new. Comes with a whisk. Works perfectly.')).toEqual({ reason: 'performance' })
+  expect(check('Brand new. Includes a bowl.', 'Includes a bowl.')).toEqual({ suggestion: 'Brand new. Includes a bowl.' })
+  expect(checkRewrite(response('Mixer. Comes with a bowl.'), 'title', '', '', [])).toEqual({ reason: 'accessories' })
+  expect(checkRewrite(response('Brand new. Comes with a whisk.'), 'description', 'Brand new.', '', []))
+    .toEqual({ reason: 'unchanged' })
+})
+
 it('distinguishes unsafe, repeated, invalid and incomplete copy without echoing the response', () => {
   expect(check('Read the serial number on the bottom.')).toEqual({ reason: 'serial' })
   expect(check('   ')).toEqual({ reason: 'empty' })

@@ -87,6 +87,7 @@ it('waits for the server disclosure mode before opening the capture dialog', asy
   expect(button.disabled).toBe(false)
   click('New listing')
   expect(screen.getByText(/OpenAI image analysis is on/)).toBeTruthy()
+  expect(screen.getByText(/OpenAI image analysis is on/).textContent).toContain('$0.25 per draft')
 })
 
 it('shows the external analysis disclosure and submits only reviewed photos in the advertised mode', async () => {
@@ -678,6 +679,7 @@ it('rewrites just the selected field using the latest six public edits, without 
   const item = details('ready')
   item.openai = item.workflow!.openai = true
   const { api, reload } = editor(item)
+  expect(screen.getByText(/Regenerate sends/).textContent).toContain('$0.25 draft limit')
   input('Product or model', 'X-T30')
   input('Category', 'Mirrorless')
   input('Condition', 'Used')

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { Analysis, VisionRun } from '../../shared/listing.ts'
+import { draftAiLimitCents, type Analysis, type VisionRun } from '../../shared/listing.ts'
 import { readAnalysis, type visionRequest } from './vision.ts'
 
 // Standard USD cents per million tokens. Price all inputs at the uncached rate.
@@ -46,7 +46,7 @@ export function devProvider(target: unknown, toggle: unknown, secret: () => stri
   if (!devAnalysisEnabled(target, toggle)) return undefined
   return {
     // Leave 30 seconds of the two-minute worker claim for local processing and the result commit.
-    settings: visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: 5, timeoutMs: 90000 }),
+    settings: visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: draftAiLimitCents, timeoutMs: 90000 }),
     send: authenticatedTransport(secret(), send),
   }
 }
