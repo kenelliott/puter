@@ -2,13 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.ts'
 import { demoPublisher } from '../src/captures.ts'
-import { identify, readAnalysis, research, visionRequest } from '../src/drafting.ts'
+import { identify, research } from '../src/drafting.ts'
+import { readAnalysis, visionRequest } from '../src/vision.ts'
+import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
 import { processNext } from '../src/worker.ts'
-import { photoPath, pricing, proceeds, samplePostage, suggestedCopy } from '../../shared/listing.ts'
+import { visionSettings, type Transport } from '../src/openai.ts'
+import { photoPath, pricing, proceeds, publicPost, samplePostage, suggestedCopy } from '../../shared/listing.ts'
 
 const headers = { 'x-puter-client': 'local' }
 const binary = { ...headers, 'content-type': 'application/octet-stream' }
@@ -17,6 +20,25 @@ const camera = fixture('camera')
 const headphones = fixture('headphones')
 const lamp = fixture('lamp')
 const second = fixture('table')
+// Synthetic response for a stand mixer. It is never selected based on uploaded content.
+const mixer = {
+  brand: 'KitchenAid', category: 'Stand mixer', model: '', confidence: 'low', multiple: false,
+  observation: 'Metallic finish and metal bowl.', accessories: 'Bowl shown.',
+  question: 'Can you confirm the model number from the label?',
+  evidence: [{ photo: 2, detail: 'Brand on front trim.' }, { photo: 3, detail: '5 QT and 325 W markings.' }],
+  draft: {
+    title: 'KitchenAid 5 Quart Tilt-Head Stand Mixer',
+    description: 'Metallic finish. The side is marked 325 W.',
+    condition: 'Used', defects: 'Surface marks on the housing.',
+    agentDescription: 'Confirm operation and which attachments are included.',
+  },
+}
+function responseFor(answer: unknown) {
+  return { status: 'completed', output: [
+    { type: 'reasoning' },
+    { type: 'message', status: 'completed', content: [{ type: 'output_text', text: JSON.stringify(answer) }] },
+  ] }
+}
 const id = (n: number) => '10000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const sku = (n: number) => 'CAP-' + id(n)
 const capture = (n: number, files: Buffer[]) => ({
@@ -117,6 +139,68 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await get(1)).revision).toBe(4)
   })
 
+  it('prepares an offline request without printing image data or accepting duplicate or invalid files', async () => {
+    const encoded = camera.toString('base64')
+    const check = await checkPhotos([encoded, second.toString('base64')])
+    expect(check).toEqual({ images: 2, normalizedBytes: expect.any(Number), requestBytes: expect.any(Number) })
+    expect(check.requestBytes).toBeGreaterThan(check.normalizedBytes)
+    await expect(checkPhotos([encoded, encoded])).rejects.toThrow('Duplicate')
+    await expect(checkPhotos(['YWJj'])).rejects.toThrow('Unsupported')
+    await expect(checkPhotos([])).rejects.toThrow()
+    expect(() => visionRequest([], '')).toThrow()
+    expect(() => visionRequest(Array(11).fill(camera), '')).toThrow()
+    expect(() => visionRequest([camera], 'a'.repeat(501))).toThrow()
+  })
+
+  it('rejects invalid photo evidence, ambiguous guesses and model-supplied business decisions', () => {
+    expect(readAnalysis(responseFor(mixer), 4)).toEqual(mixer)
+    expect(() => readAnalysis(responseFor(mixer), 2)).toThrow('Unknown evidence photo')
+    expect(() => readAnalysis({ status: 'completed', output: [] }, 1)).toThrow()
+    const valid = responseFor(mixer)
+    expect(() => readAnalysis({ ...valid, output: [...valid.output, ...valid.output] }, 4)).toThrow()
+    for (const patch of [
+      { question: '' }, { model: 'Guess' }, { askingCents: 15000 }, { multiple: true, model: 'Guess' },
+      { model: 'Example', confidence: 'high', evidence: [] },
+      { evidence: [{ photo: 0, detail: 'Invalid' }] }, { draft: { ...mixer.draft, status: 'approved' } },
+    ]) expect(() => readAnalysis(responseFor({ ...mixer, ...patch }), 4)).toThrow()
+  })
+
+  it('replays an uncertain four-view draft through the real worker without running model-specific research', async () => {
+    const files = [second, lamp, headphones, camera]
+    expect((await app.inject(post(8, files))).statusCode).toBe(201)
+    for (const file of [...files].reverse()) expect((await app.inject(put(8, file))).statusCode).toBe(204)
+    const requests: ReturnType<typeof visionRequest>[] = []
+    const adapters = {
+      identify(ids: string[], request: ReturnType<typeof visionRequest>) {
+        requests.push(request)
+        return readAnalysis(responseFor(mixer), ids.length)
+      },
+      research: vi.fn(research),
+    }
+    for (let stage = 0; stage < 3; stage++) await processNext(pool, adapters)
+    expect(requests).toHaveLength(1)
+    const content = requests[0].input[0].content
+    expect(content[0]).toEqual({ type: 'input_text', text: 'No box 8' })
+    expect(content).toHaveLength(5)
+    for (const [index, file] of files.entries()) {
+      const copy = await preview(file)
+      const part = content[index + 1]
+      expect(part).toMatchObject({ type: 'input_image', detail: 'high' })
+      expect('image_url' in part && part.image_url === 'data:image/jpeg;base64,' + copy!.toString('base64')).toBe(true)
+    }
+    expect(adapters.research).not.toHaveBeenCalled()
+    const item = await get(8)
+    expect(item).toMatchObject({
+      phase: 'needs-info', status: 'draft',
+      workflow: { approval: null, research: [], analysis: mixer, review: {
+        ...mixer.draft, description: mixer.draft.description + '\nNo box 8', askingCents: null, model: '',
+      } },
+    })
+    const postCopy = publicPost(item.workflow.review, 'eBay')
+    expect(postCopy.description).toBe(mixer.draft.description + '\nNo box 8\n\n' + mixer.draft.defects)
+    expect(JSON.stringify(postCopy)).not.toContain(mixer.draft.agentDescription)
+  })
+
   it('keeps analysis, pricing evidence and buyer-safe knowledge separate from publication', async () => {
     const { workflow } = await get(2)
     const samples = workflow.research
@@ -135,9 +219,9 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(request.input[0].content).toHaveLength(2)
     expect(request).not.toHaveProperty('tools')
     expect(request.store).toBe(false)
-    expect(() => readAnalysis({ status: 'incomplete' })).toThrow()
+    expect(() => readAnalysis({ status: 'incomplete' }, 1)).toThrow()
     for (const content of [{ type: 'refusal' }, { type: 'output_text', text: '{"status":"sold"}' }]) {
-      expect(() => readAnalysis({ status: 'completed', output: [{ type: 'message', content: [content] }] })).toThrow()
+      expect(() => readAnalysis({ status: 'completed', output: [{ type: 'message', content: [content] }] }, 1)).toThrow()
     }
     expect(() => identify([], request)).toThrow()
     const both = identify([fingerprint(headphones),fingerprint(camera)],visionRequest([headphones,camera],''))
@@ -240,15 +324,27 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
 
   it('uses only linked provider sales for the automatic recommendation', async () => {
     await upload(7, camera)
-    await processNext(pool)
-    await processNext(pool, { identify, research(analysis) {
-      const [sample] = research({ ...analysis, model: 'WH-1000XM5' })
+    const identity = { brand: 'Fujifilm', model: 'X-T30', category: 'Camera' }
+    const answer = responseFor({
+      ...identity, confidence: 'high', multiple: false, observation: 'Silver body.', question: '', accessories: '',
+      evidence: [{ photo: 1, detail: 'Model marking on the camera body.' }],
+      draft: { title: 'Fujifilm X-T30 Camera', description: 'Silver body.', condition: '', defects: '',
+        agentDescription: 'Confirm lens inclusion.' },
+    })
+    await processNext(pool, { identify: () => readAnalysis(answer, 1), research })
+    const provider = vi.fn((query: Parameters<typeof research>[0]) => {
+      const sample = {
+        source: query.model, kind: 'Sold', match: 'Exact', price: 16000,
+        shipping: 0, date: '2026-12-20', condition: 'Good',
+      } as const
       return [
         { ...sample, url: 'https://example.invalid/listing/1' },
         { ...sample, url: '', price: 32000 },
         { ...sample, url: 'javascript:void(0)', price: 48000 },
       ]
-    } })
+    })
+    await processNext(pool, { identify, research: provider })
+    expect(provider).toHaveBeenCalledExactlyOnceWith(identity)
     await drain()
     const { workflow } = await get(7)
     expect(workflow.research).toEqual([expect.objectContaining({ url: 'https://example.invalid/listing/1' })])
@@ -266,8 +362,99 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await app.inject(edit(6,item.revision,'approve',{review}))).statusCode).toBe(400)
   })
 
+  const settings = visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: 1 })
+  const counted = () => Response.json({ input_tokens: 10000 })
+  const analyzed = () => Response.json({
+    ...responseFor({ ...mixer, evidence: [{ photo: 1, detail: 'Brand visible.' }] }),
+    usage: { input_tokens: 10000, output_tokens: 500 },
+  })
+
+  it('releases locks during a provider call and commits one measured result despite concurrent workers', async () => {
+    await upload(9, lamp)
+    let competing: boolean | undefined
+    let held: number | undefined
+    const send = vi.fn<Transport>(async (url) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      const row = await pool.query(`SELECT workflow FROM items WHERE sku=$1 FOR UPDATE NOWAIT`, [sku(9)])
+      held = row.rows[0].workflow.visionRuns[0].heldCents
+      competing = await processNext(pool)
+      return analyzed()
+    })
+    await processNext(pool, { vision: { settings, send }, research })
+    expect(held).toBe(1)
+    expect(competing).toBe(false)
+    expect(send).toHaveBeenCalledTimes(2)
+    await drain()
+    const item = await get(9)
+    expect(item.workflow).not.toHaveProperty('claim')
+    expect(item).toMatchObject({
+      phase: 'needs-info', revision: 4, workflow: { attempts: 1, costCents: 1, approval: null,
+        visionRuns: [{ outcome: 'completed', inputTokens: 10000, outputTokens: 500, costCents: 1, heldCents: 0 }],
+      },
+    })
+  })
+
+  it('keeps demo prices, packing and agent claims out of a provider result for the same model', async () => {
+    await upload(12, headphones)
+    const answer = identify([fingerprint(headphones)], visionRequest([headphones], ''))
+    const send: Transport = async (url) => url.endsWith('/input_tokens') ? counted() : Response.json({
+      ...responseFor({ ...answer, draft: { ...answer.draft, agentDescription: '' } }),
+      usage: { input_tokens: 10000, output_tokens: 500 },
+    })
+    await processNext(pool, { vision: { settings, send }, research })
+    await drain()
+    const { workflow } = await get(12)
+    expect(workflow.review.model).toBe('WH-1000XM5')
+    expect(workflow.research).toEqual([])
+    expect(workflow.review.askingCents).toBeNull()
+    expect(workflow.review.parcel.weightOz).toBe(0)
+    expect(workflow.review.agentDescription).not.toContain('sample')
+  })
+
+  it('recovers expired claims without duplicate inference or overwriting a newer seller revision', async () => {
+    await upload(10, lamp)
+    let recovered = false
+    let edited = 0
+    const send = vi.fn<Transport>(async (url) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      await pool.query(`UPDATE items SET workflow=jsonb_set(workflow,'{claim,until}',to_jsonb('2000-01-01'::text))
+        WHERE sku=$1`, [sku(10)])
+      recovered = await processNext(pool)
+      const { workflow } = await get(10)
+      edited = (await app.inject(edit(10,2,'save',{ review: { ...workflow.review, title: 'Seller correction' } }))).statusCode
+      return analyzed()
+    })
+    expect(await processNext(pool, { vision: { settings, send }, research })).toBe(false)
+    expect(recovered).toBe(true)
+    expect(edited).toBe(204)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await get(10)).toMatchObject({
+      revision: 3, title: 'Seller correction', workflow: { analysis: null, visionRuns: [{ outcome: 'expired', heldCents: 1 }] },
+    })
+  })
+
+  it('retains an uncertain charge across a retry and stops before another provider request', async () => {
+    await upload(11, lamp)
+    const send = vi.fn<Transport>(async (url) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      throw new Error('Lost response')
+    })
+    const adapters = { vision: { settings, send }, research }
+    await processNext(pool, adapters)
+    expect((await app.inject(edit(11, 2, 'retry'))).statusCode).toBe(204)
+    await processNext(pool, adapters)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await get(11)).toMatchObject({
+      phase: 'failed', revision: 4, workflow: { attempts: 2, costCents: 0, analysis: null,
+        visionRuns: [{ outcome: 'provider', heldCents: 1 }, { outcome: 'budget', heldCents: 0 }],
+      },
+    })
+    expect((await app.inject(edit(11, 4, 'retry'))).statusCode).toBe(409)
+    expect((await get(11)).revision).toBe(4)
+  })
+
   it('caps automatic work and leaves failures editable with no fabricated market data', async () => {
-    await upload(4, lamp)
+    await upload(4, headphones)
     const failed = () => { throw new Error('Offline') }
     await processNext(pool, { identify, research })
     await processNext(pool, { identify, research: failed })

@@ -9,6 +9,7 @@ import { Field, ReviewErrors } from './ReviewField'
 export function Gallery({ item }: { item: Details }) {
   const [selected, select] = useState(0)
   const photos = item.workflow!.photos.map((digest) => photoPath(item.sku, digest))
+  const evidence = item.workflow!.analysis?.evidence?.filter((entry) => entry.photo === selected + 1)
   return (
     <div className="gallery">
       <img src={photos[selected]} alt={'Item photo ' + (selected + 1)} />
@@ -17,6 +18,9 @@ export function Gallery({ item }: { item: Details }) {
           <img src={src} alt={'View photo ' + (index + 1)} />
         </button>
       ))}</div>
+      {item.status === 'draft' && evidence?.map((entry, index) => (
+        <small key={index}>Photo {entry.photo} · {entry.detail}</small>
+      ))}
     </div>
   )
 }
@@ -98,6 +102,9 @@ function Handoff({ item, send }: { item: Details; send: Command }) {
 
 export function ReviewListing({ item, reload }: { item: Details; reload: () => void }) {
   const work = item.workflow!
+  const runs = work.visionRuns ?? []
+  const last = runs.at(-1)
+  const held = runs.reduce((sum, run) => sum + run.heldCents, 0)
   const [review, setReview] = useState(work.review)
   const [amounts, setAmounts] = useState<Partial<Record<MoneyField, string>>>({})
   const [editing, setEditing] = useState(!work.approval)
@@ -196,16 +203,27 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
           <Button onClick={() => setEditing(true)}>Edit approved draft</Button>
         </> : <>
           <div className="estimate">
-            <strong>Local demo · {work.photos.length} photos · {work.attempts} attempts · {money(work.costCents)}</strong>
-            <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>
+            <strong>{last ? 'Image analysis' : 'Local demo'} · {work.photos.length} photos · {work.attempts} attempts · {money(work.costCents)} estimated</strong>
+            {last ? <details>
+              <summary>Analysis usage</summary>
+              {runs.map((run, i) => <small key={i}>
+                {run.model} · {run.outcome} · {run.inputTokens} input tokens · {run.outputTokens} output tokens · {money(run.costCents)}
+              </small>)}
+            </details> : <small>Only sample products are recognized. Research and postage are simulated. Confirm every claim.</small>}
+            {held > 0 && <small>{money(held)} reserved for unconfirmed usage.</small>}
             {work.analysis && <span>Identification confidence · {work.analysis.confidence}</span>}
             {work.notes && <span>Notes · {work.notes}</span>}
           </div>
           {item.phase === 'failed' && <Alert severity="warning">
-            Analysis failed. Complete the draft manually.
-            {work.attempts < 3 && <Button onClick={() => void send('retry')}>Retry analysis</Button>}
+            {last?.outcome === 'budget' ? 'The remaining analysis budget is too low.' :
+              last?.outcome === 'timeout' ? 'Image analysis timed out.' :
+              last?.outcome === 'expired' ? 'Image analysis was interrupted.' :
+              last?.outcome === 'invalid' ? 'The response could not be verified.' : 'Analysis failed.'}
+            {' '}You can complete the draft manually.
+            {work.attempts < 3 && last?.outcome !== 'budget' &&
+              <Button onClick={() => void send('retry')}>Retry analysis</Button>}
           </Alert>}
-          {work.analysis?.question && (!review.model || work.analysis.multiple) && (
+          {work.analysis?.question && (!review.model || work.analysis.model === review.model || work.analysis.multiple) && (
             <Alert severity="info">{work.analysis.question}</Alert>
           )}
           <div className="field-row">

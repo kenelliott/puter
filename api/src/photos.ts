@@ -35,6 +35,23 @@ export function preview(data: Buffer): Promise<Buffer | null> {
   })
 }
 
+/** Normalize a reviewed, ordered batch from a private operator stream without writing originals. */
+export async function prepareCopies(input: unknown) {
+  const images = z.array(z.string().max(16 * 1024 * 1024)).min(1).max(10).parse(input)
+  const seen = new Set<string>()
+  const copies: Buffer[] = []
+  for (const encoded of images) {
+    const original = Buffer.from(encoded, 'base64')
+    const id = fingerprint(original)
+    if (seen.has(id)) throw new Error('Duplicate photo')
+    seen.add(id)
+    const jpeg = await preview(original)
+    if (!jpeg) throw new Error('Unsupported photo')
+    copies.push(jpeg)
+  }
+  return copies
+}
+
 export function registerPhotos(app: FastifyInstance, pool: Pool) {
   const route = '/api/captures/:sku/photos/:digest'
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: 12 * 1024 * 1024 },

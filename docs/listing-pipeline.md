@@ -8,12 +8,12 @@
 
 ## Implementation status
 
-The development stack exercises all seven stages with synthetic inputs. The [worker](../api/src/worker.ts) advances one stage per transaction using the item's phase and revision in PostgreSQL. The private review, evidence, agent description and approval share a versioned workflow document. [Photo rows](../api/prisma/migrations/0004_captures/migration.sql) contain originals and normalized JPEGs. The record names below describe responsibilities and do not require separate tables.
+The development stack exercises all seven stages with synthetic inputs. The [worker](../api/src/worker.ts) claims and commits each stage separately using the item's phase, revision and expiring claim in PostgreSQL. The private review, evidence, agent description and approval share a versioned workflow document. [Photo rows](../api/prisma/migrations/0004_captures/migration.sql) contain originals and normalized JPEGs. The record names below describe responsibilities and do not require separate tables.
 
 | Area | Working locally | Still open |
 | --- | --- | --- |
 | Capture | Multi-select, camera control, cover order, three-item batches, per-file retry and JPEG/PNG/WebP/HEIC normalization | Physical phone, authenticated private HTTPS, automatic detection of sensitive details, identification-only images and a retention policy for abandoned uploads |
-| Drafting | Tool-free request and structured response validation, deterministic headphone and camera fixtures, editable fallback for other items, capped retries | Authorized OpenAI transport, actual model analysis, billing measurements and spending limits |
+| Drafting | Tool-free request and validated response, deterministic fixtures, editable fallback, usage estimates, capped retries and separate operator evaluation code | Operator verification of recognition and billing, privacy review and authorized service rollout |
 | Research | Automatic sample listings with source links, deduplication, exact-match preference, range, median and illustrative ±10% strategies | Permitted historical and current market data, recency and condition weighting, own-sales matching |
 | Agent knowledge | One editable description and a separate snapshot of the approved text | Broader generated descriptions, sensitive-text screening and a local conversation agent using the approved snapshot |
 | Fulfillment | Confirmable package for the sample, recalculation after measurement changes, synthetic near/far estimates and seller-entered costs | Real packing recommendations, origin and service selection, carrier quotes and fee schedules |
@@ -45,11 +45,14 @@ The development stack exercises all seven stages with synthetic inputs. The [wor
 
 ### 2. Identification and drafting
 
+Follow the [image analysis plan](image-analysis.md) for the four-photo exercise, response contract and evaluation criteria.
+
 - [x] Run a Docker worker backed by PostgreSQL. Let it resume after a restart. Associate each task with the item, input revision and processing stage so a retry cannot overwrite newer seller edits.
 - [ ] Send only selected, reviewed photo copies and approved public notes to the [listing drafter](../agents/listing-drafter.md). Use the server-side OpenAI Responses API with [multiple images](https://developers.openai.com/api/docs/guides/images-vision) and [structured output](https://developers.openai.com/api/docs/guides/structured-outputs). Validate results in TypeScript.
 - [ ] Record brand, model, category, condition, visible defects, accessories, evidence and uncertainty. Ask for a label photo or seller confirmation if identification is ambiguous. Ask the seller to split unrelated items.
 - [x] Generate editable title and public description. Preserve seller changes when regenerating one field. Allow manual completion after a refusal, timeout or invalid response.
-- [ ] Track usage and estimated cost per item. Cap image processing and retries. [API billing is separate from a ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
+- [x] Track usage and estimated cost per item. Cap image processing and retries. [API billing is separate from a ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
+- [ ] Compare the four reviewed test views with partial sets in a separate operator evaluation. Check recognition, unsupported claims and actual billing before allowing routine external analysis.
 
 **Acceptance test** — A synthetic photo set with two plausible models produces a specific question. After the seller answers, the revised draft uses the confirmed model. Restarting a worker or returning a late result cannot undo that answer.
 

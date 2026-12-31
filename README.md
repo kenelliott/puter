@@ -26,7 +26,7 @@ Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5
 
 - **frontend/** contains React, MUI, TypeScript and Vite. Nginx serves the built UI and routes `/api/` to Fastify. Only the loopback gateway publishes a host port.
 - **api/** contains Fastify, Zod validation, PostgreSQL, Prisma migrations and Docker integration tests. The API checks database identity, upgrades the original schema and seeds examples on first use.
-- **worker** runs in a separate container on the internal database network. It claims each pending photo task using a row lock, runs one local stage and commits its progress. The test project runs the same worker against temporary PostgreSQL, with a Chromium test of the compiled UI.
+- **worker** runs in a separate container on the internal database network. It claims a pending stage for two minutes, releases the database connection during processing and saves only while the same revision and claim are current. Development and tests use fakes. The [operator evaluation](docs/image-analysis.md#operator-evaluation) is separate from both stacks.
 - **scripts/compose.mjs** pins the local development engine and project, disables implicit environment file loading and isolates each test run. Use this wrapper instead of an unqualified Compose command.
 
 | Command from the repository root | Effect |
@@ -37,6 +37,7 @@ Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5
 | `pnpm dev` | Optional frontend hot reload at http://127.0.0.1:5174 with the Compose stack running. |
 | `pnpm check` | Lint, test, measure coverage, type-check and build the frontend. |
 | `pnpm test:api` | Build and test the API inside a unique [Compose test project](docker-compose.test.yml) with temporary PostgreSQL storage and no external service network. |
+| `pnpm test:photos` | Prepare a single offline image request from reviewed JPEGs in `Downloads/test images`. See the [image analysis plan](docs/image-analysis.md). No database or model calls. |
 | `pnpm check:all` | Run both suites, as in CI. Each suite requires 90% lines, branches, statements and functions. |
 | `pnpm --filter @puter/frontend test:browser` | Run read-only desktop and phone tests against the running development gateway. Install the test browser once with `pnpm --filter @puter/frontend exec playwright install chromium --only-shell`. |
 

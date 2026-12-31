@@ -2,12 +2,13 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { photoInput } from './photo-input.mjs'
 
 const action = process.argv[2]
 const databaseTask = ['status', 'migrate', 'seed', 'setup', 'diff', 'generate'].includes(action)
-if (!databaseTask && !['up', 'down', 'test'].includes(action)) throw new Error('Unknown Compose task')
+if (!databaseTask && !['up', 'down', 'test', 'photos'].includes(action)) throw new Error('Unknown Compose task')
 
-const testing = action === 'test'
+const testing = action === 'test' || action === 'photos'
 const project = testing ? 'puter-test-' + randomUUID() : 'puter-dev'
 const file = testing ? 'docker-compose.test.yml' : 'docker-compose.yml'
 const socket = process.platform === 'win32'
@@ -27,9 +28,12 @@ if (process.platform === 'win32' && env.LOCALAPPDATA) {
 }
 
 function compose(...args) {
+  // Only the disposable offline check gets photo bytes, never a host directory mount.
+  const input = action === 'photos' && args[0] === 'run' ? photoInput() : undefined
   const result = spawnSync('docker', ['--host', socket, 'compose', '-f', file, '-p', project, ...args], {
     cwd: fileURLToPath(new URL('../', import.meta.url)),
-    stdio: 'inherit',
+    input,
+    stdio: input ? ['pipe', 'inherit', 'inherit'] : 'inherit',
     env,
   })
   if (result.error) throw result.error
@@ -44,7 +48,12 @@ if (databaseTask) {
   }
 } else if (testing) {
   try {
-    process.exitCode = compose('up', '--build', '--exit-code-from', 'tests', '--abort-on-container-exit')
+    if (action === 'photos') {
+      process.exitCode = compose('build', 'tests') ||
+        compose('run', '--rm', '--no-deps', '-T', 'tests', 'node', 'tests/photo-check.ts')
+    } else {
+      process.exitCode = compose('up', '--build', '--exit-code-from', 'tests', '--abort-on-container-exit')
+    }
   } finally {
     // Only this unique project is disposable. PostgreSQL lives in tmpfs.
     if (compose('down', '--volumes', '--rmi', 'local') !== 0) process.exitCode = 1

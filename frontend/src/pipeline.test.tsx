@@ -431,6 +431,25 @@ it('clears sample prices, packaging confirmation and observations after a model 
   expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value).toBe('')
 })
 
+it('shows observations for the selected photo and only reuses proposed copy for the original identity', () => {
+  const item = details()
+  item.workflow!.analysis!.evidence = [{ photo: 2, detail: 'Silver finish.' }]
+  item.workflow!.analysis!.draft = {
+    title: 'Silver camera', description: 'Silver body.', condition: '', defects: '', agentDescription: 'Unverified',
+  }
+  editor(item)
+  expect(screen.queryByText(/Silver finish/)).toBeNull()
+  click('View photo 2')
+  expect(screen.getByText(/Photo 2 · Silver finish/)).toBeTruthy()
+  click('Regenerate title')
+  expect(screen.getByDisplayValue('Silver camera')).toBeTruthy()
+  click('Regenerate description')
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Description').value).toBe('Silver body.\nLens only')
+  input('Product or model', 'X-T30')
+  click('Regenerate title')
+  expect(screen.getByDisplayValue('Fuji X-T30 Camera')).toBeTruthy()
+})
+
 it('keeps seller edits to agent knowledge when correcting a model', () => {
   const item = details('ready')
   item.workflow!.analysis!.model = 'Example'
@@ -439,6 +458,38 @@ it('keeps seller edits to agent knowledge when correcting a model', () => {
   input('Agent knowledge', 'Missing box')
   input('Product or model', 'Other')
   expect(screen.getByDisplayValue('Missing box')).toBeTruthy()
+})
+
+it.each([
+  ['timeout', /timed out/],
+  ['expired', /interrupted/],
+  ['invalid', /could not be verified/],
+] as const)('explains a failed %s analysis and allows a retry', (outcome, message) => {
+  const item = details('failed')
+  item.workflow!.visionRuns = [{
+    outcome, model: 'test model', promptVersion: 'v1', inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0,
+  }]
+  editor(item)
+  expect(screen.getByText(message)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Retry analysis' })).toBeTruthy()
+})
+
+it('shows estimated cost and usage separately from unconfirmed costs and explains budget stops', () => {
+  const item = details('failed')
+  const work = item.workflow!
+  work.costCents = 2
+  const base = { model: 'test model', promptVersion: 'v1', inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0 }
+  work.visionRuns = [
+    { ...base, outcome: 'invalid', inputTokens: 800, outputTokens: 288, costCents: 2 },
+    { ...base, outcome: 'timeout', heldCents: 4 },
+    { ...base, outcome: 'budget' },
+  ]
+  editor(item)
+  expect(screen.getByText(/\$0.02 estimated/)).toBeTruthy()
+  expect(screen.getByText(/800 input tokens · 288 output tokens/)).toBeTruthy()
+  expect(screen.getByText(/\$0.04 reserved/)).toBeTruthy()
+  expect(screen.getByText(/remaining analysis budget/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry analysis' })).toBeNull()
 })
 
 it('handles worker retries, validation failures, stale revisions and offline saves', async () => {

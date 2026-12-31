@@ -44,7 +44,8 @@ function decide(item: Capture, change: Command) {
   const { phase, workflow } = item
   if (item.status !== 'draft' || change.revision !== item.revision) return 'stale'
   if (change.action === 'retry') {
-    return phase === 'failed' && workflow.attempts < 3 ? 'analyzing' : 'conflict'
+    return phase === 'failed' && workflow.attempts < 3 && workflow.visionRuns?.at(-1)?.outcome !== 'budget'
+      ? 'analyzing' : 'conflict'
   }
   if (change.action === 'confirm' || change.action === 'simulate') {
     const channel = change.action === 'confirm' ? change.market : 'eBay'

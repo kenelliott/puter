@@ -12,6 +12,7 @@
     "stack:up": "node scripts/compose.mjs up",
     "stack:down": "node scripts/compose.mjs down",
     "test:api": "node scripts/compose.mjs test",
+    "test:photos": "node scripts/compose.mjs photos",
     "check:all": "pnpm check && pnpm test:api"
   },
   "dependencies": {

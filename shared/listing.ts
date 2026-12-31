@@ -13,7 +13,20 @@ export type Analysis = {
   observation: string
   question: string
   confidence: 'low' | 'high'
+  // Older saved analyses predate per-photo evidence and proposed copy.
+  evidence?: { photo: number; detail: string }[]
+  draft?: Pick<Review, 'title' | 'description' | 'condition' | 'defects' | 'agentDescription'>
 }
+export type VisionRun = {
+  model: string
+  promptVersion: string
+  inputTokens: number
+  outputTokens: number
+  costCents: number
+  heldCents: number
+  outcome: 'pending' | 'completed' | 'budget' | 'timeout' | 'provider' | 'invalid' | 'expired'
+}
+
 export type Workflow = {
   photos: string[]
   notes: string
@@ -22,6 +35,7 @@ export type Workflow = {
   research: Comparable[]
   attempts: number
   costCents: number
+  visionRuns?: VisionRun[]
   approval: null | {
     revision: number
     states: Partial<Record<Market, string>>
@@ -35,18 +49,15 @@ export function photoPath(sku: string, digest: string) {
   return '/api/captures/' + sku + '/photos/' + digest
 }
 
-/** Keep the sample's reference specifications distinct from testing of this item. */
 export function suggestedAgentDescription(analysis: Analysis) {
-  if (analysis.model === 'WH-1000XM5') {
-    return 'The sample specification lists up to 30 hours of battery life. Actual battery life is untested. ' +
-      'A carrying case is visible in the photos. Confirm it is included before promising it to a buyer.'
-  }
-  return 'Operation and included accessories have not been verified.'
+  return analysis.draft?.agentDescription || 'Operation and included accessories have not been verified.'
 }
 
 export function suggestedCopy(analysis: Analysis | null, review: Review, notes: string) {
-  const title = [analysis?.brand, review.model, review.category].filter(Boolean).join(' ').slice(0, 150)
-  return { title, description: [title, analysis?.observation, notes].filter(Boolean).join('\n') }
+  const draft = analysis?.model === review.model && analysis.category === review.category ? analysis.draft : undefined
+  const title = draft?.title || [analysis?.brand, review.model, review.category].filter(Boolean).join(' ').slice(0, 150)
+  const description = draft?.description || [title, analysis?.observation].filter(Boolean).join('\n')
+  return { title, description: [description, notes].filter(Boolean).join('\n') }
 }
 
 /** Use distinct sales, preferring exact matches. Asking prices never set a floor. */
