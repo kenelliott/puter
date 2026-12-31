@@ -1,0 +1,26 @@
+# Keep private files out of the build context even when a Dockerfile copies the tree.
+**/.env*
+**/*.env
+**/*.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/.npmrc
+**/secrets
+**/pgdata
+**/backups
+**/uploads
+**/*.dump
+**/*.sql.gz
+**/*.log
+
+**/.git
+**/.codex
+**/.vscode
+**/.idea
+**/node_modules
+**/dist
+**/coverage
+**/playwright-report
+**/test-results

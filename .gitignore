@@ -7,6 +7,24 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Private configuration, credentials and runtime data, including nested apps.
+.env*
+*.env
+*.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+pgdata/
+backups/
+uploads/
+*.dump
+*.sql.gz
+
+coverage/
+playwright-report/
+test-results/
 node_modules
 dist
 dist-ssr

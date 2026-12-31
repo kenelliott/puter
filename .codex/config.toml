@@ -1,0 +1,36 @@
+# Trusted-project settings for sandboxed coding commands. Keep real secrets outside the checkout.
+default_permissions = "puter-dev"
+
+[permissions.puter-dev]
+extends = ":workspace"
+
+[permissions.puter-dev.filesystem]
+# Native Windows and Linux pre-scan deny globs when each sandboxed process starts.
+glob_scan_max_depth = 12
+
+[permissions.puter-dev.filesystem.":workspace_roots"]
+".env" = "deny"
+"**/.env*" = "deny"
+"**/*.env" = "deny"
+"**/*.env.*" = "deny"
+"**/secrets" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.p12" = "deny"
+"**/*.pfx" = "deny"
+"**/backups" = "deny"
+"**/*.dump" = "deny"
+"**/*.sql.gz" = "deny"
+"**/pgdata" = "deny"
+"**/uploads" = "deny"
+
+[permissions.puter-dev.network]
+enabled = false
+
+[shell_environment_policy]
+inherit = "core"
+ignore_default_excludes = false
+
+[shell_environment_policy.set]
+# Compose otherwise looks for a local .env before it resolves the project.
+COMPOSE_DISABLE_ENV_FILE = "1"

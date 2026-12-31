@@ -1,4 +1,10 @@
-# React + TypeScript + Vite
+# Puter
+
+Start with the [marketplace plan](docs/marketplace-plan.md), [engineering rules for all coding agents](AGENTS.md) and [agent access boundaries](docs/agent-isolation.md). The application roles have separate prompts for [listing drafts](agents/listing-drafter.md) and [buyer conversations](agents/sales-assistant.md).
+
+The current app is a React frontend. Run `pnpm dev` for local UI development and `pnpm check` for lint, tests, coverage, type checking and build. The planned API and PostgreSQL run exclusively in Docker.
+
+## React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 

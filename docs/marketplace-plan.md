@@ -1,6 +1,6 @@
 # Selling on Facebook Marketplace and eBay
 
-Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-policy.md)
+Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-policy.md) · [Engineering rules](../AGENTS.md) · [Agent isolation](agent-isolation.md)
 
 **Goal** — Photograph an item once, approve the listing, then manage buyer conversations and the sale from one screen. The app should tell you what needs attention even when a marketplace action has to happen elsewhere.
 
@@ -14,6 +14,7 @@ Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-
 | Confirmed price and pickup time | A local negotiation becomes pending only after the buyer agrees to both and the app can reserve the item and slot. |
 | ChatGPT for drafts, replaceable local AI for operations | Send selected item photos and notes for drafting. Keep negotiation and sales decisions local. |
 | Phone push and an in-app inbox | Save an actionable event first, then send a discreet notification that opens the item. |
+| Docker-only API and PostgreSQL | Separate development, test and production resources. Use deterministic synthetic seed data for development and integration tests. |
 
 **Proposed starting scope** — One seller, one physical unit per item, USD, fixed prices with optional offers, and one local server. Allow an item to have drafts for both channels. Start with one active channel per unique item until the seller accepts the remaining risk of simultaneous sales.
 
@@ -47,7 +48,7 @@ Provide ordered photos, per-field copy buttons, an open-Marketplace action, and 
 
 ### eBay
 
-Start with a developer test account and seller authorization. Verify local pickup, shipping, item specifics, seller policies, categories, applicable fees and Best Offer eligibility before enabling each capability. Test with fixtures where a sandbox feature is unavailable.
+Agents work against synthetic fixtures and fake services. The operator can separately verify the integration with a developer test account and seller authorization. Verify local pickup, shipping, item specifics, seller policies, categories, applicable fees and Best Offer eligibility before enabling each capability.
 
 | Capability | Proposed integration and check |
 | --- | --- |
@@ -61,13 +62,22 @@ Start with a developer test account and seller authorization. Verify local picku
 | Layer | Choice and rationale |
 | --- | --- |
 | Phone and desktop | Extend the existing pnpm, React, TypeScript and Vite app as an installable web app. React Router gives each item and thread a link. TanStack Query handles refreshes. Use the phone camera or gallery via a file input. |
-| Local server | One Node.js and TypeScript service with Fastify, shared Zod validation and a background worker. Keep the UI, API and worker in the same repo. Avoid a separate queue service at this scale. |
-| Storage | SQLite with Drizzle migrations. Store originals and resized copies outside the web root and Git. Use Sharp to orient and strip metadata from outgoing copies. Preview photos for visible addresses, faces and labels. Back up the database and photo folders together and test a restore. |
+| Local server | Run the Node.js and TypeScript API with Fastify and shared Zod validation in Docker. Use a worker container for background jobs with a PostgreSQL-backed queue. Keep UI, API and worker in the same repo. |
+| Storage | PostgreSQL in Docker with versioned Drizzle migrations. Use repeatable synthetic seeds for development and disposable test databases. Store originals and resized copies outside the web root and Git. Use Sharp to orient and strip metadata from outgoing copies. Preview photos for visible addresses, faces and labels. Back up the database and photo folders together and test a restore. |
 | Draft generation | Server-side [OpenAI Responses API with multiple images](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs). Send approved photos and public notes only. Set a per-item image budget, allow manual drafts, and review [data controls](https://developers.openai.com/api/docs/guides/your-data). [API billing is separate from ChatGPT](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). |
 | Local inference | Configurable endpoint, model ID, timeout and capabilities. Start with an OpenAI-compatible chat adapter. Test structured responses with a synthetic conversation before enabling a model. No automatic cloud fallback. |
 | Notifications | Persist inbox entries and delivery jobs together. Use [Web Push over HTTPS](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe) with a service worker and a test-notification button. On [iPhone and iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), plan for Home Screen installation and permission. Retry delivery without duplicating inbox entries. |
-| Access and uptime | Run the server on an always-on machine with authenticated private HTTPS access from the phone, including over a private VPN when away. Store secrets server-side in the OS credential store. Keep the model and dashboard private. If the host sleeps, local work and push stop. Show last successful sync and reconcile on startup before resuming actions. |
-| Verification | Vitest for rules, database transactions and channel simulations. Playwright for capture, review, mobile layout, manual handoff and recovery. Verify push on the actual phone. |
+| Access and uptime | Use the dedicated Windows desktop as the initial host. Keep secrets server-side in the OS credential store. Display the last successful sync and whether the local model is available. |
+| Verification | Vitest with a 90% minimum for each coverage metric. Every HTTP method and route gets a Docker integration test against migrated PostgreSQL. Playwright covers capture, review, mobile layout and recovery. Agents use fake notifications. The seller checks real delivery separately. |
+
+## Hosting on the dedicated desktop
+
+Keep the dedicated desktop as the host. Run the API, worker and PostgreSQL in their own Docker containers. Use separate Compose projects for development, disposable tests and production, with the production Docker daemon inaccessible to agents. A separate VM or Linux host can provide that boundary. Keep the local model independent so a model swap leaves inventory and manual workflows available. The frontend can use host Vite during development. Serve its built files privately in production.
+
+- **Phone access.** Use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) for private HTTPS access from the phone. Publish only the app gateway to host loopback. Keep PostgreSQL internal. Restrict model access to the authorized app service. The operator tests cellular access. Keep the future public eBay notification receiver separate.
+- **Availability.** Let the display turn off and keep the desktop awake while selling. If it sleeps or loses connectivity, sync and new push alerts pause. Configure automatic startup and recovery for the app and [unattended access for Tailscale](https://tailscale.com/docs/how-to/run-unattended). Test whether the chosen model server starts before Windows sign-in. Keep AI actions paused until it is ready.
+- **Operator restart test.** Reboot without signing in. Verify Docker, phone access, saved inventory, worker recovery and a test alert. Reconcile orders and queued actions before resuming automation. Verify a model restart alone leaves the app usable.
+- **Optional Linux box.** Consider it for a separate Docker host or encrypted, versioned backups of PostgreSQL and photos. The operator tests restoring a complete item outside the agent environments.
 
 ## Records and consistency
 
@@ -82,6 +92,7 @@ Start with a developer test account and seller authorization. Verify local picku
 
 | Phase | Deliverable | Ready when |
 | --- | --- | --- |
+| 0. Isolation and test infrastructure | Docker projects, PostgreSQL migrations and synthetic seeds, fake adapters and endpoint test runner | Prove isolated dev and test data, rejected production targets, no real delivery, repeatable seeding and route coverage before the first endpoint ships. |
 | 1. Capture and review | Mobile capture, persistent inventory, photo drafts, edit and approve, detail view, Facebook handoff | Photograph three items back to back, reload, correct a draft, and post one manually without exposing private notes or the floor. |
 | 2. Local selling | Thread entry, configurable model in suggestion mode, rule checks, pickup calendar, pending panel, inbox and push | Paste a negotiation, confirm qualifying terms, receive one alert, and resolve a pickup or no-show. A competing buyer cannot get the same hold. |
 | 3. eBay testing | Validate seller access, listing lifecycle, order sync, offers, messages and deletion handling | Recreate pickup and shipping examples using sandbox or fixtures. Test payment delay, direct checkout, revoked access, duplicate events and recovery. Verify live permissions separately before enabling writes. |
@@ -89,7 +100,7 @@ Start with a developer test account and seller authorization. Verify local picku
 
 ## Decisions before launch
 
-1. Which machine stays on, and how should the phone reach it away from home?
+1. Which separate device or storage service will hold backups, and how often should they run?
 2. What pickup windows, buffer, meeting points, payment methods and no-show grace period are acceptable?
 3. Which categories or values should always require your approval? Should each channel have its own asking price or minimum?
 4. What costs should the proceeds estimate include, and which shipping and return options do you want to offer?

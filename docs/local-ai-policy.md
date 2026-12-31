@@ -2,7 +2,7 @@
 
 [Selling plan](marketplace-plan.md) · Proposed behavior for design and testing
 
-**Authority** — The seller approves what is offered. The model interprets buyer intent, drafts replies and proposes the next action. The application checks the evidence and the seller's current rules before it reserves stock, sends a message or calls a marketplace API. Changing models must never change these permissions.
+**Authority** — The seller approves what is offered. The [local sales assistant](../agents/sales-assistant.md) and [ChatGPT listing drafter](../agents/listing-drafter.md) only return proposals. Neither model receives tools, secrets, environment files, production connections or write access. The actions below belong to the application after independent validation of evidence, permissions and seller rules. A model response alone never initiates a write or delivery. Changing models must never change these permissions. Coding agents follow [AGENTS.md](../AGENTS.md) and have no production access.
 
 ## Configurable controls
 

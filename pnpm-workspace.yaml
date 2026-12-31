@@ -1,0 +1,2 @@
+# The Windows agent sandbox blocks hard links to the shared pnpm store.
+packageImportMethod: clone-or-copy
