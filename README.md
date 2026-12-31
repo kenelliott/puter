@@ -38,6 +38,7 @@ Open the [dashboard](http://127.0.0.1:5173/), [listings JSON](http://127.0.0.1:5
 | `pnpm check` | Lint, test, measure coverage, type-check and build the frontend. |
 | `pnpm test:api` | Build and test the API inside a unique [Compose test project](docker-compose.test.yml) with temporary PostgreSQL storage and no external service network. |
 | `pnpm test:photos` | Prepare a single offline image request from reviewed JPEGs in `Downloads/test images`. See the [image analysis plan](docs/image-analysis.md). No database or model calls. |
+| `pnpm test:photos:compare` | Exercise all four mixer photo arrangements with scripted answers. Verify image order and photo citations offline. See [how to read the comparison](docs/image-analysis.md#offline-comparison). |
 | `pnpm check:all` | Run both suites, as in CI. Each suite requires 90% lines, branches, statements and functions. |
 | `pnpm --filter @puter/frontend test:browser` | Run read-only desktop and phone tests against the running development gateway. Install the test browser once with `pnpm --filter @puter/frontend exec playwright install chromium --only-shell`. |
 

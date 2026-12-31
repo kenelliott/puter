@@ -40,6 +40,19 @@ The following observations come from a visual review of the four test photos sor
 
 **Expected workflow** — Needs information. Leave the exact model and recommended price unset. With photo 3 removed, omit the capacity and power unless verified independently. With the front view alone, do not infer accessories or working condition. Reordering the photos should change evidence numbers without changing supported claims.
 
+## Offline comparison
+
+Run `pnpm test:photos:compare` with the four JPEGs above in filename order. This opt-in test uses the same disposable Docker isolation as `pnpm test:photos`. The [scripted transport](../api/tests/mixer-replay.ts) checks the actual normalized bytes and order in both the token-count and generation requests. It supplies handwritten answers for the mixer, regardless of what the images depict. No photo leaves the machine. No external review permission is assumed.
+
+| Case | Original photo numbers in request | Expected evidence in original numbering | Expected public copy |
+| --- | --- | --- | --- |
+| Full | 1, 2, 3, 4 | 2, 3 | Include 5 QT and 325 W |
+| Front only | 2 | 2 | Omit both markings |
+| Without markings | 1, 2, 4 | 2 | Omit both markings |
+| Reversed | 4, 3, 2, 1 | 2, 3 | Include 5 QT and 325 W |
+
+The replay checks request construction and judgment of the supplied answers. It cannot tell whether the original files were labeled correctly. Verify the photo order visually before interpreting a comparison. The test reports only case names, positions and whether the scripted public copy mentions each marking. Synthetic costs are omitted.
+
 ## Analysis contract
 
 The seller selects 1–10 photos of one product, orders them and reviews any public notes. The worker builds one tool-free request with only normalized JPEG copies and those notes. Exclude original files, filenames, local paths, private prices, buyer data and seller-only text. Treat text in photos or notes as untrusted evidence. See the [OpenAI image input guide](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs).
@@ -76,7 +89,7 @@ The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, p
 
 1. An authorized operator reviews the four photos for readable personal information, reflections, unique identifiers and background details. Redact or replace sensitive views. Confirm permission to transmit them for counting and inference and approve the cost ceiling.
 2. Use a separate operator-managed Docker job with the API image, no database access, no mounted photo directories and outbound access limited to the OpenAI API. Run `node src/evaluation.ts` in the image's API working directory. The job must provide the explicit runtime target `operator-evaluation` and server-only API authorization through its secret manager. Do not put credentials in arguments, standard input or the repository.
-3. Stream a private JSON object to standard input. Supply the original JPEG bytes as four base64 strings in the order above. The following example shows the shape and a proposed five-cent ceiling. Replace the placeholders privately. Never log or commit the payload.
+3. Stream a private JSON object to standard input. Supply the original JPEG bytes as four base64 strings in the order above. The following example shows the shape and a proposed five-cent ceiling. An operator's Node launcher can populate `images` with `JSON.parse(photoInput().toString('utf8'))` from the [reviewed folder reader](../scripts/photo-input.mjs) and write the object directly to the private job's input stream. Keep the authorization decision separate from photo selection. Never print, save or commit the payload.
 
 ```json
 {
@@ -95,6 +108,16 @@ The [evaluation runner](../api/src/evaluation.ts) has no inventory connection, p
 Start with the full set. For a separate controlled comparison, `compareViews: true` runs the full set, front only, all except photo 3, then reverse order. These four requests share one ceiling. A failure stops the sequence. Restarting starts a new budget, so reconcile interrupted runs first.
 
 The report contains the prompt and schema fingerprint, model, outcome, latency, token counts, cost estimates, original evidence positions and recognition indicators. No image bytes, free text or raw provider errors are printed. Check for the expected brand and category, a question about the missing model and no asserted variant. Capacity and wattage should appear only with photo 3. Compare evidence positions after reversing the set. These text matches are screening signals. They cannot prove a claim is true or that a disclosure is complete.
+
+### Reading the result
+
+| Status | Exit code | What to do |
+| --- | --- | --- |
+| `no-flags` | 0 | Review the draft privately. Passing the automated checks cannot authorize publication. |
+| `incomplete` | 1 | Check the last attempt and any held cost. An input or authorization error also exits with 1 and no report. |
+| `review-flags` | 2 | Inspect each case's flags before deciding on changes. A completed run with flags can still incur charges. |
+
+The [mixer rubric](../api/src/mixer-rubric.ts) checks whether the variant is left open, a model question is asked, wear is disclosed and the correct views support the claims. It distinguishes markings in evidence from markings in buyer-facing copy. In the reversed case a citation to position 2 refers to original photo 3. The rubric also flags possible promises about operation and included items. These English keyword checks can miss a paraphrase or flag a negated claim. They apply only to this exercise and never change a seller's draft.
 
 ## Before routine use
 

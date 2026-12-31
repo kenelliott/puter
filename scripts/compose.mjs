@@ -6,9 +6,10 @@ import { photoInput } from './photo-input.mjs'
 
 const action = process.argv[2]
 const databaseTask = ['status', 'migrate', 'seed', 'setup', 'diff', 'generate'].includes(action)
-if (!databaseTask && !['up', 'down', 'test', 'photos'].includes(action)) throw new Error('Unknown Compose task')
+const photoTask = action === 'photos' || action === 'compare-photos'
+if (!databaseTask && !photoTask && !['up', 'down', 'test'].includes(action)) throw new Error('Unknown Compose task')
 
-const testing = action === 'test' || action === 'photos'
+const testing = action === 'test' || photoTask
 const project = testing ? 'puter-test-' + randomUUID() : 'puter-dev'
 const file = testing ? 'docker-compose.test.yml' : 'docker-compose.yml'
 const socket = process.platform === 'win32'
@@ -29,7 +30,7 @@ if (process.platform === 'win32' && env.LOCALAPPDATA) {
 
 function compose(...args) {
   // Only the disposable offline check gets photo bytes, never a host directory mount.
-  const input = action === 'photos' && args[0] === 'run' ? photoInput() : undefined
+  const input = photoTask && args[0] === 'run' ? photoInput() : undefined
   const result = spawnSync('docker', ['--host', socket, 'compose', '-f', file, '-p', project, ...args], {
     cwd: fileURLToPath(new URL('../', import.meta.url)),
     input,
@@ -48,9 +49,10 @@ if (databaseTask) {
   }
 } else if (testing) {
   try {
-    if (action === 'photos') {
+    if (photoTask) {
+      const mode = action === 'compare-photos' ? 'compare' : 'prepare'
       process.exitCode = compose('build', 'tests') ||
-        compose('run', '--rm', '--no-deps', '-T', 'tests', 'node', 'tests/photo-check.ts')
+        compose('run', '--rm', '--no-deps', '-T', 'tests', 'node', 'tests/photo-check.ts', mode)
     } else {
       process.exitCode = compose('up', '--build', '--exit-code-from', 'tests', '--abort-on-container-exit')
     }

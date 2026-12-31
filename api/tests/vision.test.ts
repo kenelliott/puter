@@ -3,13 +3,16 @@ import { expect, it, vi } from 'vitest'
 import { analyze, visionSettings, type Transport } from '../src/openai.ts'
 import { visionRequest } from '../src/vision.ts'
 import { evaluateMixer, operatorTransport } from '../src/evaluation.ts'
+import { inspectMixer } from '../src/mixer-rubric.ts'
+import { prepareCopies } from '../src/photos.ts'
+import { replayMixer } from './mixer-replay.ts'
 
 const files = ['camera', 'table', 'lamp', 'headphones'].map((name) => readFileSync('fixtures/' + name + '.jpg'))
 const request = visionRequest([files[0]], 'Public notes')
 const settings = visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: 5 })
 const answer = {
   model: '', brand: 'KitchenAid', category: 'Mixer', question: 'Can you confirm the model?',
-  observation: '5 QT 325 W', confidence: 'low', multiple: false, accessories: '',
+  observation: '5 QT 325 W', confidence: 'low' as const, multiple: false, accessories: '',
   evidence: [{ photo: 1, detail: 'Brand visible.' }],
   draft: { title: 'Mixer', description: 'Metallic', condition: '', defects: 'Wear', agentDescription: 'Test description' },
 }
@@ -112,6 +115,50 @@ it('denies all non-operator targets before accessing authorization and fixes the
   }
 })
 
+it('does not credit an explicit denial of wear or a power marking buried only in the evidence', async () => {
+  const input = { reviewedForExternalAnalysis: true, images: files.map((file) => file.toString('base64')), settings }
+  const misleading = {
+    ...answer, observation: '', evidence: [{ photo: 3, detail: '325 W' }],
+    draft: { ...answer.draft, defects: 'No visible wear.' },
+  }
+  const send = fake({
+    ...completed,
+    output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(misleading) }] }],
+  })
+  const report = await evaluateMixer(input, send)
+  expect(report.reports[0]).toMatchObject({ reportedWear: false, mentionsPower: true, publicPower: false })
+  expect(report.reports[0].flags).toEqual(['check-wear', 'missing-front-evidence', 'missing-public-markings', 'check-marking-evidence'])
+  expect(report.status).toBe('review-flags')
+})
+
+it('flags unsupported claims and mismatched citations without including model text', () => {
+  const suspect = {
+    ...answer, brand: 'Other', model: 'Guessed', question: '', observation: '',
+    draft: { ...answer.draft, description: 'Works perfectly. Includes paddles. Five quart, 325-watt.' },
+  }
+  const front = inspectMixer(suspect, [2])
+  expect(front.flags).toEqual(['check-product', 'unsupported-model', 'missing-model-question',
+    'markings-without-photo', 'check-operation-claim', 'check-included-items'])
+  expect(JSON.stringify(front)).not.toMatch(/Guessed|paddles|Other/)
+  const misattributed = inspectMixer({
+    ...answer, evidence: [{ photo: 3, detail: '5 qt and 325 watts' }],
+    draft: { ...answer.draft, title: '', description: '5-quart and 325-watt' },
+  }, [4, 3, 2, 1])
+  expect(misattributed.flags).toEqual(['incomplete-copy', 'check-marking-evidence'])
+  expect(inspectMixer(null, [2]).flags).toEqual(['no-validated-draft'])
+})
+
+it('exercises all eight serialized requests offline and maps reversed evidence to the original views', async () => {
+  const copies = await prepareCopies(files.map((file) => file.toString('base64')))
+  await expect(replayMixer(copies.slice(1))).rejects.toThrow('four mixer views')
+  expect(await replayMixer(copies)).toEqual([
+    { name: 'full', order: [1,2,3,4], evidencePhotos: [2,3], publicCapacity: true, publicPower: true },
+    { name: 'front', order: [2], evidencePhotos: [2], publicCapacity: false, publicPower: false },
+    { name: 'without-markings', order: [1,2,4], evidencePhotos: [2], publicCapacity: false, publicPower: false },
+    { name: 'reversed', order: [4,3,2,1], evidencePhotos: [2,3], publicCapacity: true, publicPower: true },
+  ])
+})
+
 it('evaluates only reviewed four-photo sets with one shared cap and reports no raw content', async () => {
   const input = { reviewedForExternalAnalysis: true, images: files.map((file) => file.toString('base64')), settings }
   const send = fake()
@@ -130,5 +177,6 @@ it('evaluates only reviewed four-photo sets with one shared cap and reports no r
   })
   expect(JSON.stringify(report)).not.toMatch(/base64|Test description|Metallic/)
   const capped = await evaluateMixer({ ...input, settings: { ...settings, limitCents: 1 }, compareViews: true }, send)
+  expect(capped.status).toBe('incomplete')
   expect(capped.reports.map((r) => r.run.outcome)).toEqual(['completed', 'budget'])
 })

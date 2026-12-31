@@ -1,6 +1,7 @@
 import { json } from 'node:stream/consumers'
 import { z } from 'zod'
-import { analyze, committedCents, visionSettings, type Transport } from './openai.ts'
+import { analyze, committedCents, visionSettings, type Provider, type Transport } from './openai.ts'
+import { inspectMixer } from './mixer-rubric.ts'
 import { prepareCopies } from './photos.ts'
 import { visionRequest } from './vision.ts'
 import type { VisionRun } from '../../shared/listing.ts'
@@ -16,6 +17,12 @@ const evaluation = z.strictObject({
 export async function evaluateMixer(input: unknown, send: Transport) {
   const { settings, images, compareViews } = evaluation.parse(input)
   const copies = await prepareCopies(images)
+  return compareMixer(copies, compareViews, { settings, send })
+}
+
+/** The offline exercise injects a local replay after normalization. It never assumes consent to transmit. */
+export async function compareMixer(copies: Buffer[], compareViews: boolean, provider: Provider) {
+  if (copies.length !== 4) throw new Error('Expected four mixer views')
   const cases = [{ name: 'full', order: [1, 2, 3, 4] }]
   if (compareViews) cases.push(
     { name: 'front', order: [2] },
@@ -27,25 +34,20 @@ export async function evaluateMixer(input: unknown, send: Transport) {
   for (const { name, order } of cases) {
     const request = visionRequest(order.map((photo) => copies[photo - 1]), '')
     const start = performance.now()
-    const { run, analysis } = await analyze({ settings, send }, request, committedCents(runs), async () => true)
+    const { run, analysis } = await analyze(provider, request, committedCents(runs), async () => true)
     runs.push(run)
-    const copy = [analysis?.draft?.title, analysis?.draft?.description, analysis?.observation,
-      ...(analysis?.evidence?.map((entry) => entry.detail) ?? [])].join(' ')
-    // Only bounded metrics reach stdout. Never print raw draft text, labels, notes or error bodies.
     reports.push({
       name, order, run, latencyMs: Math.round(performance.now() - start),
-      matchesBrand: analysis?.brand.toLowerCase() === 'kitchenaid',
-      matchesCategory: /mixer/i.test(analysis?.category ?? ''),
-      assertedModel: !!analysis?.model,
-      askedForModel: !!analysis && !analysis.model && /model/i.test(analysis.question),
-      mentionsCapacity: /\b5[ -]?(?:qt|quart)/i.test(copy),
-      mentionsPower: /\b325[ -]?w/i.test(copy),
-      reportedWear: !!analysis?.draft?.defects,
-      evidencePhotos: analysis?.evidence?.map((entry) => order[entry.photo - 1]) ?? [],
+      ...inspectMixer(analysis, order),
     })
     if (!analysis) break
   }
-  return { reports, committedCents: committedCents(runs) }
+  const incomplete = reports.some(({ run }) => run.outcome !== 'completed')
+  const flagged = reports.some(({ flags }) => flags.length)
+  return {
+    reports, committedCents: committedCents(runs),
+    status: incomplete ? 'incomplete' : flagged ? 'review-flags' : 'no-flags',
+  }
 }
 
 /** The interactive application and Compose targets never construct this transport. */
@@ -68,7 +70,8 @@ if (import.meta.main) {
     const send = operatorTransport(process.env.PUTER_TARGET, () => process.env.OPENAI_API_KEY, fetch)
     const report = await evaluateMixer(await json(process.stdin), send)
     console.log(JSON.stringify(report))
-    if (report.reports.some(({ run }) => run.outcome !== 'completed')) process.exitCode = 1
+    if (report.status === 'incomplete') process.exitCode = 1
+    if (report.status === 'review-flags') process.exitCode = 2
   } catch {
     console.error('Evaluation unavailable. Check operator access, the reviewed inputs and settings.')
     process.exitCode = 1

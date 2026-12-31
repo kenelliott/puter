@@ -52,6 +52,7 @@ Follow the [image analysis plan](image-analysis.md) for the four-photo exercise,
 - [ ] Record brand, model, category, condition, visible defects, accessories, evidence and uncertainty. Ask for a label photo or seller confirmation if identification is ambiguous. Ask the seller to split unrelated items.
 - [x] Generate editable title and public description. Preserve seller changes when regenerating one field. Allow manual completion after a refusal, timeout or invalid response.
 - [x] Track usage and estimated cost per item. Cap image processing and retries. [API billing is separate from a ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform).
+- [x] Rehearse the full, front-only, missing-label and reversed photo sets offline. Check the image sequence for both requests and map citations back to the original photos.
 - [ ] Compare the four reviewed test views with partial sets in a separate operator evaluation. Check recognition, unsupported claims and actual billing before allowing routine external analysis.
 
 **Acceptance test** — A synthetic photo set with two plausible models produces a specific question. After the seller answers, the revised draft uses the confirmed model. Restarting a worker or returning a late result cannot undo that answer.
