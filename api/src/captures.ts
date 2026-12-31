@@ -15,10 +15,8 @@ const manifest = z.strictObject({
   notes: z.string().trim().max(500),
   reviewed: z.literal(true),
   openai: z.boolean().default(false),
-  webPricing: z.boolean().default(false),
   compsPricing: z.boolean().default(false),
-}).refine(({ openai, webPricing, compsPricing }) =>
-  !(webPricing && compsPricing) && (openai || (!webPricing && !compsPricing)))
+}).refine(({ openai, compsPricing }) => !compsPricing || openai)
 const revision = z.int32().positive()
 const command = z.union([
   z.strictObject({ revision, action: z.literal('save'), review: draftSchema }),
@@ -67,11 +65,11 @@ function decide(item: Capture, change: Command) {
 export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>, openai: boolean, comps: boolean) {
   registerPhotos(app, pool)
   app.post('/api/captures', async (request, reply) => {
-    const { id, photos, notes, openai: consent, webPricing, compsPricing } = manifest.parse(request.body)
-    if (consent !== openai || (compsPricing && !comps)) return reply.code(409).send({ error: 'Analysis mode changed' })
+    const { id, photos, notes, openai: consent, compsPricing } = manifest.parse(request.body)
+    if (consent !== openai || compsPricing !== comps) return reply.code(409).send({ error: 'Analysis mode changed' })
     const sku = 'CAP-' + id.toUpperCase()
     const work: Workflow = {
-      photos, notes, openai, webPricing, compsPricing, attempts: 0, costCents: 0, analysis: null,
+      photos, notes, openai, compsPricing, attempts: 0, costCents: 0, analysis: null,
       research: [], review: initialReview(), approval: null,
     }
     const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
@@ -79,9 +77,9 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     if (!created.rowCount) {
       const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
         workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3 AND
-        COALESCE(workflow->>'openai','false')=$4 AND COALESCE(workflow->>'webPricing','false')=$5
-        AND COALESCE(workflow->>'compsPricing','false')=$6`,
-      [sku, JSON.stringify(photos), notes, String(openai), String(webPricing), String(compsPricing)])
+        COALESCE(workflow->>'openai','false')=$4 AND COALESCE(workflow->>'webPricing','false')='false'
+        AND COALESCE(workflow->>'compsPricing','false')=$5`,
+      [sku, JSON.stringify(photos), notes, String(openai), String(compsPricing)])
       if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
     }
     return reply.code(created.rowCount ? 201 : 200).send({ sku })

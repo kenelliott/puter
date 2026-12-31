@@ -28,7 +28,6 @@ function pickedFiles(files: FileList | null) {
 type Props = { children: ReactNode; done: (another: boolean) => void; openai: boolean; comps: boolean }
 
 export function Capture({ children, done, openai, comps }: Props) {
-  const [compsPricing, setCompsPricing] = useState(false)
   const [files, setFiles] = useState<Selection[]>([])
   const [notes, setNotes] = useState('')
   const [checked, setChecked] = useState(false)
@@ -107,7 +106,7 @@ export function Capture({ children, done, openai, comps }: Props) {
       setRequestId(id)
       const response = await fetch('/api/captures', {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, webPricing: openai && !compsPricing, compsPricing }),
+        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, compsPricing: comps }),
       })
       if (response.status === 409) {
         setError('The analysis settings or draft changed. Reload and review the photos again.')
@@ -123,7 +122,6 @@ export function Capture({ children, done, openai, comps }: Props) {
         files.forEach(({ url }) => URL.revokeObjectURL(url))
         urls.current.clear()
         arrange([])
-        setCompsPricing(false)
         setNotes('')
         setSuccess(true)
       }
@@ -141,9 +139,9 @@ export function Capture({ children, done, openai, comps }: Props) {
         <p>Choose photos of one item. The first photo is the cover.</p>
         {openai && <Alert severity="info">
           OpenAI image analysis is on. Generating a listing sends resized photos and public notes to OpenAI.
-          Image analysis has a $0.05 estimated limit. {compsPricing
-            ? 'CompsAPI receives only product search terms for one US sold-listing lookup.'
-            : 'Up to four additional paid web searches use product details to find similar eBay sales.'} Shipping rates are simulated.
+          Image analysis has a $0.05 estimated limit. {comps
+            ? 'Pricing uses CompsAPI sales cached for seven days. A new lookup sends only product terms and uses one request.'
+            : 'Automatic pricing is off. Enter your asking price during review.'} Shipping rates are simulated.
         </Alert>}
         <div className="pickers">
           <label><Camera size={22} />Take photos
@@ -181,17 +179,11 @@ export function Capture({ children, done, openai, comps }: Props) {
                 placeholder="Missing the original box"
                 onChange={(e) => { setNotes(e.target.value); setChecked(false); setRequestId(''); setCount(0) }} />
             </label>
-            {openai && comps && <label className="tick">
-              <input type="checkbox" checked={compsPricing} disabled={busy || !!requestId} onChange={(e) => {
-                setCompsPricing(e.target.checked)
-                setChecked(false)
-              }} />
-              Use CompsAPI for pricing (1 request instead of web search)
-            </label>}
             <label className="tick">
               <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
               I checked photos and notes for faces, addresses and serial numbers.
-              {openai ? ' I agree to send them to OpenAI for analysis and search by product details for prices.' : ' These are safe to share.'}
+              {openai ? ' I agree to send them to OpenAI for analysis.' : ' These are safe to share.'}
+              {comps && ' I agree to share product search terms with CompsAPI for pricing.'}
             </label>
             {!openai && <small>Local demo · Use synthetic photos only. Sample analysis and rates are simulated.</small>}
             {busy ? <span role="status">Saving photos · {count} of {files.length}. Keep this window open.</span> :

@@ -109,7 +109,9 @@ it('shows the external analysis disclosure and submits only reviewed photos in t
   check(/agree to send them to OpenAI/)
   click('Generate listing')
   await screen.findByText(/analysis settings or draft changed/)
-  expect(lastBody()).toMatchObject({ openai: true, webPricing: true, reviewed: true, photos: [digest('first')] })
+  expect(lastBody()).toMatchObject({ openai: true, compsPricing: false, reviewed: true, photos: [digest('first')] })
+  expect(lastBody()).not.toHaveProperty('webPricing')
+  expect(screen.getByText(/Automatic pricing is off/)).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(2)
 })
 
@@ -421,7 +423,7 @@ it('saves one editable agent description separately from regenerated public copy
   } })
 })
 
-it('requires fresh consent when switching to a single CompsAPI lookup', async () => {
+it('discloses automatic CompsAPI pricing and requires consent before submitting', async () => {
   browserFiles()
   vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/listings'
     ? Response.json({ listings: [], openai: true, comps: true }) : failed(409)))
@@ -429,16 +431,28 @@ it('requires fresh consent when switching to a single CompsAPI lookup', async ()
   await screen.findByText(/No matching/)
   click('New listing')
   pick('Choose from library', 'first')
-  const selector = screen.getByLabelText(/Use CompsAPI/) as HTMLInputElement
-  expect(selector.checked).toBe(false)
-  check(/agree to send them to OpenAI/)
-  fireEvent.click(selector)
-  expect(screen.getByText(/CompsAPI receives only product search terms/)).toBeTruthy()
+  expect(screen.queryByLabelText(/Use CompsAPI/)).toBeNull()
+  expect(screen.getByText(/Pricing uses CompsAPI sales cached for seven days/)).toBeTruthy()
+  expect(screen.getByLabelText(/share product search terms with CompsAPI/)).toBeTruthy()
   expect((screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement).disabled).toBe(true)
   check(/agree to send them to OpenAI/)
   click('Generate listing')
   await screen.findByText(/analysis settings or draft changed/)
-  expect(lastBody()).toMatchObject({ openai: true, webPricing: false, compsPricing: true, reviewed: true })
+  expect(lastBody()).toMatchObject({ openai: true, compsPricing: true, reviewed: true })
+  expect(lastBody()).not.toHaveProperty('webPricing')
+})
+
+it('shows the original lookup date without counting cached sales as a new request', () => {
+  const item = details()
+  item.workflow!.marketSearch = {
+    provider: 'compsapi', status: 'complete', cached: true, fetchedAt: '2026-12-27T18:00:00Z',
+    searches: 0, costCents: null, returned: 0,
+  }
+  editor(item)
+  expect(screen.getByText(/Cached sales from 2026-12-27 · No new request/)).toBeTruthy()
+  expect(screen.getByText(/At least 3 comparable/)).toBeTruthy()
+  input('Asking price ($)', '125')
+  expect(screen.getByDisplayValue('125')).toBeTruthy()
 })
 
 const sale = {

@@ -2,13 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Pool } from 'pg'
-import { minimumWebSales, pricing, type Phase, type Workflow } from '../../shared/listing.ts'
+import { minimumLiveSales, pricing, type Phase, type Workflow } from '../../shared/listing.ts'
 import { linkedResearch } from '../../shared/review.ts'
 import { connect, target } from './database.ts'
 import { generate, identify, prepareProposal, research } from './drafting.ts'
 import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
 import { visionRequest } from './vision.ts'
-import { findSales, productTerms } from './market.ts'
+import { productTerms } from './market.ts'
 import { compsSales, devSoldLookup, type SoldLookup } from './comps.ts'
 
 type Adapters = { research: typeof research; today?: string; comps?: SoldLookup } & ({ identify: typeof identify } | { vision: Provider })
@@ -82,13 +82,12 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
   if (job.phase === 'analyzing') return identifyItem(pool, job, id, adapters)
   const analysis = work.analysis!
   if (job.phase === 'researching') {
-    if (work.openai && (work.webPricing || work.compsPricing)) {
-      const send = 'vision' in adapters ? adapters.vision.send : undefined
+    if (work.openai) {
+      // A queued draft reviewed for the retired web provider has no CompsAPI consent.
+      if (!work.compsPricing || work.webPricing) return 'generating'
       const product = productTerms(analysis)
       const today = adapters.today ?? new Date().toISOString().slice(0, 10)
-      const result = work.compsPricing
-        ? await compsSales(adapters.comps, product, today)
-        : await findSales(send, product, today)
+      const result = await compsSales(adapters.comps, product, today, pool)
       work.research = result.research
       work.marketSearch = result.marketSearch
       return 'generating'
@@ -97,11 +96,10 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
     const { brand, model, category, confidence, multiple } = analysis
     work.research = confidence === 'high' && model && !multiple
       ? linkedResearch(adapters.research({ brand, model, category })) : []
-    if (work.visionRuns?.length) work.research = work.research.filter((row) => row.url.startsWith('https://'))
     return 'generating'
   }
   const review = generate(work, analysis)
-  review.askingCents = pricing(work.research, work.marketSearch ? minimumWebSales : 1)?.median ?? null
+  review.askingCents = pricing(work.research, work.marketSearch ? minimumLiveSales : 1)?.median ?? null
   work.review = review
   return analysis.question ? 'needs-info' : 'ready'
 }

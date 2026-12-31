@@ -25,9 +25,9 @@ pnpm.cmd stack:up
 
 Reload the [dashboard](http://127.0.0.1:5173/). Choose **New listing → Choose from library** and verify that the OpenAI notice appears. Select reviewed test photos of one product, check the disclosure and choose **Generate listing**. Look under **Drafts** for the result and **Analysis usage**. The worker sends normalized images and public notes for token counting and generation. The five-cent [estimated limit](docs/image-analysis.md#processing-and-cost-controls) covers image analysis. Original photos remain in local PostgreSQL.
 
-New captures under this disclosure also use up to four separately billed OpenAI web searches for public eBay sales. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing) for the evidence rules. Open the linked listings to check the matches. The worker fills in the median when at least three sales qualify. You control the asking price and private minimum. Shipping rates and publication remain simulated.
+OpenAI handles photo analysis and drafting. With image analysis alone, enter an asking price during review. Enable CompsAPI below for automatic pricing. Shipping rates and publication remain simulated.
 
-### Try CompsAPI sold prices
+### Enable CompsAPI sold prices
 
 With the additional development switch enabled, the launcher reads the literal `COMPS_API_KEY` assignment from the same approved source as a separate worker-only secret.
 
@@ -37,7 +37,7 @@ $env:PUTER_COMPS_API = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the dashboard and select photos in **New listing**. Check **Use CompsAPI for pricing** before confirming the disclosure. This replaces the web searches for this draft with one sold lookup if the worker identifies a product. It resets for the next listing. Only public search terms go to CompsAPI. Image analysis still uses OpenAI. See [provider selection and filters](docs/listing-pipeline.md#3-market-research-and-pricing).
+Reload the dashboard, select photos in **New listing** and confirm the disclosure. CompsAPI is the only live pricing provider. The worker reuses sales for the same product search for seven days. A cache miss uses at most one request with public product terms. Review the linked listings and the median of at least three qualifying sales. If the lookup fails or the sample is too small, enter your own price. The private minimum always stays separate. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing).
 
 To return to the demo, run the following and reload the browser. Both switches default to off at stack startup. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
 

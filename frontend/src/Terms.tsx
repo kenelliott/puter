@@ -1,6 +1,6 @@
 import type { ChangeEventHandler } from 'react'
 import { ExternalLink } from 'lucide-react'
-import { minimumWebSales, pricing, proceeds, saleBreakdown, samplePostage, type Comparable, type Review, type Workflow } from '../../shared/listing'
+import { minimumLiveSales, pricing, proceeds, saleBreakdown, samplePostage, type Comparable, type Review, type Workflow } from '../../shared/listing'
 import { money } from './listings'
 import { draftSchema, linkedResearch } from '../../shared/review'
 import { Field } from './ReviewField'
@@ -33,7 +33,7 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
   const listings = linkedResearch(research)
   const comps = search?.provider === 'compsapi'
   const { sales, used, outliers } = saleBreakdown(listings)
-  const estimate = pricing(listings, search ? minimumWebSales : 1)
+  const estimate = pricing(listings, search ? minimumLiveSales : 1)
   const evidence = listings.map((row, i) => (
     <div key={i} className="evidence">
       <span>
@@ -52,11 +52,11 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
       {search?.status === 'partial' && <small>Some searches failed. Results may be incomplete.</small>}
       {comps && search.status === 'complete' && <small>
         CompsAPI · {used.length} of {search.returned} US listings used · {outliers.size} outliers excluded.
-        Used items sold in the last 90 days. Prices exclude shipping.
+        Used items sold in the 90 days before the estimate. Prices exclude shipping.
       </small>}
       {!comps && (search?.status === 'complete' || search?.status === 'partial') && <small>
         {used.length} of {sales.length} reported eBay sales matched after filtering. Prices exclude shipping.
-        Two searches must agree on the listing, date and price. Displayed prices can differ from the final sale amount.
+        Saved web research. Displayed prices can differ from the final sale amount.
       </small>}
       {estimate ? (
         <div className="estimate">
@@ -73,7 +73,7 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
       ) : <p>{!search ? 'No verified sales found for this item.' :
         search.status === 'unavailable' ? 'Price search unavailable. You can still enter a price.' :
         search.status === 'insufficient-identity' ? 'Too little product information to search for sales.' :
-        'At least ' + minimumWebSales + ' comparable sales are needed for a recommendation.'}</p>}
+        'At least ' + minimumLiveSales + ' comparable sales are needed for a recommendation.'}</p>}
       {evidence.slice(0, 4)}
       {evidence.length > 4 && <details className="more-sales">
         <summary>More sales ({evidence.length - 4})</summary>

@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import type { Pool } from 'pg'
+import { cachedPage, type SoldPage } from './comps-cache.ts'
 import type { Comparable, Workflow } from '../../shared/listing.ts'
-import { hasSpecification, incompatible, includesModel, listingUrl, type Product } from './market.ts'
+import { hasSpecification, incompatible, includesModel, listingUrl, matchesMechanism, type Product } from './market.ts'
 
 type Search = NonNullable<Workflow['marketSearch']>
 export type SoldLookup = (query: string) => Promise<Response>
@@ -50,27 +52,43 @@ function specification(product: Product) {
     .replace(/quarts?$/, 'qt').replace(/(\d)[ -]?([a-z])/, '$1 $2')
 }
 
-function comparable(value: unknown, product: Product, spec: string | undefined, today: string): Comparable | null {
-  const row = sale.safeParse(value).data
-  if (!row || excluded.test(row.title) || !includesModel(row.title, product.brand)) return null
-  const url = listingUrl(row.url)
-  const date = row.last_sold.slice(0, 10)
-  if (url !== 'https://www.ebay.com/itm/' + row.item_id || date > today ||
+async function fetchSales(lookup: SoldLookup, query: string): Promise<SoldPage> {
+  const response = await lookup(query)
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error('Sold lookup failed')
+  }
+  const { items } = page.parse(await response.json())
+  // A busy classifier may return unlabelled sales with HTTP 200. Do not cache an outage.
+  if (items.length && !items.some((item) => classified.safeParse(item).success)) throw new Error('Missing classifications')
+  const rows = items.flatMap((item) => {
+    const row = sale.safeParse(item).data
+    if (!row || excluded.test(row.title)) return []
+    const url = listingUrl(row.url)
+    if (url !== 'https://www.ebay.com/itm/' + row.item_id) return []
+    return [{ title: row.title, url, date: row.last_sold.slice(0, 10), price: row.price, shipping: row.shipping_cost ?? null }]
+  })
+  return { items: rows, returned: items.length }
+}
+
+function comparable(row: SoldPage['items'][number], product: Product, spec: string | undefined, today: string): Comparable | null {
+  const { url, date } = row
+  if (!includesModel(row.title, product.brand) || date > today ||
       Date.parse(today) - Date.parse(date) > days * 86400000 || incompatible(product.specs, row.title)) return null
   if (product.model) {
     if (!includesModel(row.title, product.model)) return null
   } else {
-    if (!includesModel(row.title, product.category)) return null
+    if (!includesModel(row.title, product.category) || !matchesMechanism(product.specs, row.title)) return null
     if (spec && !hasSpecification(row.title, spec)) return null
   }
   return {
-    source: row.title, url, price: row.price, date, shipping: row.shipping_cost ?? null,
+    source: row.title, url, price: row.price, date, shipping: row.shipping,
     kind: 'Sold', condition: 'Used', match: product.model ? 'Exact' : 'Similar',
   }
 }
 
 /** Keep only normalized sale evidence. A missing classification cannot qualify a row as a complete item. */
-export async function compsSales(lookup: SoldLookup | undefined, product: Product | null, today: string) {
+export async function compsSales(lookup: SoldLookup | undefined, product: Product | null, today: string, pool?: Pool) {
   const marketSearch: Search = {
     provider: 'compsapi', status: product ? 'unavailable' : 'insufficient-identity', searches: 0, costCents: null,
   }
@@ -78,19 +96,19 @@ export async function compsSales(lookup: SoldLookup | undefined, product: Produc
   if (!product || !lookup) return { marketSearch, research }
   const spec = specification(product)
   const query = [product.brand, product.model || product.category, product.model ? '' : spec].filter(Boolean).join(' ')
-  marketSearch.searches = 1
+  const load = () => {
+    marketSearch.searches = 1
+    return fetchSales(lookup, query)
+  }
   try {
-    const response = await lookup(query)
-    if (!response.ok) {
-      await response.body?.cancel()
-      return { marketSearch, research }
+    const result = pool ? await cachedPage(pool, query, load) : { page: await load() }
+    if ('cached' in result) {
+      marketSearch.cached = result.cached
+      marketSearch.fetchedAt = result.fetchedAt
     }
-    const { items } = page.parse(await response.json())
-    marketSearch.returned = items.length
-    // A busy classifier may return unlabelled sales with HTTP 200.
-    if (items.length && !items.some((item) => classified.safeParse(item).success)) return { marketSearch, research }
+    marketSearch.returned = result.page.returned
     const unique = new Map<string, Comparable>()
-    for (const item of items) {
+    for (const item of result.page.items) {
       const match = comparable(item, product, spec, today)
       if (match) unique.set(match.url, match)
     }

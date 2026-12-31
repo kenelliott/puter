@@ -43,6 +43,17 @@ it('only accepts exact model tokens, while preserving known shipping and integer
   expect(found.research).toMatchObject([{ match: 'Exact', source: 'Example MX-42 Mixer', shipping: 1205 }])
 })
 
+it('requires an identified mechanism on similar products without sending it as an additional query', async () => {
+  const items = ['Tilt-Head', 'Bowl Lift', ''].map((style, index) => ({
+    ...row, title: 'Example ' + style + ' 5 Qt Stand Mixer', item_id: '10000000000' + index,
+    url: 'https://www.ebay.com/itm/10000000000' + index,
+  }))
+  const lookup = vi.fn<SoldLookup>(async () => page(items))
+  const result = await compsSales(lookup, { ...product, specs: [...product.specs, 'tilt head'] }, today)
+  expect(lookup).toHaveBeenCalledExactlyOnceWith('Example Stand mixer 5 qt')
+  expect(result.research).toMatchObject([{ source: items[0].title }])
+})
+
 it('keeps fractional capacities distinct from larger sizes and ignores missing labels', async () => {
   const lookup = async () => page([{ ...row, title: 'Example 4.5-Quart Stand Mixer' },
     { ...row, title: 'Example 45qt Stand Mixer' }])

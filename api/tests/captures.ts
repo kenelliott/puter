@@ -10,6 +10,7 @@ import { readAnalysis, visionRequest } from '../src/vision.ts'
 import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
 import { processNext } from '../src/worker.ts'
+import { compsSales, type SoldLookup } from '../src/comps.ts'
 import { devProvider, visionSettings, type Transport } from '../src/openai.ts'
 import { photoPath, pricing, proceeds, publicPost, samplePostage, suggestedCopy } from '../../shared/listing.ts'
 
@@ -478,48 +479,27 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     })
   })
 
-  it('requires new consent, persists linked sales once and keeps them out of seller-only and public copy', async () => {
+  it('rejects retired pricing requests and skips both providers for legacy queued research', async () => {
     const request = reviewed(16, camera)
-    const granted = { ...request, payload: { ...request.payload, webPricing: true } }
-    expect((await app.inject({ ...granted, payload: { ...granted.payload, openai: false } })).statusCode).toBe(400)
-    expect((await enabled.inject(granted)).statusCode).toBe(201)
-    expect((await enabled.inject(granted)).statusCode).toBe(200)
-    expect((await enabled.inject(request)).statusCode).toBe(409)
-    expect((await enabled.inject(put(16, camera))).statusCode).toBe(204)
-    const items = [80,90,100,110,120,800].map((amount, i) => ({
-      title: 'KitchenAid Mixer', url: 'https://www.ebay.com/itm/10000000000' + i,
-      statusText: 'This listing sold on Tue, Oct 13 at 1:45 PM.', priceText: '$' + amount,
-      date: '2026-10-13', condition: 'Used', shipping: null, hasHiddenPrice: false, relevant: true,
-    }))
-    const send = vi.fn<Transport>(async (url, options) => {
-      if (url.endsWith('/input_tokens')) return counted()
-      if (!JSON.parse(String(options.body)).tools) return analyzed()
-      return Response.json({
-        ...responseFor({ items }), usage: { input_tokens: 9000, output_tokens: 750 },
-        output: [{ type: 'web_search_call', status: 'completed', action: { sources: items } },
-          responseFor({ items }).output[1]],
-      })
-    })
-    const adapters = { research, vision: { settings, send }, today: '2026-12-31' }
-    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
-    expect(send).toHaveBeenCalledTimes(6)
-    for (const [, init] of send.mock.calls.slice(2)) {
-      expect(init.body).not.toMatch(/No box|image_url|agentDescription|minimumCents|Confirm operation/)
-    }
-    const item = await get(16)
-    expect(item.workflow.marketSearch).toEqual({ status: 'complete', searches: 4, costCents: 6 })
-    expect(item.workflow.research).toHaveLength(6)
-    expect(item.workflow.review.askingCents).toBe(10000)
-    expect(item.workflow.review.minimumCents).toBeNull()
-    expect(JSON.stringify(item.workflow.review)).not.toContain('ebay.com')
-    const review = { ...item.workflow.review, category: 'Camera', askingCents: 5000 }
-    expect((await enabled.inject(edit(16, item.revision, 'save', { review }))).statusCode).toBe(204)
-    expect((await get(16)).workflow.research).toEqual([])
+    const old = { ...request, payload: { ...request.payload, webPricing: true } }
+    expect((await app.inject({ ...old, payload: { ...old.payload, openai: false } })).statusCode).toBe(400)
+    expect((await enabled.inject(old)).statusCode).toBe(400)
+    await uploadReviewed(16, camera)
+    const send = vi.fn<Transport>().mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+    const comps = vi.fn()
+    const adapters = { research, vision: { settings, send }, comps }
+    await processNext(pool, adapters)
+    await pool.query("UPDATE items SET workflow=jsonb_set(workflow,'{webPricing}','true') WHERE sku=$1", [sku(16)])
+    await processNext(pool, adapters)
+    await processNext(pool, adapters)
+    expect(send).toHaveBeenCalledTimes(2)
+    for (const [, init] of send.mock.calls) expect(JSON.parse(String(init.body))).not.toHaveProperty('tools')
+    expect(comps).not.toHaveBeenCalled()
+    expect(await get(16)).toMatchObject({ workflow: { research: [], review: { askingCents: null } } })
   })
-
   const configured = buildApp(pool, undefined, undefined, true, true)
   app.addHook('onClose', async () => { await configured.close() })
-  it('requires explicit CompsAPI selection and prices a reviewed capture once without web search', async () => {
+  it('requires current pricing consent and prices a reviewed capture once without web search', async () => {
     expect((await configured.inject('/api/listings')).json().comps).toBe(true)
     const request = reviewed(18, camera)
     const selected = { ...request, payload: { ...request.payload, compsPricing: true } }
@@ -543,29 +523,96 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(send).toHaveBeenCalledTimes(2)
     const item = await get(18)
     expect(item.workflow).toMatchObject({
-      compsPricing: true, webPricing: false, approval: null, review: { askingCents: 12000, minimumCents: null },
-      marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete' },
+      compsPricing: true, approval: null, review: { askingCents: 12000, minimumCents: null },
+      marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete', cached: false },
     })
     expect(item.workflow.research).toHaveLength(6)
+    expect(item.workflow).not.toHaveProperty('webPricing')
+    expect(JSON.stringify(item.workflow.review)).not.toContain('ebay.com')
+    const review = { ...item.workflow.review, category: 'Camera', askingCents: 5000 }
+    expect((await configured.inject(edit(18, item.revision, 'save', { review }))).statusCode).toBe(204)
+    expect((await get(18)).workflow.research).toEqual([])
+
+    const repeat = reviewed(19, lamp)
+    expect((await configured.inject({ ...repeat, payload: { ...repeat.payload, compsPricing: true } })).statusCode).toBe(201)
+    expect((await configured.inject(put(19, lamp))).statusCode).toBe(204)
+    send.mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(comps).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledTimes(4)
+    expect(await get(19)).toMatchObject({ workflow: {
+      review: { askingCents: 12000, minimumCents: null },
+      marketSearch: { cached: true, searches: 0, fetchedAt: item.workflow.marketSearch.fetchedAt },
+    } })
   })
 
-  it('keeps an editable draft and usage after all web searches fail, without replaying photos', async () => {
+  it('keeps an editable draft on a CompsAPI outage without retrying or using OpenAI pricing', async () => {
     const request = reviewed(17, lamp)
-    expect((await enabled.inject({ ...request, payload: { ...request.payload, webPricing: true } })).statusCode).toBe(201)
-    expect((await enabled.inject(put(17, lamp))).statusCode).toBe(204)
-    const send = vi.fn<Transport>(async () => new Response(null, { status: 500 }))
-      .mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
-    const adapters = { research, vision: { settings, send }, today: '2026-12-31' }
+    expect((await configured.inject({ ...request, payload: { ...request.payload, compsPricing: true } })).statusCode).toBe(201)
+    expect((await configured.inject(put(17, lamp))).statusCode).toBe(204)
+    const send = vi.fn<Transport>().mockResolvedValueOnce(counted()).mockResolvedValueOnce(Response.json({
+      ...responseFor({ ...mixer, brand: 'Other', evidence: [{ photo: 1, detail: 'Brand visible.' }] }),
+      usage: { input_tokens: 10000, output_tokens: 500 },
+    }))
+    const comps = vi.fn<SoldLookup>(async () => new Response(null, { status: 429 }))
+    const adapters = { research, vision: { settings, send }, comps, today: '2026-12-31' }
     for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
-    expect(send).toHaveBeenCalledTimes(6)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(comps).toHaveBeenCalledExactlyOnceWith('Other Stand mixer')
     const item = await get(17)
     expect(item).toMatchObject({
       phase: 'needs-info', workflow: { attempts: 1, research: [], review: { askingCents: null },
-        marketSearch: { status: 'unavailable', searches: 4, costCents: null } },
+        marketSearch: { status: 'unavailable', searches: 1, costCents: null } },
     })
     const review = { ...item.workflow.review, askingCents: 15000 }
     expect((await enabled.inject(edit(17, item.revision, 'save', { review }))).statusCode).toBe(204)
     expect((await get(17)).workflow.review.askingCents).toBe(15000)
+  })
+
+  it('shares concurrent lookups, filters variants and sale ages on reuse, and refreshes after seven days', async () => {
+    const base = { brand: 'TestCo', category: 'Stand Mixer', model: '', specs: ['5 qt'] }
+    const items = ['Tilt-Head', 'Bowl Lift', 'Tilt-Head'].map((type, i) => ({
+      title: 'TestCo 5qt ' + type + ' Stand Mixer', item_id: '20000000000' + i,
+      url: 'https://www.ebay.com/itm/20000000000' + i + '?tracking=ignored', condition: 'Used',
+      last_sold: (i === 2 ? '2026-10-03' : '2026-12-22') + 'T00:00:00Z', price: 150 + i,
+      ai: { kind: 'item', junk: false }, ignored: 'unrelated provider field',
+    }))
+    const lookup = vi.fn<SoldLookup>(async () => Response.json({ ok: true, source: 'ebay', site: 'US', items }))
+    const results = await Promise.all([base, { ...base, brand: 'TESTCO' }].map((product) =>
+      compsSales(lookup, product, '2026-12-31', pool)))
+    expect(lookup).toHaveBeenCalledTimes(1)
+    expect(results.map((r) => r.marketSearch.searches).sort()).toEqual([0, 1])
+    expect(results.map((r) => r.research.length)).toEqual([3, 3])
+    const target = { ...base, specs: ['5 Quart', 'tilt head'] }
+    const reuse = await compsSales(lookup, target, '2027-01-03', pool)
+    expect(reuse.marketSearch).toMatchObject({ cached: true, searches: 0, returned: 3 })
+    expect(reuse.research).toMatchObject([{ price: 15000 }])
+    expect(pricing(reuse.research, 3)).toBeNull()
+    const { rows } = await pool.query("SELECT query_key, page FROM comps_cache WHERE query_key LIKE '%testco %'")
+    expect(rows).toHaveLength(1)
+    expect(JSON.stringify(rows)).not.toMatch(/tracking|unrelated|No box|agentDescription|minimumCents/)
+    await pool.query("UPDATE comps_cache SET fetched_at=clock_timestamp()-interval '7 days' WHERE query_key=$1", [rows[0].query_key])
+    lookup.mockRejectedValueOnce(new Error('unavailable'))
+    const failed = await compsSales(lookup, base, '2027-01-07', pool)
+    expect(failed).toMatchObject({ research: [], marketSearch: { status: 'unavailable', searches: 1 } })
+    const fresh = await compsSales(lookup, base, '2027-01-07', pool)
+    expect(fresh.marketSearch).toMatchObject({ cached: false, searches: 1, status: 'complete' })
+    expect(lookup).toHaveBeenCalledTimes(3)
+    await compsSales(lookup, { ...base, model: 'ABC-11' }, '2027-01-07', pool)
+    expect(lookup).toHaveBeenCalledTimes(4)
+  })
+
+  it('caches valid empty pages without caching malformed or unclassified responses', async () => {
+    const product = { brand: 'TestCo', category: 'Camera', specs: [], model: 'XX-2' }
+    const response = (items: unknown[]) => Response.json({ ok: true, source: 'ebay', site: 'US', items })
+    const lookup = vi.fn<SoldLookup>().mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(response([{ ai: null }])).mockResolvedValueOnce(response([]))
+    for (const status of ['unavailable', 'unavailable', 'complete', 'complete']) {
+      const result = await compsSales(lookup, product, '2026-12-31', pool)
+      expect(result.marketSearch.status).toBe(status)
+      expect(result.research).toEqual([])
+    }
+    expect(lookup).toHaveBeenCalledTimes(3)
   })
 
   it('recovers expired claims without duplicate inference or overwriting a newer seller revision', async () => {

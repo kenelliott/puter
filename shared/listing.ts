@@ -43,7 +43,7 @@ export type VisionRun = {
 export type Workflow = {
   // Absent on older drafts. Only a capture reviewed for OpenAI can leave the dev stack.
   openai?: boolean
-  webPricing?: boolean
+  webPricing?: boolean // Historical evidence only. Never authorizes a lookup.
   compsPricing?: boolean
   photos: string[]
   notes: string
@@ -52,6 +52,8 @@ export type Workflow = {
   research: Comparable[]
   marketSearch?: {
     provider?: 'compsapi'
+    cached?: boolean
+    fetchedAt?: string
     returned?: number
     status: 'complete' | 'partial' | 'unavailable' | 'insufficient-identity'
     searches: number
@@ -96,7 +98,7 @@ export function matchesResearch(work: Workflow, review: Review) {
     ((work.webPricing || work.compsPricing) && !item.model))
 }
 
-export const minimumWebSales = 3
+export const minimumLiveSales = 3
 
 /** Prefer a substantial exact group. Keep a sparse exact match from crowding out comparable models. */
 export function saleBreakdown(samples: Comparable[]) {

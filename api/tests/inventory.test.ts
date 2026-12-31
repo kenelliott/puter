@@ -33,11 +33,12 @@ beforeAll(async () => {
   try {
     await blank.query('BEGIN')
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
-      '0004_captures', '0005_agent_description', '0006_automatic_research']) {
+      '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
     expect((await blank.query('SELECT sku, digest FROM item_photos')).rows).toEqual([])
+    expect((await blank.query('SELECT query_key, page, fetched_at FROM comps_cache')).rows).toEqual([])
     const legacy = {
       review: { title: 'Headphones', facts: [
         { source: 'Unknown', text: 'Battery untested.', share: false },
@@ -87,6 +88,7 @@ beforeAll(async () => {
       ('DEMO-3','Folding camp chair','pending',3000,2000),
       ('DEMO-4','Ceramic planter','sold',1200,900)`)
   await prepare(pool, 'test')
+  expect((await pool.query('SELECT query_key FROM comps_cache')).rows).toEqual([])
   await manage('seed', 'test')
   await app.ready()
 })
