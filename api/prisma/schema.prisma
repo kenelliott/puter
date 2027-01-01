@@ -95,6 +95,13 @@ model Message {
   @@map("messages")
 }
 
+model MessengerSimulation {
+  sku     String @id
+  version String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  state   Json   @default("{}")
+  @@map("messenger_simulations")
+}
+
 model SeedHistory {
   version Int @id
   @@map("seed_history")

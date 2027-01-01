@@ -5,7 +5,7 @@ This development sidebar assists one seller with Facebook Marketplace pickup lis
 ## Install and pair
 
 1. At the repository root, install the locked workspace dependencies with `pnpm install --frozen-lockfile`. Run `pnpm build:extension`. On Windows, use `pnpm.cmd` if needed.
-2. Rebuild the designated Docker development stack with `pnpm stack:up` after reviewing the [development service selection](../README.md#choose-services-for-this-checkout). Demo mode is sufficient. Startup applies migrations through `0012_facebook_category` and starts the separate suggestion worker. No paid provider is required.
+2. Rebuild the designated Docker development stack with `pnpm stack:up` after reviewing the [development service selection](../README.md#choose-services-for-this-checkout). Demo mode is sufficient. Startup applies migrations through `0013_messenger_simulator` and starts the separate suggestion worker. No paid provider is required.
 3. In an isolated development profile, open `edge://extensions`, enable developer mode and load the unpacked [extension/dist](dist/) directory. Click the Puter toolbar action in a regular tab. Reload the extension after rebuilding it.
 4. Open [Puter on loopback](http://127.0.0.1:5173/). Choose **Edge sidebar** next to Refresh. Paste the extension ID shown in the panel, select **Create pairing code**, then paste the one-time code into the panel within five minutes. Use only this dashboard origin for pairing.
 5. **Revoke access** or issuing a new code disconnects the previous installation. Sessions last up to eight hours. Pair again after a browser or API restart. Reconnect after an outage and recheck the item and thread.
@@ -51,13 +51,16 @@ Puter rechecks approval before copying or downloading. Dragging uses the most re
 
 ## Try a synthetic reply
 
+For a two-sided test without pairing Edge, open [Messages → Messenger simulator](../README.md#messenger-simulator) in Puter. It shares the reply policy and Ollama worker. Its test transcripts are separate from sidebar messages.
+
 Use a local Ollama instance with `qwen3:4b` available to Docker Desktop at `host.docker.internal:11434`. Keep the model offline. Only **Suggest reply** and **Retry** request an interpretation. A missing model, invalid response or timeout calls for manual review.
 
 Choose the item explicitly and use synthetic IDs such as `buyer-1` and `thread-1`. Keep one stable buyer ID across that buyer's threads and a distinct thread ID per conversation. Confirm the item and thread. Try “Is this still available?” and the other [synthetic cases](../docs/edge-extension-plan.md#phase-3--draft-replies-locally). Test a second buyer separately.
 
-- Puter records pasted messages in **Messages**. The panel can show two earlier messages from that thread and approval. The model receives only the current question, its source ID, approved Agent knowledge and bounded options.
+- Puter records pasted messages in **Messages**. The panel can show two earlier messages from that thread and approval. Ollama receives the current question, its source ID, approved Agent knowledge and up to four earlier buyer messages from that thread and approval. Puter limits each earlier message to 400 characters and omits flagged messages. Copied drafts do not count as sent replies.
 - For this pilot the worker recognizes explicit approved statements such as “Tested and working.” and “Dough hook included.” Manufacturer ratings alone cannot establish either fact. Unsupported questions and suspicious requests go to seller review.
 - The only enabled counter is the public asking price. No discount sequence or automatic time offers are enabled. The seller confirms price and time separately in Puter. The existing pending-pickup transaction enforces stock and slot conflicts.
+- Ollama identifies the intent and quotes any proposed price. Puter checks that amount against the current message, applies the private price limits and drafts the reply. Check the displayed USD amount when the buyer omits the dollar sign.
 - **Copy reply** checks the proposal again. Edits stay local to the panel. Nothing is sent or recorded as sent. **Take over** permanently disables suggestions for that thread. **Pause item** and **Pause all** are reversible. Revocation leaves these controls and prior records intact.
 
 ## Verification

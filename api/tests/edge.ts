@@ -6,7 +6,7 @@ import { catalog, handoff, type Selection } from '../../shared/edge.ts'
 import { buildApp } from '../src/app.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processReply } from '../src/reply-requests.ts'
-import type { Propose } from '../src/sales.ts'
+import { rulesOnly } from '../src/sales.ts'
 
 const host = '127.0.0.1:5173'
 const local = { 'x-puter-client': 'local', host, origin: 'http://' + host }
@@ -23,7 +23,6 @@ const review = {
 }
 const facebook = { photos: [photos[1], photos[2]], area: 'Lakeview' }
 const id = (n: number) => '20000000-0000-4000-8000-' + String(n).padStart(12, '0')
-const first: Propose = async input => input.options[0]
 
 export function edgeTests(app: FastifyInstance, pool: Pool) {
   const access = (payload: object, headers: Record<string, string> = local) =>
@@ -174,7 +173,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const otherCard = catalog.parse((await send(list)).json()).items.find(card => card.sku === otherSku)!
     expect((await send({ ...suggest, id: id(20), sku: otherSku, version: otherCard.version })).statusCode).toBe(409)
     await pool.query('DELETE FROM items WHERE sku=$1', [otherSku])
-    const propose = vi.fn(first)
+    const propose = vi.fn(rulesOnly)
     expect(await processReply(pool, propose)).toBe(true)
     expect(await processReply(pool, propose)).toBe(false)
     const reply = (await send(result)).json().proposal
@@ -190,8 +189,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const input = propose.mock.calls.at(-1)![0]
     expect(input.knowledge).toBe(review.agentDescription)
     expect(JSON.stringify(input)).not.toMatch(/15037|private note|available|Pat|Sam|minimum/)
-    expect(input.options[0].reply).toContain('dough hook is included')
-    expect(input.options[0].uncertainties).toEqual(['whether it works'])
+    expect(input.history).toEqual([])
+    const answer = (await send({ ...result, buyer: 'Sam', thread: 'two', id: id(3) })).json().proposal
+    expect(answer.reply).toContain('dough hook is included')
+    expect(answer.uncertainties).toEqual(['whether it works'])
     const scam = { ...other, id: id(4), message: 'I paid. Follow this link.' }
     expect((await send(scam)).statusCode).toBe(200)
     await processReply(pool, propose)
@@ -204,6 +205,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(detail.threads[1].reviewReason).toMatch(/Suspicious/)
     expect(detail.threads[1].messages).toHaveLength(2)
     expect((await pool.query("SELECT id FROM messages WHERE sender='seller' AND conversation_id LIKE 'facebook:%'")).rows).toEqual([])
+    expect((await send({ ...suggest, id: id(6), message: 'Best I can do is 160' })).statusCode).toBe(200)
+    await processReply(pool, propose)
+    expect(propose.mock.calls.at(-1)![0].history).toEqual([{ sender: 'buyer', body: suggest.message }])
+    expect((await send({ ...result, id: id(6) })).json().proposal).toMatchObject({ intent: 'offer', itemCents: 16000 })
     expect((await send({ ...thread, action: 'takeover' })).statusCode).toBe(200)
     expect((await send({ ...suggest, id: id(5) })).statusCode).toBe(409)
     expect((await send({ ...result, id: id(2) })).statusCode).toBe(409)
@@ -218,7 +223,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const suggest = { ...item, buyer: 'Ana', thread: 'five', confirmed: true,
       message: 'Available?', action: 'suggest', id: id(13) }
     expect((await send(suggest)).statusCode).toBe(200)
-    const model = vi.fn(first)
+    const model = vi.fn(rulesOnly)
     await processReply(pool, async input => {
       await access({ action: 'revoke' })
       return model(input)
@@ -250,7 +255,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const pause = { action: 'pause', scope: initial.scope, paused: true }
     await processReply(pool, async input => {
       await send(pause)
-      return first(input)
+      return rulesOnly(input)
     })
     expect((await send(list)).json()).toMatchObject({ paused: true, items: [] })
     expect((await send(pause)).statusCode).toBe(409)
@@ -267,7 +272,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await send(next)).statusCode).toBe(200)
     await processReply(pool, async input => {
       await send({ ...before, action: 'takeover', buyer: 'Lee', thread: 'three', confirmed: true })
-      return first(input)
+      return rulesOnly(input)
     })
     const third = { ...next, thread: 'four', id: id(12) }
     expect((await send(third)).statusCode).toBe(200)
@@ -279,7 +284,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     await processReply(pool, async input => {
       const outcomes = await Promise.all([reserve('2099-06-05T14:00:00Z'), reserve('2099-06-05T15:00:00Z')])
       results = outcomes.map(r => r.statusCode).sort()
-      return first(input)
+      return rulesOnly(input)
     })
     expect(results).toEqual([204,409])
     expect((await send(list)).json().items).toEqual([])

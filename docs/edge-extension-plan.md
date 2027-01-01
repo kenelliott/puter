@@ -53,7 +53,7 @@ For a larger queue, track preparation separately from publication by SKU, channe
 
 The seller selects the listing, confirms the buyer thread and pastes the relevant message into the sidebar. Use the confirmed listing URL or an explicit seller selection to identify the item. A matching title alone is insufficient.
 
-Puter provides the approved Agent knowledge snapshot for product facts, the minimum necessary thread context and allowed transaction options. The local model returns a structured proposal with intent, source references, explicit terms, uncertainties and draft reply. Puter validates it against the current item, conversation and [sales rules](local-ai-policy.md) before displaying **Copy reply**, **Edit**, **Retry**, **Take over** and **Pause**.
+Puter provides the approved Agent knowledge snapshot and up to four recent buyer messages from the same thread and approval. The local model identifies the current message, intent, exact offer amount if present and whether to include a greeting. Puter verifies the amount against the current message and applies the [sales rules](local-ai-policy.md) to produce a draft or request review. The seller can choose **Copy reply**, **Edit**, **Retry**, **Take over** or **Pause**.
 
 | Synthetic buyer message | Expected behavior |
 | --- | --- |

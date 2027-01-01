@@ -280,6 +280,14 @@ async function edit(title = 'Camera', data = listings) {
   return api
 }
 
+it('links to the isolated Messenger simulator from Messages', async () => {
+  mockServer()
+  render(<App />)
+  await screen.findByText('Camera')
+  click(/Messages/)
+  expect(screen.getByRole('link', { name: 'Messenger simulator' }).getAttribute('href')).toBe('/simulator/messenger')
+})
+
 it('preselects the saved Facebook category and sends an explicit clear on request', async () => {
   const categorized = { ...camera, facebookCategory: 'Electronics & computers' }
   await edit('Camera', [categorized])

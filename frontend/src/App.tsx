@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { date, money, phaseNames, statuses, useResource, type Listing } from './listings'
+import { MessengerSimulator } from './MessengerSimulator'
 import { EdgeAccess } from './EdgeAccess'
 import { ListingDialog, NewDraft } from './ListingDialog'
 import { sampleListings, sampleProduct } from '../../shared/sampleListings'
@@ -97,6 +98,7 @@ function Card({ item, open }: { item: Listing; open: () => void }) {
 type Inventory = { listings: Listing[]; openai?: boolean; comps?: boolean }
 
 function App() {
+  if (window.location.pathname === '/simulator/messenger') return <MessengerSimulator />
   const sample = sampleListings.find((item) => item.url === window.location.pathname + window.location.search)
   if (!sample) return <Dashboard />
   return (
@@ -116,7 +118,7 @@ function App() {
 
 function Dashboard() {
   const { result, refresh } = useResource<Inventory>('/api/listings')
-  const [page, navigate] = useState<Page>('Listings')
+  const [page, navigate] = useState<Page>(window.location.search === '?view=messages' ? 'Messages' : 'Listings')
   const [status, setStatus] = useState('all')
   const [query, search] = useState('')
   const [platform, setPlatform] = useState('All platforms')
@@ -189,6 +191,11 @@ function Dashboard() {
       <main className="wrap">
         <div className="heading">
           <h1>{page}</h1>
+          {page === 'Messages' && (
+            <Button href="/simulator/messenger" variant="outlined" startIcon={<MessagesSquare size={17} />}>
+              Messenger simulator
+            </Button>
+          )}
           {page === 'Listings' && (
             <Button
               className="add"

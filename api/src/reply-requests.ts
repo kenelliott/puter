@@ -7,6 +7,13 @@ import { evaluate, model, policy, type Propose } from './sales.ts'
 type ConversationCommand = Extract<EdgeCommand, { thread: string }>
 const conflict = { error: 'Reconfirm the current buyer and thread in Puter' }
 
+// Both the panel and inference use buyer messages from this exact thread and approval.
+// Retries share a message ID, and copying a draft never establishes a seller turn.
+const priorMessages = `FROM messages prior
+  WHERE prior.conversation_id=c.id AND prior.sender='buyer' AND prior.sent_at<m.sent_at
+    AND EXISTS (SELECT 1 FROM reply_requests past WHERE past.message_id=prior.id AND past.revision=r.revision)
+  ORDER BY prior.sent_at DESC`
+
 /** Called with access and inventory locked. Only pasted buyer messages enter the inbox. */
 export async function conversationCommand(db: PoolClient, command: ConversationCommand) {
   const { sku, revision, version, scope, buyer } = command
@@ -14,10 +21,7 @@ export async function conversationCommand(db: PoolClient, command: ConversationC
   const thread = 'facebook:' + command.thread
   if (command.action === 'result') {
     const { rows: [current] } = await db.query<z.infer<typeof result>>(`SELECT r.proposal, ARRAY(
-        SELECT jsonb_build_object('id',prior.id,'body',prior.body) FROM messages prior
-        WHERE prior.conversation_id=c.id AND prior.sender='buyer' AND prior.sent_at<m.sent_at
-          AND EXISTS (SELECT 1 FROM reply_requests past WHERE past.message_id=prior.id AND past.revision=r.revision)
-        ORDER BY prior.sent_at DESC LIMIT 2
+        SELECT jsonb_build_object('id',prior.id,'body',prior.body) ${priorMessages} LIMIT 2
       ) AS history FROM reply_requests r
       JOIN messages m ON m.id=r.message_id JOIN conversations c ON c.id=m.conversation_id
       WHERE c.id=$1 AND c.buyer=$2 AND c.item_sku=$7 AND NOT c.taken_over AND c.latest_request=r.id
@@ -77,6 +81,9 @@ export async function processReply(pool: Pool, propose: Propose) {
   const { id } = claim
   const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,
     i.workflow #>> '{approval,agentDescription}' AS knowledge,
+    ARRAY(SELECT jsonb_build_object('sender', 'buyer', 'body', earlier.body)
+      FROM (SELECT prior.body, prior.sent_at ${priorMessages} LIMIT 4) earlier
+      ORDER BY earlier.sent_at) AS history,
     i.workflow #>> '{approval,facebook,area}' AS area,i.asking_cents AS ask,i.minimum_cents AS minimum,
     (SELECT count(DISTINCT old.message_id)::integer FROM reply_requests old
       JOIN messages prior ON prior.id=old.message_id JOIN conversations other ON other.id=prior.conversation_id

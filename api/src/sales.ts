@@ -1,38 +1,12 @@
-import { readFileSync } from 'node:fs'
-import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
-import { decision, type Decision } from '../../shared/edge.ts'
+import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
+import type { Decision } from '../../shared/edge.ts'
+import { interpretation, type Interpretation, type Propose, type Turn } from './intent.ts'
 
-export const model = 'qwen3:4b'
-export const policy = 'facebook-pickup-v1'
+export { localAssistant, model, rulesOnly, type Propose } from './intent.ts'
+export const policy = 'facebook-pickup-v2'
 type Context = {
   source: string; message: string; knowledge: string; area: string
-  ask: number; minimum: number; counters: number
-}
-type Input = Pick<Context, 'source' | 'message' | 'knowledge'> & { options: Decision[] }
-export type Propose = (input: Input) => Promise<unknown>
-
-export function localAssistant(mode: string, send: typeof fetch): Propose {
-  if (mode !== 'dev') throw new Error('Development only')
-  const instructions = readFileSync('sales-assistant.md', 'utf8')
-  return async input => {
-    const response = await send('http://host.docker.internal:11434/api/chat', {
-      method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(25000),
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model, stream: false, think: false, options: { temperature: 0, num_predict: 512, num_ctx: 8192 },
-        format: z.toJSONSchema(decision),
-        messages: [
-          { role: 'system', content: instructions + '\nChoose the most appropriate permitted proposal from options verbatim. Return only that JSON object.' },
-          { role: 'user', content: JSON.stringify(input) },
-        ],
-      }),
-    })
-    if (!response.ok) throw new Error('Offline')
-    const envelope = z.object({ done: z.literal(true), message: z.object({ content: z.string().max(3000) }) })
-      .parse(await response.json())
-    return JSON.parse(envelope.message.content)
-  }
+  ask: number; minimum: number; counters: number; history?: Turn[]
 }
 
 function review(source: string, reason: string): Decision {
@@ -42,16 +16,16 @@ function review(source: string, reason: string): Decision {
 
 // Only quote small, explicit seller statements. Ratings, appearance, questions and conflicting
 // evidence cannot establish testing or included parts. No free-form model text leaves this module.
-function product(knowledge: string, question: string) {
+function product(knowledge: string, intent: Interpretation['intent']) {
   const facts = knowledge.toLowerCase().split(/[.\n]+/).map(s => s.trim())
   const answers: string[] = []
   const missing: string[] = []
-  if (/work/.test(question)) {
+  if (intent === 'working' || intent === 'working_and_hook') {
     if (facts.includes('tested and working') && !/untested|not tested|not working|doesn.t work|broken|unverified/.test(knowledge.toLowerCase())) {
       answers.push('It was tested and working.')
     } else missing.push('whether it works')
   }
-  if (/hook/.test(question)) {
+  if (intent === 'hook' || intent === 'working_and_hook') {
     if (facts.includes('dough hook included') && !/missing|not included|without|no dough hook|unverified/i.test(knowledge)) {
       answers.push('The dough hook is included.')
     } else missing.push('whether the dough hook is included')
@@ -60,48 +34,64 @@ function product(knowledge: string, question: string) {
   return { reply: answers.join(' '), uncertainties: missing }
 }
 
-/** The buyer supplies evidence, never permissions. Unrecognized or mixed terms require review. */
-function permitted(ctx: Context): Decision {
-  const { source, message, minimum, ask, area } = ctx
-  const question = message.toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim()
-  const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
-  if (/https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/.test(question)) {
-    return review(source, 'Suspicious request or payment claim')
+const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
+
+function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Decision): Decision {
+  const { source, ask, minimum } = ctx
+  const quote = offerEvidence(ctx.message)
+  if (!quote || quote.amount !== reading.amount || !supportsPrice(quote, history)) {
+    return review(source, 'Puter couldn’t verify a single USD offer in this message. Check the amount and terms.')
   }
-  if (/^(?:hi[,! ]+)?(?:is (?:it|this)(?: still)? )?available[?!.]*$/.test(question)) {
-    return { ...base, intent: 'availability', reply: 'Yes, it’s available. When would you like to pick it up?' }
-  }
-  if (/^(?:does it work[?.!]* ?)?is (?:the )?dough hook included[?.!]*$|^does it work[?.!]*$/.test(question)) {
-    return { ...base, intent: 'product', ...product(ctx.knowledge, question) }
-  }
-  if (/^where (?:do i pick (?:it|this) up|is pickup|are you located)[?.!]*$/.test(question)) {
-    return area ? { ...base, intent: 'pickup', fulfillment: 'pickup', reply: 'Pickup is in the ' + area + ' area.' }
-      : review(source, 'Confirm a general pickup area')
-  }
-  if (/^what'?s your lowest[?.!]*$/.test(question)) {
-    return { ...base, intent: 'offer', reply: 'I’m asking $' + (ask / 100).toFixed(2) + '.' }
-  }
-  const offer = /^(?:would you take |can you do |i offer )?\$(\d{1,8})(?:\.(\d{2}))?[?.!]*( i can pick up (?:this afternoon|today|tomorrow)[.!]?)?$/.exec(question)
-  if (!offer) return review(source, 'Check the buyer’s question and terms')
-  const amount = Number(offer[1]) * 100 + Number(offer[2] ?? 0)
-  if (!amount || amount > ask) return review(source, 'Check the offer amount')
-  // No discount schedule is authorized. Quote only the public ask, at most twice across threads.
-  if (amount < minimum && ctx.counters >= (minimum === ask ? 1 : 2)) return review(source, 'Review repeated offers')
-  const price = amount < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' : ''
-  return { ...base, intent: 'offer', itemCents: amount, currency: 'USD', fulfillment: offer[3] ? 'pickup' : null,
-    uncertainties: [offer[3] ? offer[3].trim() : 'Pickup time missing'],
+  const { cents, pickup } = quote
+  if (!cents || cents > ask) return review(source, 'Check the offer amount')
+  // No model can choose a discount, change the counter limit or promise a time.
+  if (cents < minimum && ctx.counters >= (minimum === ask ? 1 : 2)) return review(source, 'Review repeated offers')
+  const price = cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' : ''
+  return { ...base, intent: 'offer', itemCents: cents, currency: 'USD', fulfillment: pickup ? 'pickup' : null,
+    uncertainties: [pickup ?? 'Pickup time missing'],
     reply: price + 'What specific date and time could you pick it up? I’ll check availability.' }
+}
+
+/** Construct the only allowed reply from verified facts and terms. Never accept generated prose. */
+function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Decision {
+  const { source, message, area, knowledge, ask } = ctx
+  const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
+  if (reading.intent === 'review') {
+    return review(source, 'Puter couldn’t identify a supported question or offer. Review the message and reply manually.')
+  }
+  if (reading.intent === 'offer') return offer(ctx, reading, history, base)
+  // A misclassification must not silently discard a price, time or delivery condition.
+  if (reading.amount !== null || /[\d$€£]/.test(message) || extraTerms.test(message)) {
+    return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
+  }
+  switch (reading.intent) {
+    case 'availability':
+      return { ...base, intent: 'availability', reply: 'Yes, it’s available. When would you like to pick it up?' }
+    case 'working':
+    case 'hook':
+    case 'working_and_hook':
+      return { ...base, intent: 'product', ...product(knowledge, reading.intent) }
+    case 'pickup_area':
+      return area ? { ...base, intent: 'pickup', fulfillment: 'pickup', reply: 'Pickup is in the ' + area + ' area.' }
+        : review(source, 'Confirm a general pickup area')
+    case 'asking_price':
+      return { ...base, intent: 'offer', reply: 'I’m asking $' + (ask / 100).toFixed(2) + '.' }
+  }
 }
 
 export async function evaluate(ctx: Context, propose: Propose) {
   const { source, message, knowledge } = ctx
-  const allowed = permitted(ctx)
-  if (allowed.action === 'review') return { outcome: 'review', proposal: allowed }
-  const fallback = review(source, 'Seller review needed')
-  const options = [allowed, { ...allowed, reply: 'Hi! ' + allowed.reply }, fallback]
+  if (suspicious.test(message)) {
+    return { outcome: 'review', proposal: review(source, 'Suspicious request or payment claim') }
+  }
+  // Project allowed fields explicitly so private pricing, buyer IDs and database metadata stay local.
+  const history = (ctx.history ?? []).slice(-4).filter(turn => !suspicious.test(turn.body))
+    .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
   try {
-    const proposal = decision.parse(await propose({ source, message, knowledge, options }))
-    if (!options.some(option => isDeepStrictEqual(option, proposal))) throw new Error('Unverified proposal')
+    const reading = interpretation.parse(await propose({ source, message, knowledge, history }))
+    if (reading.source !== source) throw new Error('Unverified message')
+    const proposal = permitted(ctx, reading, history)
+    if (proposal.reply && reading.greet) proposal.reply = 'Hi! ' + proposal.reply
     const counter = proposal.itemCents !== null && proposal.itemCents < ctx.minimum
     return { outcome: counter ? 'counter' : proposal.action, proposal }
   } catch {
