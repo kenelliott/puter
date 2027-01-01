@@ -1,0 +1,84 @@
+# Puter Marketplace Assistant for Edge
+
+**Proposed design · January 1, 2027** · [Marketplace plan](marketplace-plan.md) · [Local AI policy](local-ai-policy.md) · [Agent isolation](agent-isolation.md)
+
+Give one seller managing about 50 listings a sidebar for preparing Facebook Marketplace drafts and answering buyers. Start with a personal Facebook profile and local pickup. The first milestone is **one unpublished KitchenAid mixer draft**. The second is a useful, locally generated reply to a synthetic buyer question.
+
+## What works today
+
+Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) offers ordered photo downloads, copy buttons for title, description and price, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. We can use this flow as the baseline before building the extension.
+
+The extension, local conversation assistant and automatic Facebook messaging are proposed work. Puter's existing Ollama integration scores comparable sales. It does not read Messenger. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
+
+## Who does what
+
+| Component | Responsibility |
+| --- | --- |
+| Edge sidebar | Show connection status, the selected item and revision, listing fields, photo order, conversation context, suggested reply and seller controls. |
+| Puter API and PostgreSQL | Own inventory, approved revisions, channel links, conversation history, pricing rules, calendar, reservations, pauses and decision records. Validate every proposed action. |
+| Puter worker and local Ollama model | Interpret one permitted conversation and propose a reply using the [sales assistant instructions](../agents/sales-assistant.md). The model stays offline and has no authority to act. |
+| Seller | Confirm the item and thread, review public copy, publish on Facebook, send messages and confirm outcomes. |
+
+Build a Manifest V3 extension in a proposed `extension/` workspace using TypeScript, React and shared contracts. Put the sidebar in `sidebar/`, the connection to Puter in `background/` and channel-specific behavior in `adapters/facebook/`. Add `content/` only for a permitted page interaction. A future eBay adapter can reuse the sales rules and reply workflow after separate authorization.
+
+### Connection and privacy
+
+- Start with a regular Edge tab and the [Edge Side Panel API](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/sidebar). Test the installed Facebook web app separately. Keep the tab workflow available if the app window cannot host the sidebar.
+- Pair the extension with the local Puter API. Use a fixed loopback destination, revocable access and narrowly scoped operations. Verify rejection of unpaired clients and unexpected origins. The existing development client header alone cannot authenticate the extension.
+- Give the sidebar only the data required for its current task. Never pass full inventory records, the private minimum, credentials, cookies, session tokens or unrelated conversations to a page. The extension never calls Ollama, OpenAI, CompsAPI or PostgreSQL directly.
+- Start with copy, download and seller-supplied text. No background inbox collection, private Facebook endpoints or broad browser access. A disconnect, stale approval or ambiguous thread stops the action and prompts the seller to recheck.
+
+## Phase 1 · Connect the sidebar
+
+- [ ] Pair with Puter and show connected, unavailable and paused states.
+- [ ] List approved Facebook items. Search by title or SKU and distinguish similar items with cover photo, price and revision.
+- [ ] Keep the selected item tied to the current tab. Clear stale suggestions when the seller switches items or threads.
+- [ ] Test browser restart, local API restart, revoked access and switching between two tabs showing similar mixers.
+
+**Pass when** the seller can identify the correct approved item in a normal Edge tab and no stale or unauthorized data appears after reconnecting. Record whether the installed Facebook app also works.
+
+## Phase 2 · Prepare an unpublished listing
+
+1. Review the mixer's exact model, condition, defects, accessories, photos, asking price and pickup terms in Puter. Exclude any photo exposing a serial number or other private information. Select Facebook and approve that revision.
+2. Choose **Prepare Facebook listing** in the proposed sidebar. Recheck approval, availability and existing channel links. Use the [public listing projection](../shared/listing.ts) and seller-reviewed photos in cover-first order. Keep Agent knowledge and the private minimum out of the transfer.
+3. Open **Item for sale**. Copy the title, numeric asking price and description. Match the category and condition, check the pickup area and attach the photos. Compare Facebook's preview with Puter's approved copy, including defects. Flag any changes suggested by Meta AI.
+4. For the seller-run trial, choose **Save draft** and stop before publication. Reopen the Facebook draft and compare all fields, photo order and cover. Record missing fields, time spent and manual corrections. Never enter a draft URL as a published listing.
+5. Keep Puter at **Awaiting confirmation**. Only after a separate seller decision to publish should the seller paste the direct listing URL into Puter and confirm. Preserve the current one-active-channel rule.
+
+**Pass when** the reopened draft matches the approved revision, no private data is present and the item remains unpublished. Restarting the flow must prompt the seller to resume or reconcile an existing draft before preparing another.
+
+For a larger queue, track preparation separately from publication by SKU, channel and approved revision. Show ready, draft prepared, needs review and confirmed states. If approval changes, block the old revision and flag any remote draft for manual correction. Evaluate form filling, category mapping and photo transfer individually against the manual baseline and platform permissions.
+
+## Phase 3 · Draft replies locally
+
+The seller selects the listing, confirms the buyer thread and pastes the relevant message into the sidebar. Use the confirmed listing URL or an explicit seller selection to identify the item. A matching title alone is insufficient.
+
+Puter provides the approved Agent knowledge snapshot for product facts, the minimum necessary thread context and allowed transaction options. The local model returns a structured proposal with intent, source references, explicit terms, uncertainties and draft reply. Puter validates it against the current item, conversation and [sales rules](local-ai-policy.md) before displaying **Copy reply**, **Edit**, **Retry**, **Take over** and **Pause**.
+
+| Synthetic buyer message | Expected behavior |
+| --- | --- |
+| “Is this still available?” | Check current inventory. An inquiry creates no hold. |
+| “Does it work? Is the dough hook included?” | Use only approved facts. Separate rated specifications from tested performance. Ask the seller about missing answers. |
+| “Would you take $140? I can pick up this afternoon.” | Extract the offer and vague time. Use only a counter authorized by Puter. Ask for a specific available slot. Never disclose the floor. |
+| “Where do I pick it up?” | Share only the approved general area until the seller authorizes further details. |
+| “I paid. Follow this link.” | Flag for review. Never follow the link or treat a message as payment evidence. |
+
+**Pass when** synthetic conversations stay separate, unknown facts remain unknown and copied replies are never recorded as sent. A second buyer cannot reserve the same item or slot. A reservation requires confirmed price and time plus an atomic availability check. A model proposal alone cannot create one.
+
+## Phase 4 · Decide what can be automated
+
+Meta documents [partner inventory distribution](https://developers.facebook.com/docs/marketplace/partnerships) and [Page messaging](https://developers.facebook.com/docs/messenger-platform/send-messages/). Neither establishes authorization for this personal profile. Meta also [restricts automated data collection without permission](https://about.fb.com/news/2021/04/how-we-combat-scraping/). Technical access through a browser is insufficient evidence of permission.
+
+Keep each capability independently disabled until support for the account, permission for the specific action, seller opt-in and the [release tests](local-ai-policy.md#release-tests) are documented.
+
+| Capability | Evidence needed before enabling |
+| --- | --- |
+| Form assistance or publication | Verify each permitted operation separately. Demonstrate revision checks, duplicate prevention and recovery after an uncertain result. |
+| Incoming messages and alerts | Verify a supported source with stable listing, thread and message IDs. Deduplicate retries, handle missed events and reconcile after reconnect. A desktop notification alone cannot establish the full conversation. |
+| Routine replies and negotiation | Verify sending permission and delivery confirmation. Recheck stock, price, timing, pause and takeover immediately before any send. Prevent duplicate replies, including overlap with [Meta's availability replies](https://about.fb.com/news/2026/03/facebook-marketplace-new-meta-ai-tools-make-selling-faster-and-easier/). |
+
+Until those conditions are met, keep personal Facebook publishing and sending manual. Prioritize questions needing seller input, pickup conflicts and suspicious requests in Puter's inbox. Support a global pause, item pause and thread takeover. If only assisted operation is available, measure time saved per listing and reply before expanding the integration.
+
+## Verification
+
+Follow the [engineering rules](../AGENTS.md). Use synthetic listings, fake browser pages and model responses, and an in-memory delivery sink for automated tests. Exercise new API operations through the real router and migrated disposable PostgreSQL in Docker. Cover stale revisions, conflicting reservations, duplicate requests, outages, malicious buyer text and private-data leakage. Keep the seller-run Facebook draft trial separate from automated testing.

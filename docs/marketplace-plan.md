@@ -44,6 +44,8 @@ Use the [photo-to-listing implementation checklist](listing-pipeline.md) to trac
 
 ### Facebook Marketplace
 
+The [Edge extension plan](edge-extension-plan.md) covers the proposed listing sidebar, an unpublished mixer draft trial, local reply suggestions and the permissions needed for further automation.
+
 Meta documents [partner inventory distribution](https://developers.facebook.com/docs/marketplace/partnerships) and [Page conversations](https://developers.facebook.com/docs/graph-api/reference/page/conversations). Neither establishes access to this personal profile's listings or Messenger threads. Meta also offers its own [Seller app](https://about.fb.com/news/2026/07/introducing-seller-app-facebook-marketplace/), which does not establish third-party access.
 
 Provide ordered photos, per-field copy buttons, an open-Marketplace action, and a place to save the listing link. Paste a buyer message or record the confirmed terms, review a suggested reply, then send it in Messenger. Confirm pending, sold or removed on Facebook as a separate task. **The app cannot alert on an unseen Facebook message.** Keep native notifications on and avoid two auto-responders. Only replace a manual step when an authorized integration supports that specific action.

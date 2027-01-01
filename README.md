@@ -175,4 +175,6 @@ For `PUT /api/listings/:sku`, send all of `revision`, `title`, `description`, `a
 
 ## Project guidance
 
+The [Edge extension plan](docs/edge-extension-plan.md) describes the proposed Facebook Marketplace sidebar, the first unpublished listing trial and local AI reply assistance.
+
 See the [marketplace plan](docs/marketplace-plan.md), [engineering rules](AGENTS.md), [agent isolation](docs/agent-isolation.md), [listing drafter](agents/listing-drafter.md) and [sales assistant](agents/sales-assistant.md).
