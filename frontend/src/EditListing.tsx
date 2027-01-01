@@ -3,6 +3,7 @@ import {
   Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, TextField,
 } from '@mui/material'
+import { FacebookCategoryField } from './FacebookCategory'
 import { ConditionField } from './Condition'
 import { money, statuses, type Channel, type Details, type Status } from './listings'
 
@@ -91,6 +92,7 @@ export function EditListing({ item, focusLink, cancel, reload }: Props) {
           title: form.get('title'),
           description: form.get('description'),
           condition: form.get('condition') || undefined,
+          facebookCategory: form.get('facebookCategory') || (item.facebookCategory ? '' : undefined),
           askingCents,
           status,
           facebookUrl: String(form.get('facebookUrl')).trim() || null,
@@ -123,6 +125,7 @@ export function EditListing({ item, focusLink, cancel, reload }: Props) {
           <small>{item.sku} · Changes stay in Puter. Update each marketplace separately.</small>
           <TextField required name="title" label="Title" defaultValue={item.title}
             slotProps={{ htmlInput: { maxLength: 150 } }} />
+          <FacebookCategoryField current={item.facebookCategory} />
           <ConditionField current={item.condition} />
           <TextField multiline minRows={3} maxRows={6} name="description" label="Description"
             defaultValue={item.description} slotProps={{ htmlInput: { maxLength: 5000 } }} />

@@ -26,7 +26,7 @@ const lamp = fixture('lamp')
 const second = fixture('table')
 // Synthetic response for a stand mixer. It is never selected based on uploaded content.
 const mixer = {
-  brand: 'KitchenAid', category: 'Stand mixer', model: '', confidence: 'low', multiple: false,
+  brand: 'KitchenAid', category: 'Stand mixer', facebookCategory: 'Appliances', model: '', confidence: 'low', multiple: false,
   observation: 'Metallic finish and metal bowl.', accessories: 'Bowl shown.',
   question: 'Can you confirm the model number from the label?',
   evidence: [{ photo: 2, detail: 'Brand on front trim.' }, { photo: 3, detail: '5 QT and 325 W markings.' }],
@@ -142,7 +142,11 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   })
 
   it('resumes three isolated captures, survives duplicate deliveries and serves only the normalized copy', async () => {
-    const starts = await Promise.all([app.inject(post(1,[camera,second])), app.inject(post(1,[camera,second]))])
+    const start = (facebookCategory: string) => app.inject({ ...post(1, [camera, second]),
+      payload: { ...capture(1, [camera, second]), facebookCategory } })
+    expect((await start('Unknown')).statusCode).toBe(400)
+    const starts = await Promise.all([start('Antiques & Collectibles'), start('Antiques & Collectibles')])
+    expect((await start('Tools')).statusCode).toBe(409)
     expect(starts.map((r) => r.statusCode).sort()).toEqual([200,201])
     expect(starts[0].json()).toEqual({ sku: sku(1) })
     expect((await app.inject(post(1,[lamp]))).statusCode).toBe(409)
@@ -174,6 +178,9 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       expect(item.revision).toBe(4)
     }
     expect((await get(1)).workflow.analysis.question).toContain('X-T30 II')
+    expect(await get(1)).toMatchObject({ facebookCategory: 'Antiques & Collectibles', workflow: {
+      analysis: { facebookCategory: 'Electronics & computers' }, review: { facebookCategory: 'Antiques & Collectibles' },
+    } })
     expect((await get(1)).description).toBe('This Fujifilm camera has a silver top and a textured black body.\nNo box 1')
     const sample = await get(2)
     expect(sample.description).toBe('I’m selling a pair of Sony WH-1000XM5 headphones in black. ' +
@@ -209,6 +216,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(() => readAnalysis({ ...valid, output: [...valid.output, ...valid.output] }, 4)).toThrow()
     for (const patch of [
       { draft: { ...mixer.draft, condition: 'Excellent' } },
+      { facebookCategory: 'Small kitchen appliances' },
       { question: '' }, { model: 'Guess' }, { askingCents: 15000 }, { multiple: true, model: 'Guess' },
       { model: 'Example', confidence: 'high', evidence: [] },
       { evidence: [{ photo: 0, detail: 'Invalid' }] }, { draft: { ...mixer.draft, status: 'approved' } },
@@ -231,6 +239,10 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(requests).toHaveLength(1)
     expect(requests[0].instructions).toContain('like a seller talking to one buyer')
     expect(requests[0].instructions).toContain('Never invent a personal story')
+    expect(requests[0].text.format.schema).toMatchObject({
+      required: expect.arrayContaining(['facebookCategory']),
+      properties: { facebookCategory: { enum: expect.arrayContaining(['', 'Appliances', 'Furniture']) } },
+    })
     const content = requests[0].input[0].content
     expect(content[0]).toEqual({ type: 'input_text', text: 'No box 8' })
     expect(content).toHaveLength(5)
@@ -245,10 +257,13 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect(item).toMatchObject({
       phase: 'needs-info', status: 'draft',
       workflow: { approval: null, research: [], analysis: mixer, review: {
-        ...mixer.draft, description: mixer.draft.description + '\nNo box 8', askingCents: null, model: '',
+        ...mixer.draft, category: 'Stand mixer', facebookCategory: 'Appliances',
+        description: mixer.draft.description + '\nNo box 8', askingCents: null, model: '',
       } },
     })
+    expect(item.facebookCategory).toBe('Appliances')
     const postCopy = publicPost(item.workflow.review, 'eBay')
+    expect(postCopy.category).toBe('Stand mixer')
     expect(postCopy.description).toBe(mixer.draft.description + '\nNo box 8\n\n' + mixer.draft.defects)
     expect(JSON.stringify(postCopy)).not.toContain(mixer.draft.agentDescription)
   })
@@ -256,6 +271,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   it('keeps analysis, pricing evidence and buyer-safe knowledge separate from publication', async () => {
     const { workflow } = await get(2)
     expect(workflow.review.condition).toBe('Used - Good')
+    expect(workflow.review.facebookCategory).toBe('Electronics & computers')
     const samples = workflow.research
     expect(samples.map((row: { url: string }) => row.url)).toEqual(
       [1, 2, 3, 4].map((id) => '/?sample-listing=xm5-' + id))
@@ -291,6 +307,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
 
   it('saves the answer and rejects stale or alternate writes, including after worker restart', async () => {
     const { workflow } = await get(1)
+    expect(workflow.review.facebookCategory).toBe('Antiques & Collectibles')
     const review = { ...workflow.review, model: 'X-T30 II', agentDescription: 'Includes a strap.\nNo charger.' }
     Object.assign(review, suggestedCopy(workflow.analysis, review, workflow.notes))
     expect((await app.inject({ method: 'PUT', url: '/api/items/' + sku(1), headers, payload: { revision: 4, title: 'x' } })).statusCode).toBe(409)
@@ -319,6 +336,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     for (const invalid of [
       { minimumCents: 18001 }, { askingCents: null }, { minimumCents: null }, { condition: '' }, { condition: 'Good' }, { model: '' },
       { markets: [] }, { markets: ['Facebook'] }, { title: 'x'.repeat(81) }, { category: '' }, { description: '' },
+      { facebookCategory: '' }, { facebookCategory: 'Electronics' }, { facebookCategory: undefined },
       { parcel: workflow.review.parcel }, { fulfillment: 'shipping' }, { markets: ['other'] },
       { fees: 0 }, { fees: null }, { fees: 0, fulfillment: 'shipping', markets: ['eBay'] },
       { agentDescription: ['invalid'] }, { agentDescription: 'a'.repeat(12001) }, { facts: [] },
@@ -414,7 +432,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     await drain()
     const item = await get(6)
     expect(item.workflow.analysis.multiple).toBe(true)
-    const review = { ...item.workflow.review, title: 'Mixed', description: 'Mixed', category: 'Test',
+    const review = { ...item.workflow.review, title: 'Mixed', description: 'Mixed', category: 'Test', facebookCategory: 'Miscellaneous',
       model: 'Test', condition: 'Used - Good', markets: ['Facebook'], askingCents: 100, minimumCents: 100 }
     expect((await app.inject(edit(6,item.revision,'approve',{review}))).statusCode).toBe(400)
   })
@@ -472,7 +490,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   it('reanalyzes a reviewed draft once per revision, preserves edits and never falls back to demo', async () => {
     const send = vi.fn<Transport>(async url => url.endsWith('/input_tokens') ? counted() : analyzed())
     const { workflow } = await startLookup(127, send)
-    const review = { ...workflow.review, title: 'Edited mixer', agentDescription: 'My test note',
+    const review = { ...workflow.review, title: 'Edited mixer', facebookCategory: 'Household', agentDescription: 'My test note',
       askingCents: 4300, minimumCents: 4200, condition: 'Used - Fair', markets: ['Facebook'] }
     const fields = { review, reviewed: true, labelPhoto: 1 }
     const request = edit(127, 4, 'reanalyze', fields)

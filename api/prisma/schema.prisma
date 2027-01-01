@@ -40,6 +40,7 @@ model Item {
   minimumCents Int?     @map("minimum_cents")
   photo        String?
   condition    String?
+  facebookCategory String? @map("facebook_category")
   channels     String[] @default([])
   facebookUrl  String?  @map("facebook_url")
   ebayUrl      String?  @map("ebay_url")

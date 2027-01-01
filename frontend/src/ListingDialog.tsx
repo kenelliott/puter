@@ -13,6 +13,7 @@ import {
 } from '@mui/material'
 import { ExternalLink, Link2, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { date, money, phaseNames, processing, useResource, type Channel, type Details } from './listings'
+import { FacebookCategoryField } from './FacebookCategory'
 import { ConditionField } from './Condition'
 import { conditionChoice, defaultListingCondition } from '../../shared/review'
 import { EditListing } from './EditListing'
@@ -217,6 +218,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
               <span>
                 {item.sku} · {conditionChoice(item.condition) || item.condition || 'Condition not set'}
               </span>
+              {item.facebookCategory && <span>{item.facebookCategory}</span>}
               <span>
                 {item.channels.join(' & ') || 'Unpublished'} · Created {date(item.createdAt, true)} CT
               </span>
@@ -242,6 +244,7 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
   saved: (another: boolean) => void; openai: boolean; comps: boolean
 }) {
   const [state, setState] = useState('')
+  const [facebookCategory, setFacebookCategory] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -262,6 +265,7 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
           title: form.get('title'),
           description: form.get('description'),
           condition: form.get('condition') || undefined,
+          facebookCategory: facebookCategory || undefined,
           askingCents,
           minimumCents,
         }),
@@ -279,7 +283,8 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
     <Dialog open onClose={close} fullWidth maxWidth="xs" aria-label="New listing">
       <Heading title="New listing" close={close} />
       <DialogContent>
-        <Capture done={saved} openai={openai} comps={comps}>
+        <Capture done={saved} openai={openai} comps={comps}
+          facebookCategory={facebookCategory} setFacebookCategory={setFacebookCategory}>
         <form className="draft" onSubmit={submit}>
           <TextField required name="title" label="Title" slotProps={{ htmlInput: { maxLength: 150 } }} />
           <TextField
@@ -288,6 +293,7 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
             label="SKU"
             helperText="Letters, numbers, underscores and hyphens"
           />
+          <FacebookCategoryField current={facebookCategory} onChange={setFacebookCategory} />
           <ConditionField current={defaultListingCondition} />
           <TextField multiline rows={3} name="description" label="Description" />
           {['price', 'floor'].map((name) => (

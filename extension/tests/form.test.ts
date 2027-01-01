@@ -23,9 +23,9 @@ afterEach(() => {
 it('keeps page access off without seller opt-in and gives a category hint without altering the approval', async () => {
   expect(await requestFormAccess(false)).toBe(false)
   expect(await fillTab(1, post, values.SKU, () => true, false)).toMatch(/disabled/)
-  expect(listingFields(post, values.SKU)).toEqual({ ...values, Category: 'Small kitchen appliances' })
-  expect(categoryHint('laptop')).toBe('Laptops')
-  expect(categoryHint('Digital camera')).toBe('Cameras')
+  expect(listingFields(post, values.SKU)).toEqual({ ...values, Category: 'Appliances' })
+  expect(categoryHint('laptop')).toBe('Electronics & computers')
+  expect(categoryHint('Digital camera')).toBe('Electronics & computers')
   expect(categoryHint('Other')).toBe('Other')
   expect(post.category).toBe('Stand mixer')
 })
@@ -83,6 +83,97 @@ it('uses the saved listing structure, preserving unrelated fields and recognizin
   expect(await fillEmptyFields(values)).toEqual([])
   expect(title.value).toBe('Seller edit')
   expect(changed).toHaveLength(3)
+})
+
+it('chooses the approved category in a new menu on the saved form before filling dependent fields', async () => {
+  document.body.innerHTML = itemForSale + '<div role="menu"><div role="menuitem">Appliances</div></div>'
+  const trigger = document.querySelector<HTMLElement>('label[aria-labelledby="category-label"]')!
+  const chosen = trigger.querySelector<HTMLElement>('#category-field span')!
+  const unrelated = vi.fn()
+  document.querySelector('[role="menuitem"]')!.addEventListener('click', unrelated)
+  const open = vi.fn(() => {
+    trigger.setAttribute('aria-expanded', 'true')
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    menu.innerHTML = '<span>Home &amp; Garden</span><div role="menuitem">Other appliances</div>' +
+      '<div role="menuitem"><span>Appliances</span></div>'
+    menu.firstElementChild!.nextElementSibling!.addEventListener('click', unrelated)
+    menu.lastElementChild!.addEventListener('click', () => {
+      chosen.textContent = 'Appliances'
+      trigger.setAttribute('aria-expanded', 'false')
+      menu.remove()
+      document.querySelector<HTMLInputElement>('#title-field')!.value = ''
+      document.querySelector('label[aria-labelledby="condition-label"]')!.outerHTML =
+        '<select aria-label="Condition"><option value=""></option><option>Used - Good</option></select>'
+    })
+    document.body.append(menu)
+  })
+  trigger.onclick = open
+  expect(await fillEmptyFields({ ...values, Category: 'Appliances' })).toEqual(
+    ['Category', 'Title', 'Price', 'Description', 'Condition'])
+  expect(chosen.textContent).toBe('Appliances')
+  expect(input('Condition').value).toBe('Used - Good')
+  expect(await fillEmptyFields({ ...values, Category: 'Furniture' })).toEqual([])
+  expect(open).toHaveBeenCalledOnce()
+  expect(unrelated).not.toHaveBeenCalled()
+})
+
+it('recognizes a grouped category picker without clicking unrelated controls in the dialog', async () => {
+  document.body.innerHTML = '<form><div role="combobox" aria-label="Category" aria-expanded="false"></div></form>'
+  const trigger = input('Category')
+  const wrong = vi.fn()
+  trigger.onclick = () => {
+    trigger.setAttribute('aria-expanded', 'true')
+    document.body.insertAdjacentHTML('beforeend', `<div role="dialog" aria-label="Category">
+      <span>Clothing &amp; Accessories</span>
+      <div role="button"><span>Women’s clothing &amp; shoes</span></div>
+      <button>Next</button>
+    </div>`)
+    document.querySelector('button')!.onclick = wrong
+    document.querySelector<HTMLElement>('[role="button"]')!.onclick = () => {
+      trigger.textContent = 'Women’s clothing & shoes'
+      trigger.setAttribute('aria-expanded', 'false')
+    }
+  }
+  expect(await fillEmptyFields({ ...values, Category: "Women's clothing & shoes" })).toEqual(['Category'])
+  expect(wrong).not.toHaveBeenCalled()
+})
+
+it('waits for delayed options inside an explicitly linked category popup', async () => {
+  document.body.innerHTML = '<form><div role="combobox" aria-label="Category" aria-expanded="false"></div></form>' +
+    '<div role="listbox"><div role="option">Appliances</div></div>'
+  const trigger = input('Category')
+  const unrelated = vi.fn()
+  document.querySelector('[role="option"]')!.addEventListener('click', unrelated)
+  trigger.onclick = () => {
+    trigger.setAttribute('aria-controls', 'category-options')
+    trigger.setAttribute('aria-expanded', 'true')
+    const menu = document.createElement('div')
+    menu.id = 'category-options'
+    menu.innerHTML = '<div role="button">Tools</div>'
+    document.body.append(menu)
+    setTimeout(() => {
+      const option = document.createElement('div')
+      option.setAttribute('role', 'option')
+      option.textContent = 'Appliances'
+      option.onclick = () => { trigger.textContent = option.textContent }
+      menu.append(option)
+    }, 60)
+  }
+  expect(await fillEmptyFields({ ...values, Category: 'Appliances' })).toEqual(['Category'])
+  expect(unrelated).not.toHaveBeenCalled()
+})
+
+it('never guesses between ambiguous, disabled or missing categories or claims a rejected selection', async () => {
+  for (const options of ['<div role="option">Tools</div>'.repeat(2), '<div role="option" aria-disabled="true">Tools</div>',
+    '<div role="option">Power Tools</div>', '<div role="option">Tools</div>']) {
+    document.body.innerHTML = '<form><div role="combobox" aria-label="Category" aria-controls="cats">Category</div>' +
+      '<div id="cats" role="listbox">' + options + '</div><input aria-label="Title"></form>'
+    const choose = vi.fn()
+    document.getElementById('cats')!.onclick = choose
+    expect(await fillEmptyFields({ ...values, Category: 'Tools' })).toEqual(['Title'])
+    expect(choose).toHaveBeenCalledTimes(options === '<div role="option">Tools</div>' ? 1 : 0)
+  }
 })
 
 it('matches the saved Condition label to an exact grade in a newly mounted menu', async () => {

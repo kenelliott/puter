@@ -26,7 +26,7 @@
   font-size: 13px;
   font-weight: 570;
 }
-.capture textarea, .review :is(input:not([type=checkbox]), textarea, select) {
+.capture textarea, .capture select, .review :is(input:not([type=checkbox]), textarea, select) {
   padding: 10px 12px;
   color: var(--text, #162137);
   border: 1px solid #cbd3e0;

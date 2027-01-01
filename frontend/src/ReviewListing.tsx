@@ -5,6 +5,8 @@ import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
 import { ConditionOptions } from './Condition'
 import { approvalSchema, conditionChoice, draftSchema, rewriteFailure, rewriteFields, rewriteResult, type RewriteFailure, type RewriteField } from '../../shared/review'
+import { FacebookCategoryOptions } from './FacebookCategory'
+import { draftFacebookCategory, suggestFacebookCategory } from '../../shared/facebook-categories'
 import { facebookReview } from '../../shared/edge'
 import { Field, ReviewErrors } from './ReviewField'
 
@@ -85,7 +87,7 @@ function Preview({ market, review, full = false }: { market: Market; review: Rev
       <small>{market === 'Facebook' ? 'Facebook Marketplace' : 'eBay'} · {post.fulfillment === 'both' ? 'pickup and shipping' : post.fulfillment}</small>
       <h4>{post.title}</h4>
       <strong>{money(post.askingCents)}</strong>
-      <p>{post.condition} · {post.category}</p>
+      <p>{post.condition} · {post.category || 'Choose a category'}</p>
       {full && <p className="description">{post.description}</p>}
     </article>
   )
@@ -127,7 +129,10 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   const held = runs.reduce((sum, run) => sum + run.heldCents, 0)
   const previousCondition = work.review.condition
   const initialCondition = conditionChoice(previousCondition)
-  const [review, setReview] = useState({ ...work.review, condition: initialCondition || previousCondition })
+  const [review, setReview] = useState<Review>(() => ({
+    ...work.review, condition: initialCondition || previousCondition,
+    facebookCategory: work.review.facebookCategory ?? suggestFacebookCategory(work.review.category),
+  }))
   const sameProduct = matchesResearch(work, review)
   const [amounts, setAmounts] = useState<Partial<Record<MoneyField, string>>>({})
   const [editing, setEditing] = useState(!work.approval)
@@ -358,12 +363,21 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
               <label>Product or model<input {...props} value={review.model} maxLength={120} onChange={(e) => update({ model: e.target.value })} /></label>
             )}</Field>
             <Field name="category">{(props) => (
-              <label>Category<input {...props} value={review.category} maxLength={120} onChange={(e) => update({ category: e.target.value })} /></label>
+              <label>Product type<input {...props} value={review.category} maxLength={120} onChange={(e) => update({ category: e.target.value })} /></label>
             )}</Field>
           </div>
           {researchModel && <Alert severity="info">
             Save draft to look up the public brand and model and update Agent knowledge. Never enter a serial number.
           </Alert>}
+          <Field name="facebookCategory">{(props) => (
+            <label>Facebook category
+              <select {...props} value={review.facebookCategory} onChange={(e) => update({
+                facebookCategory: draftFacebookCategory.parse(e.target.value),
+              })}>
+                <FacebookCategoryOptions />
+              </select>
+            </label>
+          )}</Field>
           <Field name="condition">{(props) => (
             <>
               <label>Condition

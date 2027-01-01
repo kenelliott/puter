@@ -128,6 +128,10 @@ function mergePhotos(work: Workflow, next: Analysis) {
   const fresh = generate(work, next)
   if (!keepModel && (next.model || !review.model)) review.model = next.model
   if (review.category === original.category && next.category) review.category = next.category
+  if (review.category === next.category &&
+      (review.facebookCategory === undefined || review.facebookCategory === original.facebookCategory)) {
+    review.facebookCategory = fresh.facebookCategory
+  }
   if (review.model === next.model && review.category === next.category) {
     for (const key of ['title', 'description', 'defects', 'condition'] as const) {
       if (review[key] === original[key] && fresh[key]) review[key] = fresh[key]
@@ -242,10 +246,11 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
   const { review } = workflow
   const saved = await pool.query(`UPDATE items SET phase=$5, workflow=$6, title=COALESCE(NULLIF($7,''),title),
     description=$8, asking_cents=$9, condition=CASE WHEN $10 THEN $11 ELSE condition END,
+    facebook_category=$12,
     revision=revision+1 WHERE ${owned}`,
     [sku, revision, phase, id, next, workflow, review.title,
       refreshing ? publicPost(review, 'eBay').description : review.description, review.askingCents,
-      refreshing, review.condition])
+      refreshing, review.condition, review.facebookCategory || null])
   return saved.rowCount === 1
 }
 

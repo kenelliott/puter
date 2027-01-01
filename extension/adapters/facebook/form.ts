@@ -1,19 +1,11 @@
 import type { z } from 'zod'
 import type { handoff, Selection } from '../../../shared/edge'
+import { facebookCategory, suggestFacebookCategory } from '../../../shared/facebook-categories'
 import { createItem, price } from './manual'
 
-/** Marketplace category labels vary. Suggest a search term and leave the final choice to the seller. */
+/** A legacy product type can suggest a search term, but cannot authorize a selection. */
 export function categoryHint(category: string) {
-  switch (category.trim().toLowerCase()) {
-    case 'mixer':
-    case 'stand mixer':
-    case 'kitchen mixer':
-    case 'food processor':
-    case 'blender': return 'Small kitchen appliances'
-    case 'laptop': return 'Laptops'
-    case 'digital camera': return 'Cameras'
-    default: return category
-  }
+  return suggestFacebookCategory(category) || category
 }
 
 /** Keep the selected inventory identifier separate from the public title and description. */
@@ -24,7 +16,7 @@ export function listingFields(post: z.infer<typeof handoff>, sku: Selection['sku
   }
 }
 
-type Values = Omit<ReturnType<typeof listingFields>, 'Category'>
+type Values = Omit<ReturnType<typeof listingFields>, 'Category'> & { Category?: z.infer<typeof facebookCategory> }
 
 /** Edge serializes just this function into the top frame's isolated world.
  * Keep helpers local. Only approved fields go in and verified field names come back. */
@@ -36,7 +28,7 @@ export async function fillEmptyFields(values: Values) {
   const forms = root.querySelectorAll('form,[role="form"]')
   if (forms.length !== 1) return []
   const form = forms[0]
-  const normalize = (text: string) => text.trim().toLowerCase().replace(/[–—-]/g, ' ').replace(/\s+/g, ' ')
+  const normalize = (text: string) => text.trim().toLowerCase().replace(/’/g, "'").replace(/[–—-]/g, ' ').replace(/\s+/g, ' ')
   const available = (el: HTMLElement) => el.getClientRects().length > 0 &&
     !el.closest('[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],[readonly],:disabled')
   const settle = () => new Promise(resolve => setTimeout(resolve, 25))
@@ -70,7 +62,68 @@ export async function fillEmptyFields(values: Values) {
     }
   }
 
+  type Dropdown = 'Category' | 'Condition'
+  function selection(field: HTMLElement, name: Dropdown) {
+    if (field instanceof HTMLSelectElement) return normalize(field.selectedOptions[0]?.text ?? '')
+    const text = normalize(field.textContent)
+    const caption = normalize(name)
+    return text.startsWith(caption) ? text.slice(caption.length).trim() : text
+  }
+
   const attempted: (keyof Values)[] = []
+  async function chooseOption(name: Dropdown) {
+    const target = normalize(values[name] ?? '')
+    if (!target || (name === 'Condition' && !['new', 'used like new', 'used good', 'used fair'].includes(target))) return
+    const select = control(name)
+    if (!select || !onListing() || !form.isConnected) return
+    if (select instanceof HTMLSelectElement) {
+      if (select.value) return
+      const options = Array.from(select.options).filter(o => !o.matches(':disabled') && normalize(o.text) === target)
+      if (options.length !== 1) return
+      select.value = options[0].value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      attempted.push(name)
+      return
+    }
+    if (!select.matches('div[role="combobox"],label[role="combobox"]:not([for])') || selection(select, name) ||
+        select.getAttribute('aria-expanded') === 'true' || select.querySelector('input,button,select,textarea')) return
+    // The saved labels have no popup ID when closed. Only consider a linked popup or one
+    // newly mounted for this expanded control, including a menu portaled outside the form.
+    const category = name === 'Category'
+    const popup = category ? '[role="listbox"],[role="menu"],[role="dialog"]' : '[role="listbox"]'
+    const lists = () => Array.from(document.querySelectorAll<HTMLElement>(popup)).filter(available)
+    const previous = new Set(lists())
+    select.click()
+    for (let attempt = 0; attempt < 16; attempt++) {
+      await settle()
+      if (!onListing() || !select.isConnected || !available(select) || selection(select, name)) return
+      const id = select.getAttribute('aria-controls') || select.getAttribute('aria-owns')
+      const expanded = select.getAttribute('aria-expanded') === 'true'
+      if (!id && !expanded) continue
+      // An explicit link may point at an unlabelled wrapper around the options.
+      const linked = id && category ? document.getElementById(id) : null
+      const candidates = linked ? [linked].filter(list => available(list) && !list.contains(select)) :
+        lists().filter(list => id ? list.id === id : !previous.has(list))
+      // A dialog can itself contain a listbox. Never treat separate menus as one choice.
+      const menus = candidates.filter(list => !candidates.some(other => other !== list && other.contains(list)))
+      if (menus.length > 1) return
+      const options = menus[0]?.querySelectorAll<HTMLElement>(category
+        ? 'div[role="option"],li[role="option"],div[role="menuitem"],div[role="menuitemradio"],div[role="button"],button[type="button"]'
+        : 'div[role="option"]')
+      if (!options?.length) continue
+      const matches = Array.from(options).filter(o => available(o) && normalize(o.textContent) === target)
+      if (!matches.length && category) continue
+      if (matches.length !== 1) return
+      matches[0].click()
+      attempted.push(name)
+      return
+    }
+  }
+
+  // Category changes can remount the other controls. Resolve them only after the selection.
+  await chooseOption('Category')
+  if (attempted.length) await settle()
+  if (!onListing() || !form.isConnected) return []
   for (const name of ['Title', 'Price', 'Description', 'SKU'] as const) {
     let field = control(name)
     if (name === 'SKU') {
@@ -91,45 +144,7 @@ export async function fillEmptyFields(values: Values) {
     attempted.push(name)
   }
 
-  const grade = normalize(values.Condition)
-  const selection = (el: HTMLElement) => normalize(el.textContent).replace(/^condition\s*/, '')
-  async function chooseCondition() {
-    const select = control('Condition')
-    if (!select || !['new', 'used like new', 'used good', 'used fair'].includes(grade)) return
-    if (select instanceof HTMLSelectElement && !select.value) {
-      const options = Array.from(select.options).filter(o => !o.matches(':disabled') && normalize(o.text) === grade)
-      if (options.length !== 1) return
-      select.value = options[0].value
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      attempted.push('Condition')
-      return
-    }
-    if (!select.matches('div[role="combobox"],label[role="combobox"]:not([for])') || selection(select) ||
-        select.getAttribute('aria-expanded') === 'true' || select.querySelector('input,button,select,textarea')) return
-    // A closed Marketplace label has no listbox ID. Accept an explicitly linked menu or a
-    // single new listbox while this exact label is expanded. Never search the whole page for a grade.
-    const lists = () => Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"]')).filter(available)
-    const previous = new Set(lists())
-    select.click()
-    for (let attempt = 0; attempt < 16; attempt++) {
-      await settle()
-      if (!onListing() || !select.isConnected || !available(select) || selection(select)) return
-      const id = select.getAttribute('aria-controls')
-      const candidates = lists().filter(list => id ? list.id === id :
-        select.getAttribute('aria-expanded') === 'true' && !previous.has(list))
-      if (candidates.length > 1) return
-      const options = candidates[0]?.querySelectorAll<HTMLElement>('div[role="option"]')
-      if (!options?.length) continue
-      const matches = Array.from(options).filter(o => available(o) && normalize(o.textContent) === grade)
-      if (matches.length !== 1) return
-      matches[0].click()
-      attempted.push('Condition')
-      return
-    }
-  }
-
-  if (!onListing() || !form.isConnected) return []
-  await chooseCondition()
+  await chooseOption('Condition')
   // Re-resolve after controlled inputs rerender. A rejected change must not count as a transfer.
   if (!attempted.length) return []
   await settle()
@@ -137,10 +152,7 @@ export async function fillEmptyFields(values: Values) {
   return attempted.filter(name => {
     const field = control(name)
     if (!field) return false
-    if (name === 'Condition') {
-      return field instanceof HTMLSelectElement ? normalize(field.selectedOptions[0]?.text ?? '') === grade :
-        selection(field) === grade
-    }
+    if (name === 'Condition' || name === 'Category') return selection(field, name) === normalize(values[name]!)
     if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return false
     if (name !== 'Price') return field.value === values[name]
     const amount = field.value.trim().replace(/^\$/, '').replaceAll(',', '')
@@ -174,10 +186,13 @@ export async function fillTab(
   const blocked = await checkListingTab(tab, active, authorized)
   if (blocked) return blocked
   const { Title, Price, Description, Condition, SKU } = listingFields(post, sku)
+  const category = facebookCategory.safeParse(post.category)
+  const values: Values = { Title, Price, Description, Condition, SKU }
+  if (category.success) values.Category = category.data
   const [frame] = await chrome.scripting.executeScript({
-    target: { tabId: tab }, func: fillEmptyFields, args: [{ Title, Price, Description, Condition, SKU }],
+    target: { tabId: tab }, func: fillEmptyFields, args: [values],
   })
-  const names: (keyof Values)[] = ['Title', 'Price', 'Description', 'Condition', 'SKU']
+  const names: (keyof Values)[] = ['Title', 'Price', 'Description', 'Condition', 'SKU', 'Category']
   const filled = names.filter(name => frame?.result?.includes(name))
   if (!filled.length) return 'No empty fields matched. Review the listing manually.'
   const remaining = names.filter(name => !filled.includes(name))

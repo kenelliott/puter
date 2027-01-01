@@ -30,6 +30,7 @@ export type Analysis = {
   brand: string
   model: string
   category: string
+  facebookCategory?: Review['facebookCategory']
   accessories: string
   observation: string
   question: string
@@ -83,6 +84,8 @@ export type Workflow = {
   refreshFailed?: boolean
   knowledgeFull?: boolean
   labelPhoto?: number
+  // Retain the original seller choice for upload retries even after the review changes.
+  requestedFacebookCategory?: Review['facebookCategory']
   photos: string[]
   notes: string
   review: Review
@@ -284,7 +287,8 @@ export function proceeds(amount: number, collected: number, postage: number, fee
 export function publicPost(review: Review, market: Market) {
   const { title, description, category, condition, defects, askingCents } = review
   return {
-    title, category, condition, askingCents,
+    title, condition, askingCents,
+    category: market === 'Facebook' ? review.facebookCategory ?? category : category,
     description: [description, defects].filter(Boolean).join('\n\n'),
     fulfillment: market === 'Facebook' ? 'pickup' : review.fulfillment,
   }

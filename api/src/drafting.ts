@@ -4,6 +4,7 @@ import type { Analysis, Comparable, Review, Workflow } from '../../shared/listin
 import { fingerprint } from './photos.ts'
 import { asksForModel, suggestedAgentDescription, suggestedCopy } from '../../shared/listing.ts'
 import { demoProducts } from './demo-products.ts'
+import { suggestFacebookCategory } from '../../shared/facebook-categories.ts'
 import { conditionChoice, defaultListingCondition } from '../../shared/review.ts'
 
 const fixtures = demoProducts.map(product => ({
@@ -24,6 +25,7 @@ export function identify(ids: string[], request: ReturnType<typeof visionRequest
     brand: product?.brand ?? '',
     model: product?.model ?? '',
     category: product?.category ?? '',
+    facebookCategory: suggestFacebookCategory(product?.category ?? ''),
     accessories: '',
     observation: product?.observation ?? '',
     question,
@@ -142,6 +144,8 @@ export function generate(work: Workflow, analysis: Analysis): Review {
   const review = initialReview()
   review.model = analysis.model
   review.category = analysis.category
+  review.facebookCategory = work.requestedFacebookCategory ??
+    (analysis.multiple ? '' : analysis.facebookCategory ?? suggestFacebookCategory(analysis.category))
   review.condition = conditionChoice(analysis.draft?.condition ?? '') || defaultListingCondition
   review.defects = analysis.draft?.defects ?? ''
   review.agentDescription = suggestedAgentDescription(analysis, work.reference)

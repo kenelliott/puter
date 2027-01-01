@@ -30,8 +30,8 @@ const app = buildApp(pool, (server) => {
 })
 
 const headers = { 'x-puter-client': 'local' }
-const draft = { sku: 'NEW-1', title: 'Desk', condition: 'New', askingCents: 12000, minimumCents: 9000 }
-const replacement = { title: 'Solid oak desk', condition: 'Used - Like New', revision: 1, askingCents: 11000, minimumCents: 9000 }
+const draft = { sku: 'NEW-1', title: 'Desk', condition: 'New', facebookCategory: 'Furniture', askingCents: 12000, minimumCents: 9000 }
+const replacement = { title: 'Solid oak desk', facebookCategory: 'Furniture', condition: 'Used - Like New', revision: 1, askingCents: 11000, minimumCents: 9000 }
 
 beforeAll(async () => {
   // Exercise the complete SQL chain on an empty schema before the legacy upgrade.
@@ -40,10 +40,10 @@ beforeAll(async () => {
     await blank.query('BEGIN')
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
       '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache',
-      '0008_listing_events', '0009_round_draft_suggestions', '0010_listing_rewrites', '0011_edge']) {
+      '0008_listing_events', '0009_round_draft_suggestions', '0010_listing_rewrites', '0011_edge', '0012_facebook_category']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
-    expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
+    expect((await blank.query('SELECT facebook_url, ebay_url, facebook_category FROM items')).rows).toEqual([])
     expect((await blank.query('SELECT sku, digest FROM item_photos')).rows).toEqual([])
     expect((await blank.query('SELECT query_key, page, fetched_at FROM comps_cache')).rows).toEqual([])
     expect((await blank.query('SELECT sku, run FROM listing_rewrites')).rows).toEqual([])
@@ -178,6 +178,7 @@ it('upgrades existing inventory and seeds exactly once', async () => {
     sku: 'OLD',
     title: 'Existing unpriced draft',
     condition: null,
+    facebookCategory: null,
     description: '',
     status: 'draft',
     revision: 1,
@@ -226,7 +227,7 @@ it('rejects writes from other origins and malformed or inconsistent prices', asy
   }
   for (const changes of [
     { title: ' ' },
-    { condition: 'Like new' },
+    { condition: 'Like new' }, { facebookCategory: 'Desks' },
     { minimumCents: 12001 },
     { askingCents: null },
     { minimumCents: 0 },
@@ -296,6 +297,15 @@ const edit = {
 const update = (sku: string, changes: object = {}) =>
   app.inject({ method: 'PUT', url: '/api/listings/' + sku, headers, payload: { ...edit, ...changes } })
 const detail = async (sku: string) => (await app.inject('/api/listings/' + sku)).json()
+
+it('validates and preserves the seller’s category unless it is explicitly cleared', async () => {
+  await pool.query("INSERT INTO items(sku,title,facebook_category) VALUES ('CAT','Desk','Furniture')")
+  expect((await update('CAT', { facebookCategory: 'Desks' })).statusCode).toBe(400)
+  expect((await update('CAT')).statusCode).toBe(204)
+  expect(await detail('CAT')).toMatchObject({ revision: 2, facebookCategory: 'Furniture' })
+  expect((await update('CAT', { revision: 2, facebookCategory: '' })).statusCode).toBe(204)
+  expect(await detail('CAT')).toMatchObject({ revision: 3, facebookCategory: null })
+})
 
 it('preserves old condition notes on unrelated edits and accepts only Marketplace grades on changes', async () => {
   await pool.query("INSERT INTO items(sku,title,condition) VALUES ('GRADE','Desk','Some wear on legs')")

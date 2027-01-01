@@ -2,6 +2,7 @@ import { useEffect, useState, type DragEvent } from 'react'
 import { Copy, GripVertical, ExternalLink, ClipboardPaste } from 'lucide-react'
 import type { z } from 'zod'
 import { card, handoff, type Card, type Selection } from '../../shared/edge'
+import { facebookCategory } from '../../shared/facebook-categories'
 import { createItem, freshDrag } from '../adapters/facebook/manual'
 import { fillTab, listingFields, requestFormAccess } from '../adapters/facebook/form'
 import { transferPhotos } from '../adapters/facebook/photo-transfer'
@@ -86,7 +87,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
       <div className="bar">
         {sellerOnly ? <strong>SKU · Seller only</strong> :
           <strong draggable={!busy} onDragStart={drag}>
-            <GripVertical />{name === 'Category' ? 'Category suggestion' : name}
+            <GripVertical />{name === 'Category' && !facebookCategory.safeParse(post?.category).success ? 'Category suggestion' : name}
           </strong>}
         <button disabled={busy} onClick={() => void run(async active => {
           setLastCopy(name)
@@ -95,7 +96,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
         })}><Copy /> Copy {sellerOnly ? 'SKU' : name.toLowerCase()}</button>
       </div>
       <p draggable={!sellerOnly && !busy && !clipboardBlocked} onDragStart={sellerOnly ? undefined : drag}>{value}</p>
-      {name === 'Category' && value !== post?.category && <small>Approved category · {post?.category}</small>}
+      {name === 'Category' && value !== post?.category && <small>Product type · {post?.category}</small>}
       {lastCopy === name && notice && <small role="status">{notice}</small>}
     </div>
   }
@@ -120,7 +121,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
         <button className="primary fill" disabled={busy || !authorized} onClick={() => transfer()}>
           <ClipboardPaste /> Transfer all text
         </button>
-        <small>Fills empty title, price, description and seller-only SKU fields. Selects condition only on an exact match. Choose category manually.</small>
+        <small>Fills empty title, price, description and seller-only SKU fields. Selects the approved category and condition only when each has an exact match.</small>
         {feedback && <p role="status">{feedback}</p>}
       </div>
       <Photos item={item} count={post.count} checkedAt={checkedAt} fail={fail}

@@ -3,6 +3,7 @@ import { Alert, Button, CircularProgress } from '@mui/material'
 import { ArrowLeft, ArrowRight, Camera, Images, X } from 'lucide-react'
 import { photoPath } from '../../shared/listing'
 import { sampleProduct } from '../../shared/sampleListings'
+import { FacebookCategoryOptions } from './FacebookCategory'
 import type { Details } from './listings'
 import './pipeline.css'
 
@@ -31,9 +32,16 @@ function pickedFiles(files: FileList | null) {
   return Array.from(files ?? [])
 }
 
-type Props = { children: ReactNode; done: (another: boolean) => void; openai: boolean; comps: boolean }
+type Props = {
+  children: ReactNode
+  done: (another: boolean) => void
+  openai: boolean
+  comps: boolean
+  facebookCategory: string
+  setFacebookCategory: (value: string) => void
+}
 
-export function Capture({ children, done, openai, comps }: Props) {
+export function Capture({ children, done, openai, comps, facebookCategory, setFacebookCategory }: Props) {
   const [files, setFiles] = useState<Selection[]>([])
   const [notes, setNotes] = useState('')
   const [checked, setChecked] = useState(false)
@@ -112,7 +120,8 @@ export function Capture({ children, done, openai, comps }: Props) {
       setRequestId(id)
       const response = await fetch('/api/captures', {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, compsPricing: comps, modelResearch: openai }),
+        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, compsPricing: comps,
+          modelResearch: openai, facebookCategory: facebookCategory || undefined }),
       })
       if (response.status === 409) {
         setError('The analysis settings or draft changed. Reload and review the photos again.')
@@ -129,6 +138,7 @@ export function Capture({ children, done, openai, comps }: Props) {
         urls.current.clear()
         arrange([])
         setNotes('')
+        setFacebookCategory('')
         setSuccess(true)
       }
       done(another)
@@ -180,6 +190,15 @@ export function Capture({ children, done, openai, comps }: Props) {
                 </div>
               ))}
             </div>
+            <label>Facebook category
+              <select value={facebookCategory} disabled={busy} onChange={e => {
+                setFacebookCategory(e.target.value)
+                setRequestId('')
+                setCount(0)
+              }}>
+                <FacebookCategoryOptions placeholder="Let the drafter choose" />
+              </select>
+            </label>
             <label>Public notes (optional)
               <textarea value={notes} rows={2} disabled={busy} maxLength={500}
                 placeholder="Missing the original box"

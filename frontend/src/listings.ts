@@ -14,6 +14,7 @@ export type Listing = {
   description: string
   photo: string | null
   condition: string | null
+  facebookCategory?: string | null
   channels: Channel[]
   status: Status
   askingCents: number | null

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { draftFacebookCategory } from './facebook-categories.ts'
 import { sampleListings } from './sampleListings.ts'
 
 export const market = z.enum(['Facebook', 'eBay'])
@@ -49,7 +50,7 @@ export function linkedResearch(rows: readonly unknown[]): Comparable[] {
 const review = z.strictObject({
   title: z.string().trim().min(1, 'Enter a title.').max(150, 'Use 150 characters or fewer.'),
   description: z.string().trim().max(5000, 'Use 5,000 characters or fewer.'),
-  condition: draftCondition, category: label, model: label,
+  condition: draftCondition, category: label, facebookCategory: draftFacebookCategory.optional(), model: label,
   defects: z.string().trim().max(500, 'Use 500 characters or fewer.'),
   askingCents: price.nullable(), minimumCents: price.nullable(),
   markets: z.array(market).max(2).refine((values) => new Set(values).size === values.length),
@@ -89,7 +90,10 @@ export const approvalSchema = draftSchema.superRefine((value, ctx) => {
     ctx.addIssue({ code: 'custom', path: field.split('.'), message })
   }
   if (!value.model) issue('model', 'Enter a product or model.')
-  if (!value.category) issue('category', 'Enter a category.')
+  if (!value.category) issue('category', 'Enter a product type.')
+  if (value.markets.includes('Facebook') && !value.facebookCategory) {
+    issue('facebookCategory', 'Choose a Facebook category.')
+  }
   if (!value.condition) issue('condition', 'Choose a condition.')
   if (value.title === 'Photo draft') issue('title', 'Replace the placeholder title.')
   if (!value.description) issue('description', 'Enter a public description.')

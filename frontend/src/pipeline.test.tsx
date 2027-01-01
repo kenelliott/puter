@@ -193,7 +193,9 @@ it('orders, removes and reviews multiple photos and retries only outstanding tra
   click('New listing')
   pick('Choose from library', ...Array(11).fill('first'))
   await screen.findByText(/up to 10/)
+  input('Facebook category', 'Antiques & Collectibles')
   pick('Take photos','one')
+  expect(screen.getByLabelText<HTMLSelectElement>('Facebook category').value).toBe('Antiques & Collectibles')
   pick('Choose from library','two','two')
   input(/Public notes/,'Lens only')
   check(/I checked photos/)
@@ -217,7 +219,10 @@ it('orders, removes and reviews multiple photos and retries only outstanding tra
   const manifests = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/captures')
     .map(([,init]) => JSON.parse(String(init!.body)))
   expect(manifests).toHaveLength(3)
-  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, openai: false, modelResearch: false, photos: [digest('two'), digest('one')] })
+  expect(manifests[0]).toMatchObject({
+    facebookCategory: 'Antiques & Collectibles', notes: 'Lens only', reviewed: true, openai: false,
+    modelResearch: false, photos: [digest('two'), digest('one')],
+  })
   expect(manifests[2]).toEqual(manifests[0])
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('two')))).toHaveLength(1)
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('one')))).toHaveLength(2)
@@ -236,8 +241,10 @@ it('resets the picker between items and resumes a partial item from the dashboar
   click('New listing')
   pick('Choose from library','one')
   check(/I checked photos/)
+  input('Facebook category', 'Tools')
   click('Generate and add another item')
   await screen.findByText(/Photos saved/)
+  expect(screen.getByLabelText<HTMLSelectElement>('Facebook category').value).toBe('')
   expect(screen.queryByLabelText(/Public notes/)).toBeNull()
   click('Close')
   fireEvent.click(await screen.findByRole('button', { name: 'Open Camera' }))
@@ -365,10 +372,11 @@ it('offers the Marketplace conditions in order and keeps an older ungraded draft
   ])
   input('Condition', 'Used - Fair')
   check('Facebook Marketplace')
-  expect(screen.getByText('Used - Fair · Camera')).toBeTruthy()
+  expect(screen.getByText('Used - Fair · Electronics & computers')).toBeTruthy()
   click('Save draft')
   await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   expect(lastBody().review.condition).toBe('Used - Fair')
+  expect(lastBody().review.facebookCategory).toBe('Electronics & computers')
 })
 
 it('keeps photo defects when the default fills a missing suggestion', () => {
@@ -524,7 +532,7 @@ it('saves one editable agent description separately from regenerated public copy
   click('Approve')
   expect(document.activeElement).toBe(expectIssue('Product or model'))
   input('Product or model','X-T30 II')
-  input('Category','Camera kit')
+  input('Product type','Camera kit')
   input('Condition','Used - Good')
   click('Regenerate title')
   expect(screen.getByDisplayValue('Fuji X-T30 II Camera kit')).toBeTruthy()
@@ -702,7 +710,7 @@ it('shows the filtered web median and keeps the excluded sale link available for
   expect(screen.getAllByText(/Shipping unknown/)).toHaveLength(6)
   input('Product or model', 'X')
   expect(screen.getByText('$180 recommended')).toBeTruthy()
-  input('Category', 'Different')
+  input('Product type', 'Different')
   expect(screen.queryByText('$180 recommended')).toBeNull()
   expect(screen.queryByDisplayValue('180')).toBeNull()
 })
@@ -787,7 +795,7 @@ it('links to automatic listings, excludes asking prices and resets shipping on m
   expect(pricing([sale,sale,{ ...sale,match:'Exclude' }])?.count).toBe(1)
 })
 
-it.each(['Product or model', 'Category'])('removes sourced facts when correcting %s and retains seller notes', field => {
+it.each(['Product or model', 'Product type'])('removes sourced facts when correcting %s and retains seller notes', field => {
   const item = details('ready')
   const work = item.workflow!
   work.analysis!.model = work.review.model = 'X-T30'
@@ -803,11 +811,11 @@ it.each(['Product or model', 'Category'])('removes sourced facts when correcting
   expect(withoutReference('Seller notes', work.reference)).toBe('Seller notes')
   editor(item)
   expect(screen.getByRole('link', { name: 'X-T30 specifications' }).getAttribute('href')).toBe(work.reference.url)
-  if (field === 'Category') input('Agent knowledge', work.review.agentDescription + '\nOriginal case included.')
+  if (field === 'Product type') input('Agent knowledge', work.review.agentDescription + '\nOriginal case included.')
   input(field, 'Corrected')
   expect(screen.queryByRole('link', { name: 'X-T30 specifications' })).toBeNull()
   expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value.trim()).toBe(
-    field === 'Category' ? 'Has not been tested\n\nOriginal case included.' : '')
+    field === 'Product type' ? 'Has not been tested\n\nOriginal case included.' : '')
 })
 
 it('shows lookup failures separately from the knowledge used for answers', () => {
@@ -838,7 +846,7 @@ it('rewrites just the selected field using the latest six public edits, without 
   const { api, reload } = editor(item)
   expect(screen.getByText(/Regenerate sends/).textContent).toContain('$0.25 draft limit')
   input('Product or model', 'X-T30')
-  input('Category', 'Mirrorless')
+  input('Product type', 'Mirrorless')
   input('Condition', 'Used - Good')
   input('Title', 'My camera')
   input('Description', 'Selling my silver camera')
@@ -1070,6 +1078,40 @@ it('opens pasted buyer questions on an unpublished listing from the inbox', asyn
   expect(screen.getByText('What time?')).toBeTruthy()
 })
 
+it('lets the seller review the drafter’s Facebook category independently of product type and price', async () => {
+  const item = details('ready')
+  Object.assign(item.workflow!.review, { model: 'X1', condition: 'Used - Good', description: 'Body',
+    facebookCategory: 'Electronics & computers', markets: ['Facebook', 'eBay'], minimumCents: 500, askingCents: 600 })
+  const { api, reload } = editor(item)
+  const category = screen.getByLabelText<HTMLSelectElement>('Facebook category')
+  expect(category.value).toBe('Electronics & computers')
+  expect(Array.from(category.querySelectorAll('optgroup'), group => group.label)).toEqual([
+    'Home & Garden', 'Entertainment', 'Clothing & Accessories', 'Family', 'Electronics', 'Hobbies', 'Classifieds',
+  ])
+  expect(category.options).toHaveLength(26)
+  input('Facebook category', '')
+  click('Approve')
+  expect(expectIssue('Facebook category')).toBe(category)
+  expect(api).not.toHaveBeenCalled()
+  input('Facebook category', 'Antiques & Collectibles')
+  expect(screen.getByText('Used - Good · Antiques & Collectibles')).toBeTruthy()
+  expect(screen.getByText('Used - Good · Camera')).toBeTruthy()
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review).toMatchObject({ category: 'Camera', facebookCategory: 'Antiques & Collectibles', askingCents: 600 })
+})
+
+it('keeps an uncertain category blank and allows eBay-only approval without a Facebook choice', async () => {
+  const item = details('ready')
+  Object.assign(item.workflow!.review, { model: 'X1', condition: 'Used - Good', description: 'Body',
+    facebookCategory: '', markets: ['eBay'], minimumCents: 500, askingCents: 600 })
+  const { reload } = editor(item)
+  expect(screen.getByLabelText<HTMLSelectElement>('Facebook category').value).toBe('')
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review.facebookCategory).toBe('')
+})
+
 it('opts in only the selected public photos and a general pickup area for this approval', async () => {
   const item = details('ready')
   Object.assign(item.workflow!.review, { model: 'X1', condition: 'Used - Good', description: 'Body',
@@ -1086,6 +1128,7 @@ it('opts in only the selected public photos and a general pickup area for this a
   click('Approve')
   await waitFor(() => expect(reload).toHaveBeenCalledOnce())
   expect(lastBody().facebook).toEqual({ area: 'Lakeview', photos: [digest('two')] })
+  expect(lastBody().review.facebookCategory).toBe('Electronics & computers')
 })
 
 it('shows photos only in the gallery and keeps the approved listing unconfirmed until an explicit request', async () => {

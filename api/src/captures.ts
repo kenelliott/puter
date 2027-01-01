@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 import { canRefresh, draftAiLimitCents, manualModelCode, matchesResearch, publicPost, withoutReference, type Phase, type Workflow } from '../../shared/listing.ts'
 import { approvalSchema, draftSchema, market } from '../../shared/review.ts'
+import { facebookCategory } from '../../shared/facebook-categories.ts'
 import { facebookReview } from '../../shared/edge.ts'
 import { committedCents } from './openai.ts'
 import { initialReview } from './drafting.ts'
@@ -16,6 +17,7 @@ const manifest = z.strictObject({
   id: z.uuid(),
   photos: z.array(digest).min(1).max(10).refine(unique),
   notes: z.string().trim().max(500),
+  facebookCategory: facebookCategory.optional(),
   reviewed: z.literal(true),
   openai: z.boolean().default(false),
   compsPricing: z.boolean().default(false),
@@ -86,21 +88,23 @@ function decide(item: Capture, change: Command) {
 export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>, openai: boolean, comps: boolean) {
   registerPhotos(app, pool)
   app.post('/api/captures', async (request, reply) => {
-    const { id, photos, notes, openai: consent, compsPricing, modelResearch } = manifest.parse(request.body)
+    const { id, photos, notes, facebookCategory, openai: consent, compsPricing, modelResearch } = manifest.parse(request.body)
     if (consent !== openai || compsPricing !== comps) return reply.code(409).send({ error: 'Analysis mode changed' })
     const sku = 'CAP-' + id.toUpperCase()
     const work: Workflow = {
       photos, notes, openai, compsPricing, modelResearch, attempts: 0, costCents: 0, analysis: null,
-      research: [], review: initialReview(), approval: null,
+      requestedFacebookCategory: facebookCategory,
+      research: [], review: { ...initialReview(), facebookCategory }, approval: null,
     }
-    const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
-      VALUES ($1,'Photo draft','uploading',$2) ON CONFLICT DO NOTHING`, [sku, work])
+    const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow,facebook_category)
+      VALUES ($1,'Photo draft','uploading',$2,$3) ON CONFLICT DO NOTHING`, [sku, work, facebookCategory])
     if (!created.rowCount) {
       const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
         workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3 AND
+        (workflow->>'requestedFacebookCategory') IS NOT DISTINCT FROM $7 AND
         COALESCE(workflow->>'openai','false')=$4 AND COALESCE(workflow->>'webPricing','false')='false'
         AND COALESCE(workflow->>'compsPricing','false')=$5 AND COALESCE(workflow->>'modelResearch','false')=$6`,
-      [sku, JSON.stringify(photos), notes, String(openai), String(compsPricing), String(modelResearch)])
+      [sku, JSON.stringify(photos), notes, String(openai), String(compsPricing), String(modelResearch), facebookCategory])
       if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
     }
     return reply.code(created.rowCount ? 201 : 200).send({ sku })
@@ -195,10 +199,10 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       }
       await db.query(`UPDATE items SET workflow=$2, phase=$3, revision=revision+$4,
           title=COALESCE(NULLIF($5,''),title), description=$6, asking_cents=$7, minimum_cents=$8,
-          condition=$9, status=$10, facebook_url=$11, ebay_url=$12 WHERE sku=$1`,
+          condition=$9, status=$10, facebook_url=$11, ebay_url=$12, facebook_category=$13 WHERE sku=$1`,
         [sku, work, phase, change.action === 'simulate' ? 0 : 1, review.title,
           publicPost(review, 'eBay').description, review.askingCents, review.minimumCents, review.condition,
-          phase === 'published' ? 'active' : 'draft', facebook, ebay])
+          phase === 'published' ? 'active' : 'draft', facebook, ebay, review.facebookCategory || null])
       await db.query('COMMIT')
     } catch (error) {
       await db.query('ROLLBACK')

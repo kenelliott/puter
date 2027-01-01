@@ -16,7 +16,7 @@ const issue = { action: 'issue', extensionId }
 const list = { action: 'catalog' }
 const photos = ['a', 'b', 'c'].map(letter => letter.repeat(64))
 const review = {
-  ...initialReview(), title: 'KitchenAid mixer', model: 'KSM150', category: 'Kitchen',
+  ...initialReview(), title: 'KitchenAid mixer', model: 'KSM150', category: 'Kitchen', facebookCategory: 'Appliances',
   description: 'With bowl.', condition: 'Used - Good', defects: 'Scratch on housing.',
   markets: ['Facebook', 'eBay'], agentDescription: 'Dough hook included.',
   askingCents: 18000, minimumCents: 15037,
@@ -119,7 +119,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const post = (await send({ ...current, action: 'post' })).json()
     expect(handoff.parse(post)).toEqual({
       title: review.title, description: 'With bowl.\n\nScratch on housing.', condition: review.condition,
-      category: review.category, askingCents: 18000, area: 'Lakeview', count: 2, fulfillment: 'pickup', trial: null,
+      category: review.facebookCategory, askingCents: 18000, area: 'Lakeview', count: 2, fulfillment: 'pickup', trial: null,
     })
     for (const index of [0, 1]) {
       expect((await send({ ...current, action: 'photo', index })).json()).toEqual({ jpeg: copies[index+1].toString('base64') })

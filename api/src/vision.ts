@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import type { Analysis } from '../../shared/listing.ts'
+import { draftFacebookCategory } from '../../shared/facebook-categories.ts'
 import { draftCondition } from '../../shared/review.ts'
 
 const instructions = readFileSync('listing-drafter.md', 'utf8')
@@ -21,6 +22,7 @@ const result = z.strictObject({
   brand: short,
   model: short.describe('Exact model quoted in evidence, or empty if only a product family is known.'),
   category: short.describe('Specific item type, not a department.'),
+  facebookCategory: draftFacebookCategory.optional().describe('Best matching Marketplace item category, or empty if uncertain.'),
   accessories: short,
   observation: z.string().trim().max(500),
   question: z.string().trim().max(320),
@@ -36,8 +38,8 @@ const result = z.strictObject({
   }),
 })
 const photoCount = z.int().min(1).max(10)
-// Require a location or explicit null on new requests. Historical responses predate the locator.
-const schema = z.toJSONSchema(result.required({ label: true }))
+// Historical responses can predate the label locator and the Marketplace category.
+const schema = z.toJSONSchema(result.required({ label: true, facebookCategory: true }))
 
 /** Build the model-independent part of a Responses request. Never include original files or private fields. */
 export function visionRequest(copies: Buffer[], publicNotes: string) {

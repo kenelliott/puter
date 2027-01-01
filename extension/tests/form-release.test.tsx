@@ -10,7 +10,7 @@ import type { EdgeCommand } from '../../shared/edge'
 
 const item = { sku: 'CAP-10000000-0000-4000-8000-000000000003', revision: 2, version: '10000000-0000-4000-8000-000000000001',
   scope: '10000000-0000-4000-8000-000000000002' }
-const post = { title: 'Mixer', askingCents: 40000, description: 'Bowl included. Small scratch.', category: 'stand mixer',
+const post = { title: 'Mixer', askingCents: 40000, description: 'Bowl included. Small scratch.', category: 'Appliances',
   condition: 'Used - Good', area: 'Lakeview', count: 1, fulfillment: 'pickup' as const,
   trial: { minutes: 2, corrections: 'Private trial note', matches: false } }
 const request = vi.fn()
@@ -79,15 +79,16 @@ it('runs the entire seller-clicked transfer on the reduced HTML, leaving existin
   expect(request).not.toHaveBeenCalled()
   expect(title.value).toBe('')
   click()
-  await screen.findByText(/Review Title, Price, Description/)
+  // Both closed dropdowns time out on the static capture.
+  await screen.findByText(/Review Title, Price, Description/, {}, { timeout: 2500 })
   expect(request).toHaveBeenCalledWith({ permissions: ['scripting'], origins: ['https://www.facebook.com/*'] })
   expect(title.value).toBe(post.title)
   expect(price.value).toBe('400')
   expect(description.value).toBe(post.description)
-  expect(screen.getByText(/Check Condition, SKU manually/)).toBeTruthy()
+  expect(screen.getByText(/Check Condition, SKU, Category manually/)).toBeTruthy()
   title.value = 'Seller changed this'
   click()
-  await screen.findByText(/No empty fields matched/)
+  await screen.findByText(/No empty fields matched/, {}, { timeout: 2500 })
   expect(title.value).toBe('Seller changed this')
   expect(executeScript).toHaveBeenCalledTimes(2)
   expect(action).not.toHaveBeenCalled()
@@ -163,6 +164,7 @@ it('updates actual React-controlled listing state when the sidebar transfers tex
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   executeScript.mockImplementation(async ({ func, args }) => [{ result: await func(...args) }])
   function ControlledListing() {
+    const [category, setCategory] = useState('')
     const [title, setTitle] = useState('')
     const [price, setPrice] = useState('')
     const [description, setDescription] = useState('')
@@ -170,6 +172,9 @@ it('updates actual React-controlled listing state when the sidebar transfers tex
     const [sku, setSku] = useState('')
     return <div role="main">
       <div role="form">
+        <select aria-label="Category" value={category} onChange={e => setCategory(e.target.value)}>
+          <option value="">Select</option><option value="home-appliances">Appliances</option>
+        </select>
         <label><div><span>Title</span><input value={title} onChange={e => setTitle(e.target.value)} /></div></label>
         <label><div><span>Price</span><input value={price} onChange={e => setPrice('$' + e.target.value)} /></div></label>
         <label><div><span>Description</span><textarea value={description} onChange={e => setDescription(e.target.value)} /></div></label>
@@ -181,16 +186,16 @@ it('updates actual React-controlled listing state when the sidebar transfers tex
           <small>Optional. Only visible to you</small>
         </div>}
       </div>
-      <output data-testid="preview">{[title, price, description].join(' / ')}</output>
+      <output data-testid="preview">{[title, price, description, category].join(' / ')}</output>
     </div>
   }
   render(<ControlledListing />)
   await load()
   click()
-  await screen.findByText(/Review Title, Price, Description, SKU/)
+  await screen.findByText(/Review Title, Price, Description, SKU, Category/)
   const sku = screen.getByRole<HTMLInputElement>('textbox', { name: 'SKU' })
   expect(sku.value).toBe(item.sku)
-  expect(screen.getByTestId('preview').textContent).toBe('Mixer / $400 / Bowl included. Small scratch.')
+  expect(screen.getByTestId('preview').textContent).toBe('Mixer / $400 / Bowl included. Small scratch. / home-appliances')
   fireEvent.change(sku, { target: { value: 'Seller edit' } })
   click()
   await screen.findByText(/No empty fields matched/)
@@ -216,10 +221,23 @@ it('handles declined or unavailable browser access and cancels a pending permiss
   expect(fail).not.toHaveBeenCalled()
 })
 
-it('requires a gesture and a fresh approval, passing only the four listing fields and the selected SKU to the active tab', async () => {
+it('keeps legacy product hints manual until a category has been approved', async () => {
+  const legacy = { ...post, category: 'stand mixer' }
+  sendMessage.mockImplementation(async (c: EdgeCommand) => ({
+    status: 200, data: c.action === 'photo' ? { jpeg: '/9j/2Q==' } : legacy,
+  }))
+  executeScript.mockResolvedValueOnce([{ result: ['Title'] }])
   await load()
-  expect(screen.getByText('Small kitchen appliances')).toBeTruthy()
-  expect(screen.getByText(/Approved category · stand mixer/)).toBeTruthy()
+  expect(screen.getByText('Appliances')).toBeTruthy()
+  expect(screen.getByText(/Product type · stand mixer/)).toBeTruthy()
+  click()
+  await screen.findByText(/Check Price, Description, Condition, SKU, Category manually/)
+  expect(executeScript.mock.calls[0][0].args[0]).not.toHaveProperty('Category')
+})
+
+it('requires a gesture and a fresh approval before passing the listing fields and SKU to the active tab', async () => {
+  await load()
+  expect(screen.getByText('Appliances')).toBeTruthy()
   expect(executeScript).not.toHaveBeenCalled()
   executeScript.mockResolvedValueOnce([{ result: ['Title', 'Price'] }])
   click()
@@ -227,7 +245,7 @@ it('requires a gesture and a fresh approval, passing only the four listing field
   expect(sendMessage).toHaveBeenLastCalledWith({ ...item, action: 'post' })
   expect(executeScript).toHaveBeenCalledWith({
     target: { tabId: 7 }, func: fillEmptyFields,
-    args: [{ Title: 'Mixer', Price: '400', Description: post.description, Condition: 'Used - Good', SKU: item.sku }],
+    args: [{ Title: 'Mixer', Price: '400', Description: post.description, Condition: 'Used - Good', SKU: item.sku, Category: 'Appliances' }],
   })
   sendMessage.mockResolvedValueOnce({ status: 409 })
   click()
