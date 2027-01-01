@@ -1,8 +1,9 @@
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { z } from 'zod'
-import { matchesResearch, publicPost, type Phase, type Workflow } from '../../shared/listing.ts'
+import { canRefresh, draftAiLimitCents, manualModelCode, matchesResearch, publicPost, withoutReference, type Phase, type Workflow } from '../../shared/listing.ts'
 import { approvalSchema, draftSchema, market } from '../../shared/review.ts'
+import { committedCents } from './openai.ts'
 import { initialReview } from './drafting.ts'
 import { params } from './inventory.ts'
 import { listingEdit } from './listing.ts'
@@ -17,11 +18,14 @@ const manifest = z.strictObject({
   reviewed: z.literal(true),
   openai: z.boolean().default(false),
   compsPricing: z.boolean().default(false),
-}).refine(({ openai, compsPricing }) => !compsPricing || openai)
+  modelResearch: z.boolean().default(false),
+}).refine(({ openai, compsPricing, modelResearch }) => openai || (!compsPricing && !modelResearch))
 const revision = z.int32().positive()
 const command = z.union([
   rewriteCommand,
-  z.strictObject({ revision, action: z.literal('save'), review: draftSchema }),
+  z.strictObject({ revision, action: z.literal('save'), review: draftSchema, researchModel: z.literal(true).optional() }),
+  z.strictObject({ revision, action: z.literal('reanalyze'), review: draftSchema, reviewed: z.literal(true),
+    labelPhoto: z.int().min(1).max(10).optional() }),
   z.strictObject({ revision, action: z.literal('approve'), review: approvalSchema }),
   z.strictObject({ revision, action: z.enum(['retry', 'simulate']) }),
   z.strictObject({ revision, action: z.literal('confirm'), market, url: z.string() }),
@@ -47,6 +51,15 @@ export function demoPublisher(afterAccept?: () => void) {
 function decide(item: Capture, change: Command) {
   const { phase, workflow } = item
   if (item.status !== 'draft' || change.revision !== item.revision) return 'stale'
+  if (change.action === 'reanalyze') {
+    return canRefresh(workflow, phase) && workflow.attempts < 3 &&
+      (!change.labelPhoto || change.labelPhoto <= workflow.photos.length) ? 'analyzing' : 'conflict'
+  }
+  if (change.action === 'save' && change.researchModel) {
+    if (!canRefresh(workflow, phase) || workflow.analysis?.multiple ||
+        change.review.model === workflow.review.model) return 'conflict'
+    return manualModelCode(change.review.model) ? 'generating' : 'invalid'
+  }
   if (change.action === 'retry') {
     return phase === 'failed' && workflow.attempts < 3 && workflow.visionRuns?.at(-1)?.outcome !== 'budget'
       ? 'analyzing' : 'conflict'
@@ -67,11 +80,11 @@ function decide(item: Capture, change: Command) {
 export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: ReturnType<typeof demoPublisher>, openai: boolean, comps: boolean) {
   registerPhotos(app, pool)
   app.post('/api/captures', async (request, reply) => {
-    const { id, photos, notes, openai: consent, compsPricing } = manifest.parse(request.body)
+    const { id, photos, notes, openai: consent, compsPricing, modelResearch } = manifest.parse(request.body)
     if (consent !== openai || compsPricing !== comps) return reply.code(409).send({ error: 'Analysis mode changed' })
     const sku = 'CAP-' + id.toUpperCase()
     const work: Workflow = {
-      photos, notes, openai, compsPricing, attempts: 0, costCents: 0, analysis: null,
+      photos, notes, openai, compsPricing, modelResearch, attempts: 0, costCents: 0, analysis: null,
       research: [], review: initialReview(), approval: null,
     }
     const created = await pool.query(`INSERT INTO items(sku,title,phase,workflow)
@@ -80,8 +93,8 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       const prior = await pool.query(`SELECT 1 FROM items WHERE sku=$1 AND
         workflow->'photos'=$2::jsonb AND workflow->>'notes'=$3 AND
         COALESCE(workflow->>'openai','false')=$4 AND COALESCE(workflow->>'webPricing','false')='false'
-        AND COALESCE(workflow->>'compsPricing','false')=$5`,
-      [sku, JSON.stringify(photos), notes, String(openai), String(compsPricing)])
+        AND COALESCE(workflow->>'compsPricing','false')=$5 AND COALESCE(workflow->>'modelResearch','false')=$6`,
+      [sku, JSON.stringify(photos), notes, String(openai), String(compsPricing), String(modelResearch)])
       if (!prior.rowCount) return reply.code(409).send({ error: 'Capture ID already used' })
     }
     return reply.code(created.rowCount ? 201 : 200).send({ sku })
@@ -106,7 +119,23 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
     if (phase === 'invalid') return reply.code(400).send({ error: 'Check required fields and fulfillment' })
     if (phase === 'conflict' || phase === 'stale') return reply.code(409).send({ error: phase })
     const work = item.workflow
+    if (phase === 'generating' || change.action === 'reanalyze') {
+      if (!openai || committedCents(work.visionRuns ?? []) >= draftAiLimitCents) {
+        return reply.code(409).send({ error: 'Analysis unavailable' })
+      }
+      work.refresh = change.action === 'reanalyze' ? 'photos' : 'model'
+      work.labelPhoto = change.action === 'reanalyze' ? change.labelPhoto : undefined
+      delete work.refreshFailed
+    }
     if ('review' in change) {
+      const ref = work.reference
+      if (ref?.status === 'matched' && (ref.model !== change.review.model || ref.category !== change.review.category)) {
+        const text = change.review.agentDescription
+        if (withoutReference(text, ref) !== text) return reply.code(400).send({ error: 'Review model specifications' })
+        delete work.reference
+      }
+      if (work.refresh === 'model') delete work.reference
+      if (!work.reference) delete work.knowledgeFull
       work.review = change.review
       if (!matchesResearch(work, change.review)) work.research = []
       work.approval = change.action === 'approve' ? {
@@ -136,6 +165,15 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       if (!current.rowCount) {
         await db.query('ROLLBACK')
         return reply.code(409).send({ error: 'stale' })
+      }
+      // A rewrite may already have reserved part of this draft's budget. Serialize new paid work.
+      if (work.refresh) {
+        const active = await db.query(`SELECT 1 FROM listing_rewrites WHERE sku=$1 AND NOT finished
+          AND expires_at>clock_timestamp()`, [sku])
+        if (active.rowCount) {
+          await db.query('ROLLBACK')
+          return reply.code(409).send({ error: 'A rewrite is in progress' })
+        }
       }
       if (change.action === 'simulate') {
         const key = sku + '-' + item.revision

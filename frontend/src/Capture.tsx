@@ -112,7 +112,7 @@ export function Capture({ children, done, openai, comps }: Props) {
       setRequestId(id)
       const response = await fetch('/api/captures', {
         method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, compsPricing: comps }),
+        body: JSON.stringify({ id, photos, notes, reviewed: checked, openai, compsPricing: comps, modelResearch: openai }),
       })
       if (response.status === 409) {
         setError('The analysis settings or draft changed. Reload and review the photos again.')
@@ -143,6 +143,11 @@ export function Capture({ children, done, openai, comps }: Props) {
   return (
     <>
       <div className="capture">
+        {openai ? <strong>OpenAI image analysis &middot; {comps ? 'CompsAPI pricing' : 'Manual pricing'}</strong>
+          : <Alert severity="warning">
+            <strong>Local demo only.</strong> Image analysis is off. Only sample photos generate product details.
+            Use synthetic photos here or enable image analysis and reload before adding a real product.
+          </Alert>}
         <p>Choose photos of one item. The first photo is the cover.</p>
         <div className="pickers">
           <label><Camera size={22} />Take photos
@@ -180,13 +185,13 @@ export function Capture({ children, done, openai, comps }: Props) {
                 placeholder="Missing the original box"
                 onChange={(e) => { setNotes(e.target.value); setChecked(false); setRequestId(''); setCount(0) }} />
             </label>
+            {openai && <small>Keep the public model marking visible and cover serial numbers before uploading.</small>}
             <label className="tick">
               <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
               I checked photos and notes for faces, addresses and serial numbers.
-              {openai ? ' I agree to send them to OpenAI for analysis.' : ' These are safe to share.'}
+              {openai ? ' I agree to send them to OpenAI for analysis and allow a manufacturer search using only the public brand and model for Agent knowledge.' : ' These are safe to share.'}
               {comps && ' I agree to share product search terms with CompsAPI for pricing.'}
             </label>
-            {!openai && <small>Local demo · Use synthetic photos only. Sample analysis and rates are simulated.</small>}
             {busy ? <span role="status">Saving photos · {count} of {files.length}. Keep this window open.</span> :
               <>
                 <Button disabled={!checked} variant="contained" onClick={() => void generate(false)}>
@@ -240,7 +245,7 @@ export function Resume({ item, reload }: { item: Details; reload: () => void }) 
         ))}
       </div>
       <p>{item.workflow!.notes}</p>
-      {item.workflow!.openai && <Alert severity="info">This listing was reviewed for OpenAI image analysis.</Alert>}
+      {item.workflow!.openai && <Alert severity="info">This listing was reviewed for OpenAI image analysis.{item.workflow!.modelResearch && ' Public brand and model research is enabled.'}</Alert>}
       {message && <Alert severity="warning">{message}</Alert>}
       {busy ? <CircularProgress /> : <label>Retry missing photos
         <input type="file" accept={types} multiple onChange={(e) => void resume(e.currentTarget)} />

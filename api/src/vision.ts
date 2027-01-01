@@ -1,13 +1,21 @@
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import type { Analysis } from '../../shared/listing.ts'
+import { draftCondition } from '../../shared/review.ts'
 
 const instructions = readFileSync('listing-drafter.md', 'utf8')
 const short = z.string().trim().max(120)
+const coordinate = z.int().min(0).max(1000)
+const label = z.strictObject({
+  photo: z.int().min(1).max(10),
+  rotation: z.enum(['0', '90', '180', '270', 'unknown']).describe('Clockwise degrees needed to make the text upright.'),
+  left: coordinate, top: coordinate, right: coordinate, bottom: coordinate,
+}).nullable().describe('Locate the clearest product identification label even if unreadable or inverted. Use per-thousand coordinates in the unrotated photo, measured from top left. Null if none.')
 const result = z.strictObject({
+  label: label.optional(),
   evidence: z.array(z.strictObject({
     photo: z.int().min(1).max(10),
-    detail: z.string().trim().min(1).max(240).describe('Visible features and legible product markings with exact values and units.'),
+    detail: z.string().trim().min(1).max(240).describe('Visible features and ratings with units. Put the exact public model marking in its own entry "Model: <code>" including the suffix. Never transcribe serial numbers.'),
   })).max(20),
   multiple: z.boolean(),
   brand: short,
@@ -20,13 +28,16 @@ const result = z.strictObject({
   draft: z.strictObject({
     title: z.string().trim().max(80),
     description: z.string().trim().max(2500),
-    condition: short,
+    condition: draftCondition,
     defects: z.string().trim().max(500),
-    agentDescription: z.string().trim().max(3000),
+    agentDescription: z.string().trim().max(3000).describe(
+      'Standalone product facts for an offline assistant. Distinguish observations, seller-confirmed facts and unknowns.',
+    ),
   }),
 })
 const photoCount = z.int().min(1).max(10)
-const schema = z.toJSONSchema(result)
+// Require a location or explicit null on new requests. Historical responses predate the locator.
+const schema = z.toJSONSchema(result.required({ label: true }))
 
 /** Build the model-independent part of a Responses request. Never include original files or private fields. */
 export function visionRequest(copies: Buffer[], publicNotes: string) {
@@ -64,6 +75,7 @@ export function readProposal(response: unknown): unknown {
 export function readAnalysis(response: unknown, count: number): Analysis {
   photoCount.parse(count)
   const analysis = result.parse(readProposal(response))
+  if (analysis.label && analysis.label.photo > count) throw new Error('Unknown label photo')
   if (analysis.evidence.some((item) => item.photo > count)) throw new Error('Unknown evidence photo')
   if (analysis.multiple || analysis.confidence === 'low' || !analysis.model) {
     if (analysis.model || !analysis.question) throw new Error('Ambiguous identification requires clarification')

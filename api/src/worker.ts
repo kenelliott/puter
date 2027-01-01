@@ -2,11 +2,13 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Pool } from 'pg'
-import { minimumLiveSales, pricing, type Phase, type Workflow } from '../../shared/listing.ts'
+import { minimumLiveSales, pricing, publicPost, referenceText, remainingQuestions, withoutReference, type Analysis, type Phase, type VisionRun, type Workflow } from '../../shared/listing.ts'
 import { linkedResearch } from '../../shared/review.ts'
 import { connect, target } from './database.ts'
 import { generate, identify, prepareProposal, research } from './drafting.ts'
-import { analyze, committedCents, devProvider, type Provider } from './openai.ts'
+import { analyze, committedCents, devProvider, generateProposal, type Provider } from './openai.ts'
+import { applyLabel, labelRequest, locateLabel } from './labels.ts'
+import { modelLookup, readSpecifications, sellerLookup } from './specifications.ts'
 import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
 import { cachedSales, compsSales, devSoldLookup, verifiedSales, type SoldLookup } from './comps.ts'
@@ -37,21 +39,122 @@ async function claim(pool: Pool, id: string) {
     )
     UPDATE items i SET workflow=jsonb_set(i.workflow,'{claim}',
       jsonb_build_object('id',$1::text,'until',clock_timestamp() +
-        CASE WHEN i.phase='researching' THEN interval '6 minutes' ELSE interval '2 minutes' END))
+        CASE WHEN i.phase='researching' THEN interval '6 minutes' WHEN i.phase='analyzing' THEN interval '4 minutes' ELSE interval '2 minutes' END))
     FROM candidate c WHERE i.sku=c.sku
     RETURNING i.sku,i.revision,i.phase,i.workflow - 'claim' AS workflow,c.expired`, [id])
   return rows[0]
 }
 
-async function identifyItem(pool: Pool, job: Job, id: string, adapters: Adapters): Promise<Phase> {
+// Keep the claim intact and persist the hold before either paid inference.
+async function reserveRun(pool: Pool, job: Job, id: string, pending: VisionRun) {
   const { sku, revision, phase, workflow: work } = job
+  const saved = await pool.query(`UPDATE items SET workflow=workflow || $5::jsonb WHERE ${owned}`,
+    [sku, revision, phase, id, { attempts: work.attempts, costCents: work.costCents, visionRuns: [...(work.visionRuns ?? []), pending] }])
+  return saved.rowCount === 1
+}
+
+// A capture can be refreshed after paid title/description rewrites. Include those holds as well.
+async function spent(pool: Pool, job: Job) {
+  const runs = job.workflow.visionRuns ?? []
+  if (!job.workflow.refresh) return committedCents(runs)
+  const { rows } = await pool.query<{ run: VisionRun }>(
+    'SELECT run FROM listing_rewrites WHERE sku=$1 AND run IS NOT NULL', [job.sku])
+  return committedCents([...runs, ...rows.map(row => row.run)])
+}
+
+async function enrichKnowledge(pool: Pool, job: Job, id: string, adapters: Adapters) {
+  const work = job.workflow
+  const manual = work.refresh === 'model'
+  if (!work.openai || (!manual && !work.modelResearch) || work.webPricing || work.reference) return
+  const analysis = work.analysis!
+  if (work.refresh === 'photos' && (work.review.model !== analysis.model || work.review.category !== analysis.category)) return
+  const lookup = manual ? sellerLookup(analysis, work.review.model) : modelLookup(analysis)
+  if (!lookup) {
+    work.reference = { status: 'unidentified' }
+    return
+  }
+  const runs = work.visionRuns ??= []
+  if (!('vision' in adapters) || job.expired) {
+    work.reference = { status: 'unavailable' }
+    return
+  }
+  const category = work.refresh ? work.review.category : analysis.category
+  const { run, proposal } = await generateProposal(adapters.vision, lookup, await spent(pool, job),
+    pending => reserveRun(pool, job, id, pending), result => readSpecifications(result, lookup, category))
+  runs.push(run)
+  work.costCents += run.costCents
+  work.reference = proposal ?? { status: run.outcome === 'budget' ? 'budget' : 'unavailable' }
+  // Append only a new result. An older reference may have been edited or removed deliberately.
+  if (work.refresh && proposal?.status === 'matched') {
+    const text = work.review.agentDescription
+    const extra = referenceText(proposal)
+    const updated = [text, extra].filter(Boolean).join('\n\n')
+    if (!text.includes(extra)) {
+      if (updated.length <= 12000) work.review.agentDescription = updated
+      else work.knowledgeFull = true
+    }
+  }
+}
+
+/** One optional read of a single label, inside the same claim and the same draft limit. */
+async function checkLabel(pool: Pool, job: Job, id: string, provider: Provider, photos: Buffer[], analysis: Analysis) {
+  const work = job.workflow
+  const label = locateLabel(analysis, work.labelPhoto)
+  if (!label) return analysis
+  const request = await labelRequest(photos[label.photo - 1], label).catch(() => null)
+  if (!request) return { ...analysis, label, identification: 'unavailable' as const }
+  const { run, proposal } = await generateProposal(provider, request, await spent(pool, job),
+    pending => reserveRun(pool, job, id, pending), result => applyLabel(result, analysis, label))
+  work.visionRuns!.push(run)
+  work.costCents += run.costCents
+  return proposal ?? { ...analysis, label, identification: run.outcome === 'budget' ? 'budget' as const : 'unavailable' as const }
+}
+
+/** Only replace first-pass suggestions still untouched by the seller. Never change terms or approval. */
+function mergePhotos(work: Workflow, next: Analysis) {
+  const previous = work.analysis!
+  const review = work.review
+  const original = generate(work, previous)
+  const reference = work.reference
+  const keepModel = !!review.model && review.model !== previous.model
+  const same = next.model === previous.model && next.category === previous.category && next.brand === previous.brand
+  if (!same) {
+    delete work.reference
+    delete work.marketSearch
+    delete work.knowledgeFull
+    work.research = []
+    review.parcel.confirmed = false
+  }
+  const fresh = generate(work, next)
+  if (!keepModel && (next.model || !review.model)) review.model = next.model
+  if (review.category === original.category && next.category) review.category = next.category
+  if (review.model === next.model && review.category === next.category) {
+    for (const key of ['title', 'description', 'defects', 'condition'] as const) {
+      if (review[key] === original[key] && fresh[key]) review[key] = fresh[key]
+    }
+  }
+  if (review.agentDescription === original.agentDescription && review.model === next.model && !keepModel) review.agentDescription = fresh.agentDescription
+  else if (!same) review.agentDescription = withoutReference(review.agentDescription, reference)
+}
+
+function finishRefresh(work: Workflow): Phase {
+  delete work.refresh
+  delete work.labelPhoto
+  const analysis = work.analysis!
+  const question = work.review.model === analysis.model ? analysis.question : remainingQuestions(analysis.question)
+  return work.review.model && !analysis.multiple && !question ? 'ready' : 'needs-info'
+}
+
+async function identifyItem(pool: Pool, job: Job, id: string, adapters: Adapters): Promise<Phase> {
+  const { sku, workflow: work } = job
   if (work.attempts >= 3) return 'failed'
   work.attempts++
   const photos = await pool.query<{ preview: Buffer }>(
     'SELECT preview FROM item_photos WHERE sku=$1 ORDER BY array_position($2::text[],digest)',
     [sku, work.photos])
   if (photos.rowCount !== work.photos.length) return 'failed'
-  const request = visionRequest(photos.rows.map((p) => p.preview), work.notes)
+  const previews = photos.rows.map(p => p.preview)
+  const request = visionRequest(previews, work.notes)
   if (work.openai !== true) {
     // Enabling the provider cannot opt in a queued, resumed or legacy capture.
     if (work.visionRuns?.length) return 'failed'
@@ -60,16 +163,15 @@ async function identifyItem(pool: Pool, job: Job, id: string, adapters: Adapters
   } else {
     if (!('vision' in adapters)) return 'failed'
     const runs = work.visionRuns ??= []
-    const result = await analyze(adapters.vision, request, committedCents(runs), async (pending) => {
-      // Persist the attempt and hold together, leaving the claim intact if this worker crashes.
-      const saved = await pool.query(`UPDATE items SET workflow=workflow || $5::jsonb WHERE ${owned}`,
-        [sku, revision, phase, id, { attempts: work.attempts, visionRuns: [...runs, pending] }])
-      return saved.rowCount === 1
-    })
+    const result = await analyze(adapters.vision, request, await spent(pool, job),
+      pending => reserveRun(pool, job, id, pending))
     runs.push(result.run)
     work.costCents += result.run.costCents
-    work.analysis = result.analysis && prepareProposal(result.analysis)
     if (!result.analysis) return 'failed'
+    const prepared = prepareProposal(result.analysis)
+    const next = await checkLabel(pool, job, id, adapters.vision, previews, prepared)
+    if (work.refresh === 'photos') mergePhotos(work, next)
+    work.analysis = next
   }
   return 'researching'
 }
@@ -80,7 +182,8 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
     // No automatic resubmission after an uncertain outcome. Retain any billing hold.
     const last = work.visionRuns?.at(-1)
     if (last?.outcome === 'pending') last.outcome = 'expired'
-    return 'failed'
+    // A lost optional lookup must not discard the completed photo draft or trigger another search.
+    if (job.phase !== 'generating' || (!work.modelResearch && work.refresh !== 'model') || !work.analysis) return 'failed'
   }
   if (job.phase === 'analyzing') return identifyItem(pool, job, id, adapters)
   const analysis = work.analysis!
@@ -88,6 +191,7 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
     if (work.openai) {
       // A queued draft reviewed for the retired web provider has no CompsAPI consent.
       if (!work.compsPricing || work.webPricing) return 'generating'
+      if (work.refresh && (work.review.model !== analysis.model || work.review.category !== analysis.category)) return 'generating'
       const product = productTerms(analysis)
       const today = adapters.today ?? new Date().toISOString().slice(0, 10)
       const score = product && adapters.judge ? saleScorer(adapters.judge, product, analysis.draft) : undefined
@@ -102,6 +206,13 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
       ? linkedResearch(adapters.research({ brand, model, category })) : []
     return 'generating'
   }
+  await enrichKnowledge(pool, job, id, adapters)
+  if (work.refresh) {
+    if (work.refresh === 'photos' && work.review.askingCents === null && work.marketSearch) {
+      work.review.askingCents = pricing(work.research, minimumLiveSales)?.recommended ?? null
+    }
+    return finishRefresh(work)
+  }
   const review = generate(work, analysis)
   review.askingCents = pricing(work.research, work.marketSearch ? minimumLiveSales : 1)?.recommended ?? null
   work.review = review
@@ -113,6 +224,7 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
   const id = randomUUID()
   const job = await claim(pool, id)
   if (!job) return false
+  const refreshing = !!job.workflow.refresh
   let next: Phase
   try {
     next = await advance(pool, job, id, adapters)
@@ -120,10 +232,20 @@ export async function processNext(pool: Pool, adapters: Adapters = { identify, r
     next = 'failed'
   }
   const { sku, revision, phase, workflow } = job
+  if (next === 'failed' && workflow.refresh) {
+    // The previous draft remains usable even when the optional refresh fails.
+    workflow.refreshFailed = true
+    delete workflow.refresh
+    delete workflow.labelPhoto
+    next = workflow.review.model ? 'ready' : 'needs-info'
+  }
   const { review } = workflow
   const saved = await pool.query(`UPDATE items SET phase=$5, workflow=$6, title=COALESCE(NULLIF($7,''),title),
-    description=$8, asking_cents=$9, revision=revision+1 WHERE ${owned}`,
-    [sku, revision, phase, id, next, workflow, review.title, review.description, review.askingCents])
+    description=$8, asking_cents=$9, condition=CASE WHEN $10 THEN $11 ELSE condition END,
+    revision=revision+1 WHERE ${owned}`,
+    [sku, revision, phase, id, next, workflow, review.title,
+      refreshing ? publicPost(review, 'eBay').description : review.description, review.askingCents,
+      refreshing, review.condition])
   return saved.rowCount === 1
 }
 
@@ -176,8 +298,8 @@ export async function recoverCachedPrices(pool: Pool, today: string) {
 }
 
 // Interactive rewrites must not wait behind a long photo or pricing job.
-async function serveRewrites(pool: Pool, provider: Provider) {
-  while (true) {
+async function serveRewrites(pool: Pool, provider: Provider, signal: AbortSignal) {
+  while (!signal.aborted) {
     if (!await processRewrite(pool, provider)) await sleep(500)
   }
 }
@@ -191,9 +313,16 @@ if (import.meta.main) {
   const judge = localJudge(mode, !!comps, fetch)
   const adapters = vision ? { vision, research, comps, judge } : { identify, research }
   const pool = await connect(mode)
-  if (vision) void serveRewrites(pool, vision)
-  if (comps) await recoverCachedPrices(pool, new Date().toISOString().slice(0, 10))
-  while (true) {
-    if (!await processNext(pool, adapters)) await sleep(1000)
+  // On a development reload, finish claimed work before handing off to the next process.
+  const shutdown = new AbortController()
+  process.once('SIGTERM', () => shutdown.abort())
+  process.once('SIGINT', () => shutdown.abort())
+  async function serveCaptures() {
+    if (comps) await recoverCachedPrices(pool, new Date().toISOString().slice(0, 10))
+    while (!shutdown.signal.aborted) {
+      if (!await processNext(pool, adapters)) await sleep(1000)
+    }
   }
+  await Promise.all([serveCaptures(), vision && serveRewrites(pool, vision, shutdown.signal)])
+  await pool.end()
 }

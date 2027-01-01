@@ -1,3 +1,4 @@
+import type { ListingCondition } from '../../shared/review.ts'
 import type { PrismaClient } from '../generated/client/index.js'
 
 const fb = 'Facebook'
@@ -8,7 +9,7 @@ type Fixture = {
   title: string
   description: string
   image: string
-  condition: string
+  condition: ListingCondition
   status: 'active' | 'sold' | 'pending' | 'removed' | 'draft'
   channels: string[]
   price: number
@@ -26,7 +27,7 @@ const fixtures: Fixture[] = [
     id: 5,
     title: 'Fujifilm X-T30 II Camera',
     image: 'camera',
-    condition: 'Like new',
+    condition: 'Used - Like New',
     description:
       'Silver mirrorless camera with a 15–45 mm zoom lens. Includes a battery, USB cable and strap. The screen has had a protector since day one.',
     status: 'active',
@@ -52,7 +53,7 @@ const fixtures: Fixture[] = [
     id: 6,
     title: 'Leather Lounge Chair',
     image: 'chair',
-    condition: 'Good',
+    condition: 'Used - Good',
     description:
       'Cognac leather cushions on a solid walnut frame. Light patina on the arms. Measures 30 inches wide and 32 inches deep.',
     status: 'pending',
@@ -79,7 +80,7 @@ const fixtures: Fixture[] = [
     id: 7,
     title: 'Sony WH-1000XM5',
     image: 'headphones',
-    condition: 'Excellent',
+    condition: 'Used - Good',
     description:
       'Black wireless noise-canceling headphones with carrying case and charging cable. Both ear pads are clean and intact.',
     status: 'sold',
@@ -102,7 +103,7 @@ const fixtures: Fixture[] = [
     id: 8,
     title: 'Green & White Sneakers',
     image: 'sneakers',
-    condition: 'Like new',
+    condition: 'Used - Like New',
     description:
       'Low-top leather sneakers in white and forest green, US size 10. Worn twice indoors. Original box included.',
     status: 'active',
@@ -123,7 +124,7 @@ const fixtures: Fixture[] = [
     id: 9,
     title: 'Orange Mushroom Lamp',
     image: 'lamp',
-    condition: 'Excellent',
+    condition: 'Used - Good',
     description:
       'Glossy tangerine dome lamp with a warm LED bulb and inline switch. Stands 14 inches tall.',
     status: 'removed',
@@ -139,7 +140,7 @@ const fixtures: Fixture[] = [
     id: 10,
     title: 'Canvas Hiking Backpack',
     image: 'pack',
-    condition: 'Good',
+    condition: 'Used - Good',
     description:
       'Olive green waxed canvas pack with leather straps, padded back and two side pockets. Slight fading on the lid.',
     status: 'active',
@@ -153,7 +154,7 @@ const fixtures: Fixture[] = [
     id: 11,
     title: 'MacBook Air 13″ M1',
     image: 'laptop',
-    condition: 'Excellent',
+    condition: 'Used - Good',
     description:
       'Silver 13-inch MacBook Air, 8 GB memory and 256 GB SSD. Battery health is 91%. Includes the original charger.',
     status: 'pending',
@@ -176,7 +177,7 @@ const fixtures: Fixture[] = [
     id: 12,
     title: 'Belt-Drive Turntable',
     image: 'turntable',
-    condition: 'Very good',
+    condition: 'Used - Good',
     description:
       'Two-speed record player with a built-in preamp and a recently replaced belt. Includes the power adapter. Record shown for scale.',
     status: 'removed',
@@ -195,7 +196,7 @@ const fixtures: Fixture[] = [
     id: 1,
     title: 'Oak side table',
     image: 'table',
-    condition: 'Good',
+    condition: 'Used - Good',
     description: 'Round solid oak side table with splayed legs. One faint water ring on the top.',
     status: 'draft',
     channels: [],
@@ -208,7 +209,7 @@ const fixtures: Fixture[] = [
     id: 2,
     title: 'Adjustable desk lamp',
     image: 'task-lamp',
-    condition: 'Very good',
+    condition: 'Used - Good',
     description: 'Matte black spring-arm task light with weighted base. Cord and switch work smoothly.',
     status: 'active',
     channels: [fb],
@@ -221,7 +222,7 @@ const fixtures: Fixture[] = [
     id: 3,
     title: 'Folding camp chair',
     image: 'camp-chair',
-    condition: 'Good',
+    condition: 'Used - Good',
     description: 'Packable olive camping chair with armrests and a cup holder. Carry bag included.',
     status: 'pending',
     channels: [fb],
@@ -237,7 +238,7 @@ const fixtures: Fixture[] = [
     id: 4,
     title: 'Ceramic planter',
     image: 'planter',
-    condition: 'Like new',
+    condition: 'Used - Like New',
     description: 'Speckled cream ceramic planter with a rooted pothos and drainage saucer.',
     status: 'sold',
     channels: [fb],

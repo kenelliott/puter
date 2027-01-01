@@ -2,12 +2,25 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import config from '../vite.config.ts'
+import docker from '../vite.docker.ts'
 
 // Keep the checks scoped to the whole repository when Vitest runs inside frontend/.
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 
 it('disables environment file loading in the frontend', () => {
   expect(config.envDir).toBe(false)
+  expect(docker.envDir).toBe(false)
+})
+
+it('uses polling behind the gateway only in Docker and keeps the optional host proxy separate', () => {
+  expect(docker.server).toMatchObject({
+    host: '0.0.0.0', port: 5173, strictPort: true, cors: false,
+    watch: { usePolling: true, followSymlinks: false },
+  })
+  expect(docker.server?.proxy).toBeUndefined()
+  expect(config.server).toMatchObject({
+    host: '127.0.0.1', port: 5174, proxy: { '/api': { target: 'http://127.0.0.1:5173', ws: true } },
+  })
 })
 
 it('ignores sensitive filenames in the root and nested projects', () => {

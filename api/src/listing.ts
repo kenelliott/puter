@@ -45,6 +45,7 @@ export const listingEdit = z.strictObject({
   revision: z.int32().positive(),
   title: fields.title,
   description: fields.description.removeDefault(),
+  condition: fields.condition,
   askingCents: cents,
   status: z.enum(['draft', 'active', 'removed', 'sold', 'pending']),
   facebookUrl: listingUrl(/^https:\/\/(?:(?:www|m)\.)?facebook\.com\/marketplace\/item\/\d+\/?(?:[?#].*)?$/i),
@@ -115,7 +116,7 @@ export async function saveListing(pool: Pool, sku: string, edit: Edit) {
   try {
     const result = await pool.query(
       `UPDATE items SET title=$3, description=$4, asking_cents=$5, facebook_url=$6, ebay_url=$7,
-        status=$8, revision=revision+1,
+        status=$8, condition=COALESCE($11, condition), revision=revision+1,
         workflow=jsonb_set(workflow,'{approval}','null'::jsonb),
         agreed_cents=CASE WHEN status=$8 THEN agreed_cents ELSE $9 END,
         event_at=CASE WHEN status=$8 THEN event_at WHEN $8 IN ('sold','removed') THEN CURRENT_TIMESTAMP
@@ -123,7 +124,7 @@ export async function saveListing(pool: Pool, sku: string, edit: Edit) {
         notes=CASE WHEN status=$8 THEN notes END
        WHERE sku=$1 AND revision=$2`,
       [sku, edit.revision, edit.title, edit.description, edit.askingCents, edit.facebookUrl,
-        edit.ebayUrl, edit.status, amount, pickup],
+        edit.ebayUrl, edit.status, amount, pickup, edit.condition],
     )
     return result.rowCount === 1 ? 'ok' : 'stale'
   } catch (error) {

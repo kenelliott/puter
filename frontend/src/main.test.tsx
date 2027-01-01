@@ -280,11 +280,23 @@ async function edit(title = 'Camera', data = listings) {
   return api
 }
 
+it('keeps unknown legacy condition notes intact on unrelated edits', async () => {
+  await edit('Camera', [{ ...camera, condition: 'Excellent' }])
+  expect(screen.getByText(/Previous condition.*Excellent/)).toBeTruthy()
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('')
+  change(/Title/, 'Kit')
+  click('Save changes')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit listing' })).toBeNull())
+  expect(lastEdit()).not.toHaveProperty('condition')
+})
+
 it('prefills the editor, saves the revision and shows updated details and links', async () => {
   const api = await edit()
   expect(screen.getByDisplayValue('Camera')).toBeTruthy()
   expect(screen.getByDisplayValue('Silver kit')).toBeTruthy()
   expect(screen.getByDisplayValue('89.00')).toBeTruthy()
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('Used - Good')
+  change('Condition', 'Used - Like New')
   change(/Title/, 'Camera kit')
   change('Description', 'Includes lens')
   change(/Asking price/, '92.05')
@@ -293,7 +305,7 @@ it('prefills the editor, saves the revision and shows updated details and links'
   change('eBay URL', ebayUrl)
   const changes = {
     title: 'Camera kit', description: 'Includes lens', status: 'removed', askingCents: 9205,
-    facebookUrl, ebayUrl, revision: 3,
+    facebookUrl, ebayUrl, revision: 3, condition: 'Used - Like New',
   }
   const updated = { ...camera, ...changes, revision: 4 }
   api.mockImplementation(async (url) =>
@@ -304,6 +316,7 @@ it('prefills the editor, saves the revision and shows updated details and links'
     method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-Puter-Client': 'local' },
   }))
   expect(lastEdit()).toEqual(changes)
+  expect(screen.getByText('A · Used - Like New')).toBeTruthy()
   for (const [name, url] of [['Facebook Marketplace', facebookUrl], ['eBay', ebayUrl]]) {
     const link = screen.getByRole('link', { name })
     expect(link.getAttribute('href')).toBe(url)
@@ -347,6 +360,7 @@ function lastEdit() {
 
 it('saves empty draft prices and links, and locks completed sale status', async () => {
   await edit('Desk')
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('')
   click('Save changes')
   await screen.findByText(/Unpublished/)
   expect(lastEdit()).toMatchObject({ askingCents: null, facebookUrl: null, ebayUrl: null })
@@ -490,6 +504,8 @@ it('checks draft prices and reports failures before saving integer cents', async
   const dialog = within(screen.getByRole('dialog'))
   change(/Title/, 'Test')
   change(/SKU/, 'sku1')
+  expect(dialog.getByLabelText<HTMLSelectElement>('Condition').value).toBe('Used - Good')
+  change('Condition', 'New')
   change(/Private minimum/, '55')
   const submit = () => fireEvent.submit(dialog.getByText('Save draft').closest('form')!)
   submit()
@@ -513,6 +529,7 @@ it('checks draft prices and reports failures before saving integer cents', async
         sku: 'SKU1',
         title: 'Test',
         description: '',
+        condition: 'New',
         askingCents: 7550,
         minimumCents: 5500,
       }),

@@ -1,12 +1,31 @@
 /** Seller review contract. Never serialize a Review as marketplace or model input. */
-import { maxPriceCents, type Comparable, type Review } from './review.ts'
+import { conditionChoice, defaultListingCondition, maxPriceCents, type Comparable, type Review } from './review.ts'
 
 export type { Comparable, Review }
-/** Shared estimated ceiling for image analysis and all rewrites on one development draft. */
+/** Shared estimated ceiling for analysis, model research and rewrites on one draft. */
 export const draftAiLimitCents = 25
 export type Market = Review['markets'][number]
 export type Parcel = Review['parcel']
+export type PhotoLabel = {
+  photo: number
+  rotation: '0' | '90' | '180' | '270' | 'unknown'
+  left: number; top: number; right: number; bottom: number
+}
+export const identificationMessages = {
+  missing: 'No exact public model was identified in the photos.',
+  uncertain: 'The photo analysis asked for confirmation of the model.',
+  private: 'The marking could not be separated from a private identifier.',
+  unsupported: 'The full model code was missing from the photo evidence or conflicted with another marking.',
+  multiple: 'The photos may show more than one product.',
+  unreadable: 'The label check could not verify a complete public model code.',
+  conflict: 'The label reading conflicts with another model marking. Check the full code and suffix.',
+  unavailable: 'The label check could not finish. Review the analysis usage above.',
+  budget: 'The label check would exceed the draft budget.',
+  recovered: 'The label check verified the full model code.',
+}
 export type Analysis = {
+  label?: PhotoLabel | null
+  identification?: keyof typeof identificationMessages
   multiple: boolean
   brand: string
   model: string
@@ -29,7 +48,17 @@ export const limitMessages = {
   usage: 'The OpenAI organization reached its approved usage limit.',
 }
 
+export type ModelReference = {
+  status: 'matched'
+  model: string
+  category: string
+  title: string
+  url: string
+  facts: string[]
+} | { status: 'unidentified' | 'no-match' | 'unavailable' | 'budget' }
+
 export type VisionRun = {
+  purpose?: 'specifications' | 'label'
   model: string
   providerStatus?: number
   limit?: keyof typeof limitMessages
@@ -47,6 +76,13 @@ export type Workflow = {
   openai?: boolean
   webPricing?: boolean // Historical evidence only. Never authorizes a lookup.
   compsPricing?: boolean
+  // Only newly reviewed captures explicitly authorize a public model search.
+  modelResearch?: boolean
+  reference?: ModelReference
+  refresh?: 'photos' | 'model'
+  refreshFailed?: boolean
+  knowledgeFull?: boolean
+  labelPhoto?: number
   photos: string[]
   notes: string
   review: Review
@@ -78,14 +114,59 @@ export function photoPath(sku: string, digest: string) {
   return '/api/captures/' + sku + '/photos/' + digest
 }
 
-export function suggestedAgentDescription(analysis: Analysis) {
-  return analysis.draft?.agentDescription || 'Operation and included accessories have not been verified.'
+// References to features or testing of "this model" do not dispute its identity.
+export function asksForModel(question: string) {
+  return /\b(?:what|which)\s+(?:is\s+)?(?:the\s+)?(?:exact\s+|full\s+)?model\b/i.test(question) ||
+    /\b(?:provide|verify|confirm|read|check|share|show|need|identify|know|see)\s+(?:the\s+|its\s+|this\s+)?(?:exact\s+|full\s+)?model\b(?!\s+(?:works|has|comes|includes|supports|can|was|is working)\b)/i.test(question) ||
+    /\bmodel(?: number| code)?\s+(?:is\s+)?(?:unknown|unclear|unreadable|missing|illegible)|\bmodel(?: number|code)?\s*\?/i.test(question)
+}
+
+export function remainingQuestions(question: string) {
+  return question.split(/(?<=[.!?])\s+|\n+/).filter(sentence => !asksForModel(sentence)).join(' ')
+}
+
+/** Only compact public codes can trigger research from the seller's model field. */
+export function manualModelCode(model: string) {
+  return /^(?=.*[a-z])(?=.*\d)[a-z0-9]+(?:-[a-z0-9]+)*(?: (?:ii|iii|iv|pro|max|plus))?$/i.test(model) &&
+    model.length <= 50 && !/\d{7}|^(?:sn|serial|imei|sku|upc|ean)/i.test(model)
+}
+
+export function canRefresh(work: Workflow, phase: Phase | null) {
+  return work.openai === true && !work.webPricing && !work.approval && !!work.analysis &&
+    (phase === 'ready' || phase === 'needs-info')
+}
+
+export function referenceText(reference?: ModelReference) {
+  if (reference?.status !== 'matched') return ''
+  return [
+    'Manufacturer specifications for ' + reference.model,
+    ...reference.facts,
+    'These are model ratings. Actual performance, condition and included parts require seller confirmation.',
+  ].join('\n')
+}
+
+export function suggestedAgentDescription(analysis: Analysis, reference?: ModelReference) {
+  const base = analysis.draft?.agentDescription || 'Operation and included accessories have not been verified.'
+  return [base, referenceText(reference)].filter(Boolean).join('\n\n')
+}
+
+export function withoutReference(text: string, reference?: ModelReference) {
+  const block = referenceText(reference)
+  if (!block) return text
+  // Retain seller additions while removing unchanged reference lines, even after inline edits.
+  const generated = new Set(block.split('\n'))
+  const lines = text.split('\n')
+  const remaining = lines.filter(line => !generated.has(line.trim()))
+  return remaining.length === lines.length ? text : remaining.join('\n').trim()
 }
 
 /** A condition correction doesn't silently remove the original public disclosure. */
 export function reviewOriginalDefects(analysis: Analysis | null, fields: Pick<Review, 'condition' | 'defects'>) {
   const draft = analysis?.draft
-  return !!draft?.defects && fields.defects.trim() === draft.defects && fields.condition.trim() !== draft.condition
+  if (!draft?.defects || fields.defects.trim() !== draft.defects) return false
+  // An empty photo suggestion uses the seller's default without changing the defect disclosure.
+  const original = conditionChoice(draft.condition) || draft.condition || defaultListingCondition
+  return !!fields.condition && fields.condition.trim() !== original
 }
 
 export function suggestedCopy(analysis: Analysis | null, review: Review, notes: string) {

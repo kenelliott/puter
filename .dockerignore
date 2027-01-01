@@ -15,6 +15,7 @@
 **/*.sql.gz
 **/*.log
 
+**/puter-services.local
 **/.git
 **/.codex
 **/.vscode

@@ -13,6 +13,8 @@ import {
 } from '@mui/material'
 import { ExternalLink, Link2, MessageSquare, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { date, money, phaseNames, processing, useResource, type Channel, type Details } from './listings'
+import { ConditionField } from './Condition'
+import { conditionChoice, defaultListingCondition } from '../../shared/review'
 import { EditListing } from './EditListing'
 import { Capture, Resume } from './Capture'
 
@@ -187,7 +189,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
             <p className="description">{item.description}</p>
             <div className="facts">
               <span>
-                {item.sku} · {item.condition || 'Condition not set'}
+                {item.sku} · {conditionChoice(item.condition) || item.condition || 'Condition not set'}
               </span>
               <span>
                 {item.channels.join(' & ') || 'Unpublished'} · Created {date(item.createdAt, true)} CT
@@ -251,6 +253,7 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
           sku: String(form.get('sku')).trim().toUpperCase(),
           title: form.get('title'),
           description: form.get('description'),
+          condition: form.get('condition') || undefined,
           askingCents,
           minimumCents,
         }),
@@ -277,6 +280,7 @@ export function NewDraft({ close, saved, openai, comps }: Close & {
             label="SKU"
             helperText="Letters, numbers, underscores and hyphens"
           />
+          <ConditionField current={defaultListingCondition} />
           <TextField multiline rows={3} name="description" label="Description" />
           {['price', 'floor'].map((name) => (
             <TextField

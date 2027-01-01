@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.ts'
 import { demoPublisher } from '../src/captures.ts'
 import { identify, initialReview, research } from '../src/drafting.ts'
 import { readAnalysis, visionRequest } from '../src/vision.ts'
+import { specificationExample } from './specification-example.ts'
 import { checkPhotos } from './photo-check.ts'
 import { fingerprint, preview } from '../src/photos.ts'
 import { processNext, recoverCachedPrices } from '../src/worker.ts'
@@ -32,7 +33,7 @@ const mixer = {
   draft: {
     title: 'KitchenAid 5 Quart Tilt-Head Stand Mixer',
     description: 'This KitchenAid has a tilt head and a metallic finish. It’s the 5-quart size, rated at 325 watts.',
-    condition: 'Used', defects: 'There are a few marks on the housing.',
+    condition: 'Used - Good', defects: 'There are a few marks on the housing.',
     agentDescription: 'Confirm operation and which attachments are included.',
   },
 }
@@ -207,6 +208,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     const valid = responseFor(mixer)
     expect(() => readAnalysis({ ...valid, output: [...valid.output, ...valid.output] }, 4)).toThrow()
     for (const patch of [
+      { draft: { ...mixer.draft, condition: 'Excellent' } },
       { question: '' }, { model: 'Guess' }, { askingCents: 15000 }, { multiple: true, model: 'Guess' },
       { model: 'Example', confidence: 'high', evidence: [] },
       { evidence: [{ photo: 0, detail: 'Invalid' }] }, { draft: { ...mixer.draft, status: 'approved' } },
@@ -253,6 +255,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
 
   it('keeps analysis, pricing evidence and buyer-safe knowledge separate from publication', async () => {
     const { workflow } = await get(2)
+    expect(workflow.review.condition).toBe('Used - Good')
     const samples = workflow.research
     expect(samples.map((row: { url: string }) => row.url)).toEqual(
       [1, 2, 3, 4].map((id) => '/?sample-listing=xm5-' + id))
@@ -297,6 +300,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await app.inject({ method: 'DELETE', url: '/api/items/' + sku(1) + '?revision=4', headers })).statusCode).toBe(409)
     const save = () => app.inject(edit(1,4,'save',{review}))
     expect((await app.inject(edit(1,4,'save',{review:{...review,manual:[]}}))).statusCode).toBe(400)
+    expect((await app.inject(edit(1,4,'save',{review:{...review,condition:'Used'}}))).statusCode).toBe(400)
     const results = await Promise.all([save(),save()])
     expect(results.map((r) => r.statusCode).sort()).toEqual([204,409])
     await drain()
@@ -307,13 +311,13 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
   it('checks terms, invalidates edits, reconciles an accepted demo and blocks a second publication', async () => {
     const { workflow } = await get(2)
     const review = {
-      ...workflow.review, condition: 'Good', minimumCents: 15000, markets: ['Facebook','eBay'],
+      ...workflow.review, condition: 'Used - Good', minimumCents: 15000, markets: ['Facebook','eBay'],
       agentDescription: 'The case is included.\nBattery life is untested.',
       defects: 'Scratch on ear cup', fulfillment: 'both', fees: 2900, parcel: { ...workflow.review.parcel, confirmed: true },
     }
     const approve = (revision: number, patch = {}) => app.inject(edit(2,revision,'approve',{review:{...review,...patch}}))
     for (const invalid of [
-      { minimumCents: 18001 }, { askingCents: null }, { minimumCents: null }, { condition: '' }, { model: '' },
+      { minimumCents: 18001 }, { askingCents: null }, { minimumCents: null }, { condition: '' }, { condition: 'Good' }, { model: '' },
       { markets: [] }, { markets: ['Facebook'] }, { title: 'x'.repeat(81) }, { category: '' }, { description: '' },
       { parcel: workflow.review.parcel }, { fulfillment: 'shipping' }, { markets: ['other'] },
       { fees: 0 }, { fees: null }, { fees: 0, fulfillment: 'shipping', markets: ['eBay'] },
@@ -336,6 +340,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       expect((await offline.inject(edit(2,7,'simulate'))).statusCode).toBe(204)
       expect(sink.posts.size).toBe(1)
       const post = [...sink.posts.values()][0]
+      expect(post.condition).toBe('Used - Good')
       expect(post.description).toContain('Scratch on ear cup')
       expect(post).not.toHaveProperty('facts')
       expect(post).not.toHaveProperty('agentDescription')
@@ -379,7 +384,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     const answer = responseFor({
       ...identity, confidence: 'high', multiple: false, observation: 'Silver body.', question: '', accessories: '',
       evidence: [{ photo: 1, detail: 'Model marking on the camera body.' }],
-      draft: { title: 'Fujifilm X-T30 Camera', description: 'Silver body.', condition: '', defects: '',
+      draft: { title: 'Fujifilm X-T30 Camera', description: 'Silver body.', condition: 'Used - Fair', defects: '',
         agentDescription: 'Confirm lens inclusion.' },
     })
     await processNext(pool, { identify: () => readAnalysis(answer, 1), research })
@@ -399,6 +404,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     await drain()
     const { workflow } = await get(7)
     expect(workflow.research).toEqual([expect.objectContaining({ url: 'https://example.invalid/listing/1' })])
+    expect(workflow.review.condition).toBe('Used - Fair')
     expect(workflow.review.askingCents).toBe(16000)
   })
 
@@ -409,7 +415,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     const item = await get(6)
     expect(item.workflow.analysis.multiple).toBe(true)
     const review = { ...item.workflow.review, title: 'Mixed', description: 'Mixed', category: 'Test',
-      model: 'Test', condition: 'Good', markets: ['Facebook'], askingCents: 100, minimumCents: 100 }
+      model: 'Test', condition: 'Used - Good', markets: ['Facebook'], askingCents: 100, minimumCents: 100 }
     expect((await app.inject(edit(6,item.revision,'approve',{review}))).statusCode).toBe(400)
   })
 
@@ -429,9 +435,197 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     usage: { input_tokens: 10000, output_tokens: 500 },
   })
 
+  const exactMixer = () => Response.json({
+    ...responseFor({ ...mixer, model: 'MX-42', confidence: 'high', question: '', evidence: [{ photo: 1, detail: 'Model: MX-42' }] }),
+    usage: { input_tokens: 10000, output_tokens: 500 },
+  })
+  async function startLookup(n: number, send: Transport) {
+    const request = reviewed(n, camera)
+    const manifest = { ...request, payload: { ...request.payload, modelResearch: true } }
+    expect((await enabled.inject(manifest)).statusCode).toBe(201)
+    expect((await enabled.inject(request)).statusCode).toBe(409)
+    expect((await enabled.inject(put(n, camera))).statusCode).toBe(204)
+    const adapters = { vision: { settings: { ...settings, limitCents: 25 }, send }, research }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    return get(n)
+  }
+
+  it('reads one rotated label before research and keeps the public copy separate', async () => {
+    const label = { photo: 1, rotation: '180', left: 200, top: 250, right: 800, bottom: 650 }
+    const send = vi.fn<Transport>(async (url, init) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      const body = JSON.parse(String(init.body))
+      if (body.tools) return Response.json(specificationExample())
+      const proposal = body.text.format.name === 'product_label' ? { status: 'exact', model: 'MX-42', marking: 'Model' }
+        : { ...mixer, label, evidence: [], question: 'Is it tested?' }
+      return Response.json({ ...responseFor(proposal), usage: { input_tokens: 10000, output_tokens: 100 } })
+    })
+    const { workflow } = await startLookup(126, send)
+    expect(send).toHaveBeenCalledTimes(6)
+    expect(String(send.mock.calls[3][1].body)).not.toContain('No box')
+    expect(workflow).toMatchObject({ attempts: 1, costCents: 4,
+      analysis: { model: 'MX-42', question: 'Is it tested?', identification: 'recovered' },
+      review: { model: 'MX-42', agentDescription: expect.stringContaining('325 W') },
+      visionRuns: [{ outcome: 'completed' }, { purpose: 'label' }, { purpose: 'specifications' }] })
+  })
+
+  it('reanalyzes a reviewed draft once per revision, preserves edits and never falls back to demo', async () => {
+    const send = vi.fn<Transport>(async url => url.endsWith('/input_tokens') ? counted() : analyzed())
+    const { workflow } = await startLookup(127, send)
+    const review = { ...workflow.review, title: 'Edited mixer', agentDescription: 'My test note',
+      askingCents: 4300, minimumCents: 4200, condition: 'Used - Fair', markets: ['Facebook'] }
+    const fields = { review, reviewed: true, labelPhoto: 1 }
+    const request = edit(127, 4, 'reanalyze', fields)
+    expect((await app.inject(request)).statusCode).toBe(409)
+    expect((await enabled.inject(edit(127, 4, 'reanalyze', { review }))).statusCode).toBe(400)
+    expect((await enabled.inject(edit(127, 4, 'reanalyze', { ...fields, labelPhoto: 2 }))).statusCode).toBe(409)
+    const responses = await Promise.all([enabled.inject(request), enabled.inject(request)])
+    expect(responses.map(r => r.statusCode).sort()).toEqual([204, 409])
+    send.mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+      .mockResolvedValueOnce(counted()).mockResolvedValueOnce(Response.json({
+        ...responseFor({ model: 'MX-42', marking: 'Model No', status: 'exact' }),
+        usage: { input_tokens: 10000, output_tokens: 100 },
+      })).mockResolvedValueOnce(counted()).mockResolvedValueOnce(Response.json(specificationExample()))
+    const adapters = { vision: { settings: { ...settings, limitCents: 25 }, send }, research }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    const refreshed = await get(127)
+    expect(refreshed).toMatchObject({ revision: 8, phase: 'ready', workflow: {
+      attempts: 2, approval: null, analysis: { identification: 'recovered', model: 'MX-42' },
+      review: { ...review, model: 'MX-42', agentDescription: expect.stringContaining('My test note') },
+    } })
+    expect(refreshed.workflow.review.agentDescription).toContain('325 W')
+    expect(refreshed.workflow.refresh).toBeUndefined()
+    expect((await enabled.inject(edit(127, 8, 'reanalyze', { ...fields, review: refreshed.workflow.review }))).statusCode).toBe(204)
+    send.mockRejectedValueOnce(new Error('offline'))
+    await processNext(pool, adapters)
+    expect((await get(127)).workflow).toMatchObject({ attempts: 3, refreshFailed: true, review: refreshed.workflow.review })
+    expect((await enabled.inject(edit(127, 10, 'reanalyze', fields))).statusCode).toBe(409)
+  })
+
+  it('researches a seller-entered public code on save without resending photos or inventing evidence', async () => {
+    const send = vi.fn<Transport>(async (url, init) => url.endsWith('/input_tokens') ? counted()
+      : JSON.parse(String(init.body)).tools ? Response.json(specificationExample()) : analyzed())
+    const { workflow } = await startLookup(128, send)
+    const review = { ...workflow.review, model: 'MX-42', agentDescription: 'Private seller fact.' }
+    const fields = { review, researchModel: true }
+    const request = edit(128, 4, 'save', fields)
+    expect((await app.inject(request)).statusCode).toBe(409)
+    expect((await enabled.inject(edit(128, 4, 'save', { ...fields, review: { ...review, model: 'SN-999' } }))).statusCode).toBe(400)
+    expect((await enabled.inject(request)).statusCode).toBe(204)
+    expect((await enabled.inject(request)).statusCode).toBe(409)
+    expect(await processNext(pool, { vision: { settings: { ...settings, limitCents: 25 }, send }, research })).toBe(true)
+    const saved = await get(128)
+    expect(saved.workflow.analysis).toEqual(workflow.analysis)
+    expect(saved.workflow.review.agentDescription).toContain('Private seller fact.')
+    expect(saved.workflow.review.agentDescription).toContain('Power - 325 W')
+    expect(saved.workflow.reference.model).toBe('MX-42')
+    expect(send).toHaveBeenCalledTimes(4)
+    for (const [, init] of send.mock.calls.slice(2)) expect(String(init.body)).not.toMatch(/Private seller|data:image|No box/)
+    expect((await enabled.inject(edit(128, 6, 'save', { review: saved.workflow.review, researchModel: true }))).statusCode).toBe(409)
+  })
+
+  it('blocks photo refresh on demo drafts and retains the first pass when a label request exceeds budget', async () => {
+    await upload(129, camera)
+    await drain()
+    const demo = await get(129)
+    expect((await enabled.inject(edit(129, demo.revision, 'reanalyze',
+      { review: demo.workflow.review, reviewed: true }))).statusCode).toBe(409)
+    await uploadReviewed(130, camera)
+    const send = vi.fn<Transport>(async url => url.endsWith('/input_tokens') ? counted() : Response.json({
+      ...responseFor({ ...mixer, evidence: [{ photo: 1, detail: 'A label is visible.' }] }),
+      usage: { input_tokens: 10000, output_tokens: 500 },
+    }))
+    const adapters = { vision: { settings, send }, research }
+    for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(await get(130)).toMatchObject({ phase: 'needs-info', workflow: {
+      analysis: { identification: 'budget' }, review: { title: mixer.draft.title },
+      costCents: 1, visionRuns: [{ outcome: 'completed' }, { purpose: 'label', outcome: 'budget', costCents: 0 }],
+    } })
+  })
+
+  it('adds manufacturer facts only to reviewed private knowledge, preserving approval and invalidating stale matches', async () => {
+    let held
+    const send = vi.fn<Transport>(async (url, init) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      if (!JSON.parse(String(init.body)).tools) return exactMixer()
+      held = (await get(120)).workflow.visionRuns.at(-1)
+      return Response.json(specificationExample())
+    })
+    const { workflow, phase } = await startLookup(120, send)
+    expect(phase).toBe('ready')
+    expect(held).toMatchObject({ outcome: 'pending', purpose: 'specifications', heldCents: 3 })
+    expect(send).toHaveBeenCalledTimes(4)
+    for (const [, init] of send.mock.calls.slice(2)) {
+      const body = JSON.parse(String(init.body))
+      expect(JSON.parse(body.input)).toEqual({ brand: 'KitchenAid', model: 'MX-42' })
+      expect(body.tools).toEqual([{ type: 'web_search', search_context_size: 'low', filters: { allowed_domains: ['kitchenaid.com'] } }])
+      expect(String(init.body)).not.toMatch(/No box|data:image|Confirm operation/)
+    }
+    expect(JSON.parse(String(send.mock.calls[3][1].body))).toMatchObject({
+      store: false, max_tool_calls: 1, tool_choice: 'required', include: ['web_search_call.action.sources'],
+    })
+    expect(workflow).toMatchObject({ costCents: 3, reference: { status: 'matched', model: 'MX-42' }, research: [] })
+    const review = { ...workflow.review, markets: ['Facebook'], askingCents: 5000, minimumCents: 4000 }
+    expect(review.agentDescription).toContain(mixer.draft.agentDescription)
+    expect(review.agentDescription).toContain('Power - 325 W')
+    expect(JSON.stringify(publicPost(review, 'Facebook'))).not.toContain('325 W')
+    expect((await enabled.inject(edit(120, 4, 'approve', { review }))).statusCode).toBe(204)
+    expect((await get(120)).workflow.approval.agentDescription).toBe(review.agentDescription)
+    review.model = 'MX-43'
+    expect((await enabled.inject(edit(120, 5, 'save', { review }))).statusCode).toBe(400)
+    review.agentDescription = 'Seller tested the switch.'
+    expect((await enabled.inject(edit(120, 5, 'save', { review }))).statusCode).toBe(204)
+    expect((await get(120)).workflow.reference).toBeUndefined()
+  })
+
+  it('keeps the photo draft on research failure, skips unidentified captures and never opts older drafts in', async () => {
+    const send = vi.fn<Transport>(async (url, init) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      if (JSON.parse(String(init.body)).tools) throw new Error('Lost response')
+      return exactMixer()
+    })
+    const item = await startLookup(121, send)
+    expect(item).toMatchObject({ phase: 'ready', workflow: { reference: { status: 'unavailable' },
+      review: { agentDescription: mixer.draft.agentDescription } } })
+    expect(item.workflow.visionRuns.at(-1)).toMatchObject({ outcome: 'provider', heldCents: 3 })
+    const noModel = vi.fn<Transport>(async url => url.endsWith('/input_tokens') ? counted() : analyzed())
+    expect((await startLookup(122, noModel)).workflow.reference).toEqual({ status: 'unidentified' })
+    expect(noModel).toHaveBeenCalledTimes(2)
+    await uploadReviewed(123, camera)
+    const adapters = { vision: { settings: { ...settings, limitCents: 25 }, send }, research }
+    for (let stage = 0; stage < 3; stage++) await processNext(pool, adapters)
+    expect((await get(123)).workflow.reference).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(6)
+    const demo = post(124, [camera])
+    expect((await app.inject({ ...demo, payload: { ...demo.payload, modelResearch: true } })).statusCode).toBe(400)
+  })
+
+  it('retains a lost search reservation and finishes from photo evidence without resubmitting', async () => {
+    const request = reviewed(125, camera)
+    expect((await enabled.inject({ ...request, payload: { ...request.payload, modelResearch: true } })).statusCode).toBe(201)
+    expect((await enabled.inject(put(125, camera))).statusCode).toBe(204)
+    const send = vi.fn<Transport>(async (url, init) => {
+      if (url.endsWith('/input_tokens')) return counted()
+      if (!JSON.parse(String(init.body)).tools) return exactMixer()
+      await pool.query(`UPDATE items SET workflow=jsonb_set(workflow,'{claim,until}',to_jsonb('2000-01-01'::text))
+        WHERE sku=$1`, [sku(125)])
+      return Response.json(specificationExample())
+    })
+    const adapters = { vision: { settings: { ...settings, limitCents: 25 }, send }, research }
+    for (let stage = 0; stage < 2; stage++) expect(await processNext(pool, adapters)).toBe(true)
+    expect(await processNext(pool, adapters)).toBe(false)
+    expect(await processNext(pool, adapters)).toBe(true)
+    expect(send).toHaveBeenCalledTimes(4)
+    const item = await get(125)
+    expect(item).toMatchObject({ phase: 'ready', workflow: { reference: { status: 'unavailable' },
+      review: { agentDescription: mixer.draft.agentDescription } } })
+    expect(item.workflow.visionRuns.at(-1)).toMatchObject({ outcome: 'expired', purpose: 'specifications', heldCents: 3 })
+  })
+
   it('rewrites one public field without saving, double billing, resending photos or exposing private fields', async () => {
     const fields = { title: 'My mixer', model: 'KSM150PSS', category: 'Stand mixer',
-      description: 'Metal mixer\nNo box 40', condition: 'Used', defects: 'Scuff on base' }
+      description: 'Metal mixer\nNo box 40', condition: 'Used - Good', defects: 'Scuff on base' }
     const request = (n: number, field = 'title', revision = 4) =>
       edit(40, revision, 'regenerate', { id: id(n), field, fields })
     expect((await enabled.inject(request(40))).statusCode).toBe(404)
@@ -442,6 +636,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     for (let i = 0; i < 3; i++) await processNext(pool, { vision, research })
     const before = await get(40)
     expect(before.revision).toBe(4)
+    expect(before.workflow.review.condition).toBe('Used - Good')
     expect((await app.inject(request(40))).statusCode).toBe(409)
     expect((await enabled.inject({ ...request(40), headers: {} })).statusCode).toBe(403)
     expect((await enabled.inject(request(40, 'agentDescription'))).statusCode).toBe(400)
@@ -508,7 +703,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     const vision = { settings: { ...settings, limitCents: 5 }, send }
     for (let i = 0; i < 3; i++) await processNext(pool, { vision, research })
     const { workflow: { review }, revision } = await get(42)
-    const condition = 'Brand new with no known issues'
+    const condition = 'New'
     const { title, model, category, defects } = review
     const description = 'My mixer includes a bowl.\nNo box 42'
     const fields = { title, model, category, description, condition, defects }

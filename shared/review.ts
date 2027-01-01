@@ -2,6 +2,18 @@ import { z } from 'zod'
 import { sampleListings } from './sampleListings.ts'
 
 export const market = z.enum(['Facebook', 'eBay'])
+export const listingCondition = z.enum(['New', 'Used - Like New', 'Used - Good', 'Used - Fair'])
+export type ListingCondition = z.infer<typeof listingCondition>
+export const defaultListingCondition: ListingCondition = 'Used - Good'
+export const draftCondition = z.enum(['', ...listingCondition.options], { error: 'Choose a condition.' })
+
+/** Older listings used free text. Only preselect a grade when the wording is unambiguous. */
+export function conditionChoice(value: string | null) {
+  const text = value?.trim().toLowerCase()
+  return listingCondition.options.find(option =>
+    option.toLowerCase() === text || option.replace('Used - ', '').toLowerCase() === text) ?? ''
+}
+
 export const maxPriceCents = 2_147_483_647
 const label = z.string().trim().max(120, 'Use 120 characters or fewer.')
 const nonnegative = z.number().min(0, 'Enter zero or a positive amount.')
@@ -37,7 +49,7 @@ export function linkedResearch(rows: readonly unknown[]): Comparable[] {
 const review = z.strictObject({
   title: z.string().trim().min(1, 'Enter a title.').max(150, 'Use 150 characters or fewer.'),
   description: z.string().trim().max(5000, 'Use 5,000 characters or fewer.'),
-  condition: label, category: label, model: label,
+  condition: draftCondition, category: label, model: label,
   defects: z.string().trim().max(500, 'Use 500 characters or fewer.'),
   askingCents: price.nullable(), minimumCents: price.nullable(),
   markets: z.array(market).max(2).refine((values) => new Set(values).size === values.length),
@@ -78,7 +90,7 @@ export const approvalSchema = draftSchema.superRefine((value, ctx) => {
   }
   if (!value.model) issue('model', 'Enter a product or model.')
   if (!value.category) issue('category', 'Enter a category.')
-  if (!value.condition) issue('condition', 'Describe the condition.')
+  if (!value.condition) issue('condition', 'Choose a condition.')
   if (value.title === 'Photo draft') issue('title', 'Replace the placeholder title.')
   if (!value.description) issue('description', 'Enter a public description.')
   if (!value.askingCents) issue('askingCents', 'Enter an asking price.')
@@ -98,4 +110,5 @@ export const approvalSchema = draftSchema.superRefine((value, ctx) => {
   if (!value.parcel.confirmed) issue('parcel.confirmed', 'Confirm the package measurements and handling.')
 })
 
-export type Review = z.infer<typeof review>
+// Stored reviews can still have a legacy description until the seller edits them.
+export type Review = Omit<z.infer<typeof review>, 'condition'> & { condition: string }

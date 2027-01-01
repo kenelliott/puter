@@ -1,6 +1,49 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compsOverride, visionOverride } from './dev-vision.mjs'
+import { developmentServices } from './dev-services.ts'
+
+test('a saved live choice enables both services after a fresh terminal or rebuild', () => {
+  for (const flags of [{}, { PUTER_IMAGE_ANALYSIS: 'true' }]) {
+    const mode = developmentServices('up', flags, () => 'live\r\n')
+    assert.deepEqual(mode, { PUTER_IMAGE_ANALYSIS: 'true', PUTER_COMPS_API: 'true' })
+    const read = () => 'OPENAI_API_KEY=synthetic\nCOMPS_API_KEY=synthetic'
+    const key = visionOverride('up', mode.PUTER_IMAGE_ANALYSIS, read)
+    assert.equal(key, 'synthetic')
+    assert.equal(compsOverride('up', mode.PUTER_COMPS_API, !!key, read), 'synthetic')
+    assert.throws(() => compsOverride('up', mode.PUTER_COMPS_API, !!key, () => ''))
+  }
+})
+
+test('a clean checkout keeps paid services off and explicit switches can disable them for one start', () => {
+  const off = { PUTER_IMAGE_ANALYSIS: 'false', PUTER_COMPS_API: 'false' }
+  const vision = { PUTER_IMAGE_ANALYSIS: 'true', PUTER_COMPS_API: 'false' }
+  assert.deepEqual(developmentServices('up', {}, () => undefined), off)
+  assert.deepEqual(developmentServices('up', {}, () => 'demo'), off)
+  assert.deepEqual(developmentServices('up', {}, () => 'vision'), vision)
+  assert.deepEqual(developmentServices('up', { PUTER_IMAGE_ANALYSIS: 'true' }, () => undefined), vision)
+  assert.deepEqual(developmentServices('up', { PUTER_IMAGE_ANALYSIS: 'false' }, () => 'live'), off)
+  assert.deepEqual(developmentServices('up', { PUTER_COMPS_API: 'false' }, () => 'live'), vision)
+  assert.deepEqual(developmentServices('up', { PUTER_COMPS_API: 'true', PUTER_IMAGE_ANALYSIS: 'true' }, () => undefined),
+    { PUTER_IMAGE_ANALYSIS: 'true', PUTER_COMPS_API: 'true' })
+})
+
+test('invalid choices and incompatible switches fail before provider selection', () => {
+  for (const choice of ['', 'production', 'live\nextra']) {
+    assert.throws(() => developmentServices('up', {}, () => choice), /puter-services.local/)
+  }
+  assert.throws(() => developmentServices('up', { PUTER_IMAGE_ANALYSIS: 'yes' }, () => 'live'))
+  assert.throws(() => developmentServices('up', { PUTER_COMPS_API: 'true' }, () => 'demo'))
+  assert.throws(() => developmentServices('up', {}, () => { throw new Error('unreadable') }))
+})
+
+test('non-start commands never consult a checkout preference or enable services', () => {
+  for (const action of ['test', 'photos', 'compare-photos', 'down', 'migrate', 'generate', 'setup', 'seed', 'diff', 'status']) {
+    const flags = { PUTER_IMAGE_ANALYSIS: 'true', PUTER_COMPS_API: 'true' }
+    assert.deepEqual(developmentServices(action, flags, () => assert.fail('unexpected preference read')),
+      { PUTER_IMAGE_ANALYSIS: 'false', PUTER_COMPS_API: 'false' })
+  }
+})
 
 test('CompsAPI needs both switches at dev startup and reads only its own literal', () => {
   let reads = 0

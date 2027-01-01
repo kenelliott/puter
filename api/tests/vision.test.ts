@@ -54,6 +54,24 @@ it('requires a full model citation consistent with the seller question before tr
   }
 })
 
+it('separates a public model from private identifiers and keeps unrelated follow-up questions', () => {
+  for (const detail of ['Model: MX-42, S/N: PRIVATE', 'Serial no. PRIVATE. Model No: MX-42', 'Model MX-42 SN PRIVATE']) {
+    const result = prepareProposal({ ...answer, model: 'MX-42', confidence: 'high',
+      evidence: [{ photo: 1, detail }], question: 'Does this model come with the bowl?' })
+    expect(result.model).toBe('MX-42')
+    expect(result.evidence).toEqual([{ photo: 1, detail: 'Model: MX-42' }])
+    expect(result.question).toBe('Does this model come with the bowl?')
+    expect(JSON.stringify(result)).not.toContain('PRIVATE')
+  }
+  const uncertain = { ...answer, confidence: 'high' as const, model: 'MX-42',
+    evidence: [{ photo: 1, detail: 'Model: MX-42' }] }
+  expect(prepareProposal(uncertain)).toMatchObject({ model: '', identification: 'uncertain' })
+  expect(prepareProposal({ ...uncertain, question: '', evidence: [{ photo: 1, detail: 'Model: MX-42-B' }] }))
+    .toMatchObject({ model: '', identification: 'unsupported' })
+  expect(prepareProposal({ ...uncertain, question: '', evidence: [{ photo: 1, detail: 'S/N MX-42' }] }))
+    .toMatchObject({ model: '', identification: 'private' })
+})
+
 it('removes generated promises and serial number requests without changing the original evidence', () => {
   const input = {
     ...answer, observation: 'A bowl is included. Metal housing.', question: 'Can you provide a serial number?',

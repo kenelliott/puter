@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { draftAiLimitCents, type Analysis, type VisionRun } from '../../shared/listing.ts'
+import { specificationSearch, type ModelLookup } from './specifications.ts'
 import { readAnalysis, type visionRequest } from './vision.ts'
 
 // Standard USD cents per million tokens. Price all inputs at the uncached rate.
@@ -102,23 +103,36 @@ async function post(send: Transport, path: '' | '/input_tokens', body: object, s
  * Only validated usage replaces a hold, even on a refused or malformed draft.
  */
 export async function generateProposal<T>(
-  provider: Provider, request: ProposalRequest, spentCents: number,
+  provider: Provider, request: ProposalRequest | ModelLookup, spentCents: number,
   reserve: (run: VisionRun) => Promise<boolean>, parse: (result: unknown) => T,
 ): Promise<{ run: VisionRun; proposal: T | null }> {
   const settings = visionSettings.parse(provider.settings)
   const { model, limitCents, maxOutputTokens, timeoutMs } = settings
-  const { input, instructions, text } = request
-  const payload = { model, input, instructions, text }
+  // Search has a separate text-only input contract. Neither drafting prompt gets tools.
+  const search = 'domain' in request
+  const { input, instructions, text } = search ? specificationSearch(request) : request
+  const payload = { model, input, instructions, text, ...(search && {
+    tools: [{ type: 'web_search', search_context_size: 'low', filters: { allowed_domains: [request.domain] } }],
+  }) }
+  const searchOptions = search ? {
+    tool_choice: 'required', max_tool_calls: 1, include: ['web_search_call.action.sources'],
+  } : {}
+  // The configured mini model is billed for one fixed 8k search block plus a one-cent call.
+  const cost = (tokens: number, output: number) => search
+    ? 1 + estimate(model, tokens + 8000, output) : estimate(model, tokens, output)
   const run: VisionRun = {
+    ...(search && { purpose: 'specifications' as const }),
+    ...('name' in text.format && text.format.name === 'product_label' && { purpose: 'label' as const }),
     model, promptVersion: createHash('sha256').update(JSON.stringify({ instructions, text })).digest('hex').slice(0, 16),
     inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0, outcome: 'budget',
   }
   const failed = { run, proposal: null }
+  if (search && model !== 'gpt-4.1-mini-2025-04-14') return failed
   if (spentCents >= limitCents) return failed
   const signal = AbortSignal.timeout(timeoutMs)
   try {
     const count = inputCount.parse(await post(provider.send, '/input_tokens', payload, signal, run))
-    const ceiling = estimate(model, count.input_tokens, maxOutputTokens)
+    const ceiling = cost(count.input_tokens, maxOutputTokens)
     if (ceiling + spentCents > limitCents) return failed
     run.outcome = 'pending'
     run.heldCents = ceiling
@@ -127,12 +141,12 @@ export async function generateProposal<T>(
       run.heldCents = 0
       return failed
     }
-    const result = await post(provider.send, '', { ...payload, store: false, max_output_tokens: maxOutputTokens }, signal, run)
+    const result = await post(provider.send, '', { ...payload, ...searchOptions, store: false, max_output_tokens: maxOutputTokens }, signal, run)
     run.outcome = 'invalid'
     const measured = z.object({ usage }).parse(result).usage
     run.inputTokens = measured.input_tokens
     run.outputTokens = measured.output_tokens
-    run.costCents = estimate(model, run.inputTokens, run.outputTokens)
+    run.costCents = cost(run.inputTokens, run.outputTokens)
     run.heldCents = 0
     if (run.costCents > ceiling || run.outputTokens > maxOutputTokens) return failed
     const proposal = parse(result)

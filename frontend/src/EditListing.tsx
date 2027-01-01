@@ -3,6 +3,7 @@ import {
   Alert, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle,
   FormControlLabel, TextField,
 } from '@mui/material'
+import { ConditionField } from './Condition'
 import { money, statuses, type Channel, type Details, type Status } from './listings'
 
 const dollars = (value: number | null) => value === null ? '' : (value / 100).toFixed(2)
@@ -89,6 +90,7 @@ export function EditListing({ item, focusLink, cancel, reload }: Props) {
           revision: item.revision,
           title: form.get('title'),
           description: form.get('description'),
+          condition: form.get('condition') || undefined,
           askingCents,
           status,
           facebookUrl: String(form.get('facebookUrl')).trim() || null,
@@ -121,6 +123,7 @@ export function EditListing({ item, focusLink, cancel, reload }: Props) {
           <small>{item.sku} · Changes stay in Puter. Update each marketplace separately.</small>
           <TextField required name="title" label="Title" defaultValue={item.title}
             slotProps={{ htmlInput: { maxLength: 150 } }} />
+          <ConditionField current={item.condition} />
           <TextField multiline minRows={3} maxRows={6} name="description" label="Description"
             defaultValue={item.description} slotProps={{ htmlInput: { maxLength: 5000 } }} />
           <div className="edit-row">

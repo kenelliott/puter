@@ -29,8 +29,8 @@ const app = buildApp(pool, (server) => {
 })
 
 const headers = { 'x-puter-client': 'local' }
-const draft = { sku: 'NEW-1', title: 'Desk', askingCents: 12000, minimumCents: 9000 }
-const replacement = { title: 'Solid oak desk', revision: 1, askingCents: 11000, minimumCents: 9000 }
+const draft = { sku: 'NEW-1', title: 'Desk', condition: 'New', askingCents: 12000, minimumCents: 9000 }
+const replacement = { title: 'Solid oak desk', condition: 'Used - Like New', revision: 1, askingCents: 11000, minimumCents: 9000 }
 
 beforeAll(async () => {
   // Exercise the complete SQL chain on an empty schema before the legacy upgrade.
@@ -175,6 +175,7 @@ it('upgrades existing inventory and seeds exactly once', async () => {
   expect((await app.inject('/api/items/OLD')).json()).toEqual({
     sku: 'OLD',
     title: 'Existing unpriced draft',
+    condition: null,
     description: '',
     status: 'draft',
     revision: 1,
@@ -223,6 +224,7 @@ it('rejects writes from other origins and malformed or inconsistent prices', asy
   }
   for (const changes of [
     { title: ' ' },
+    { condition: 'Like new' },
     { minimumCents: 12001 },
     { askingCents: null },
     { minimumCents: 0 },
@@ -258,6 +260,7 @@ it('allows only one update per revision and never edits active listings', async 
   const put = (sku: string, payload: object) =>
     app.inject({ method: 'PUT', url: '/api/items/' + sku, headers, payload })
   expect((await put('OLD', { title: 'No revision' })).statusCode).toBe(400)
+  expect((await put('OLD', { ...replacement, condition: 'Refurbished' })).statusCode).toBe(400)
   expect((await put('MISSING', replacement)).statusCode).toBe(409)
   expect((await put('DEMO-2', replacement)).statusCode).toBe(409)
   const results = await Promise.all([put('OLD', replacement), put('OLD', replacement)])
@@ -291,6 +294,16 @@ const edit = {
 const update = (sku: string, changes: object = {}) =>
   app.inject({ method: 'PUT', url: '/api/listings/' + sku, headers, payload: { ...edit, ...changes } })
 const detail = async (sku: string) => (await app.inject('/api/listings/' + sku)).json()
+
+it('preserves old condition notes on unrelated edits and accepts only Marketplace grades on changes', async () => {
+  await pool.query("INSERT INTO items(sku,title,condition) VALUES ('GRADE','Desk','Some wear on legs')")
+  expect((await update('GRADE', { condition: 'Excellent' })).statusCode).toBe(400)
+  expect(await detail('GRADE')).toMatchObject({ revision: 1, condition: 'Some wear on legs' })
+  expect((await update('GRADE')).statusCode).toBe(204)
+  expect(await detail('GRADE')).toMatchObject({ revision: 2, condition: 'Some wear on legs' })
+  expect((await update('GRADE', { revision: 2, condition: 'Used - Fair' })).statusCode).toBe(204)
+  expect(await detail('GRADE')).toMatchObject({ revision: 3, condition: 'Used - Fair' })
+})
 
 const created = '2026-11-12T14:00:00.000Z'
 const deleteVersion = '?revision=1&createdAt=' + encodeURIComponent(created)
@@ -393,6 +406,7 @@ it('saves one revision, normalizes listing URLs and preserves history on retries
 
 it('supports unpriced drafts and updates dashboard channels when a link is added or cleared', async () => {
   await app.inject({ method: 'POST', url: '/api/items', headers, payload: { sku: 'EDIT', title: 'Kit' } })
+  expect((await detail('EDIT')).condition).toBe('Used - Good')
   expect((await update('EDIT', { status: 'draft', askingCents: null })).statusCode).toBe(204)
   expect((await update('EDIT', { revision: 2, ebayUrl: 'https://ebay.com/itm/123' })).statusCode).toBe(204)
   const grid = async () => (await app.inject('/api/listings')).json().listings

@@ -18,6 +18,21 @@ RUN pnpm typecheck && pnpm lint && chown node node_modules
 USER node
 CMD ["node", "src/server.ts"]
 
+# Read-only source mounts replace only the code directories in development.
+FROM api AS api-dev
+COPY scripts/dev-watch.ts ./dev-watch.ts
+
+FROM dependencies AS vite-dev
+WORKDIR /workspace/frontend
+COPY frontend/vite.config.ts frontend/vite.docker.ts frontend/tsconfig*.json ./
+COPY frontend/public/ ./public/
+RUN chown node node_modules
+USER node
+CMD ["./node_modules/.bin/vite", "--config", "vite.docker.ts"]
+
+FROM nginx:alpine AS gateway-dev
+COPY frontend/nginx.dev.conf /etc/nginx/conf.d/default.conf
+
 FROM dependencies AS web-build
 COPY shared/ /workspace/shared/
 COPY frontend/ ./frontend/

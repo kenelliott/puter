@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { photoInput } from './photo-input.mjs'
+import { developmentServices } from './dev-services.ts'
 import { compsOverride, visionOverride } from './dev-vision.mjs'
 
 const action = process.argv[2]
@@ -20,8 +21,16 @@ const socket = process.platform === 'win32'
 // Pin the local development daemon. Do not inherit remote targets, overrides or secrets.
 const env = { COMPOSE_DISABLE_ENV_FILE: '1' }
 const files = ['-f', file]
-const visionKey = visionOverride(action, process.env.PUTER_IMAGE_ANALYSIS)
-const compsKey = compsOverride(action, process.env.PUTER_COMPS_API, Boolean(visionKey))
+const services = developmentServices(action, {
+  PUTER_IMAGE_ANALYSIS: process.env.PUTER_IMAGE_ANALYSIS,
+  PUTER_COMPS_API: process.env.PUTER_COMPS_API,
+})
+const visionKey = visionOverride(action, services.PUTER_IMAGE_ANALYSIS)
+const compsKey = compsOverride(action, services.PUTER_COMPS_API, Boolean(visionKey))
+if (action === 'up') {
+  const mode = compsKey ? 'OpenAI image analysis and CompsAPI pricing' : visionKey ? 'OpenAI image analysis only' : 'Local demo only'
+  console.log('Starting puter-dev with hot reload. Selected services: ' + mode)
+}
 if (visionKey) {
   files.push('-f', 'docker-compose.vision.yml')
   env.PUTER_VISION_KEY = visionKey

@@ -8,7 +8,7 @@
     "build": "pnpm --filter @puter/frontend build",
     "lint": "pnpm -r lint",
     "test": "pnpm --filter @puter/frontend test",
-    "check": "pnpm --filter @puter/frontend check",
+    "check": "node --test scripts/dev-watch.test.mjs scripts/dev-vision.test.mjs && pnpm --filter @puter/frontend check",
     "stack:up": "node scripts/compose.mjs up",
     "stack:down": "node scripts/compose.mjs down",
     "test:api": "node scripts/compose.mjs test",

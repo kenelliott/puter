@@ -8,7 +8,7 @@ import App from './App'
 import { ReviewListing } from './ReviewListing'
 import { Resume } from './Capture'
 import type { Details } from './listings'
-import { pricing, proceeds, type Phase, type Workflow } from '../../shared/listing'
+import { pricing, proceeds, suggestedAgentDescription, withoutReference, publicPost, type Phase, type Workflow } from '../../shared/listing'
 
 const bytes = (name: string) => new TextEncoder().encode(name)
 const digest = (name: string) => createHash('sha256').update(bytes(name)).digest('hex')
@@ -89,6 +89,33 @@ it('waits for the server disclosure mode before opening the capture dialog', asy
   expect(screen.getByLabelText('Take photos')).toBeTruthy()
   expect(screen.getByLabelText('Choose from library')).toBeTruthy()
   expect(screen.queryByText(/OpenAI image analysis is on/)).toBeNull()
+  expect(screen.getByText(/OpenAI image analysis .* Manual pricing/)).toBeTruthy()
+})
+
+it('warns before photo selection when the stack only recognizes demo products', async () => {
+  browserFiles()
+  vi.stubGlobal('fetch', async () => Response.json({ listings: [], openai: false }))
+  render(<App />)
+  await screen.findByText(/No matching/)
+  click('New listing')
+  expect(screen.getByText(/Local demo only/)).toBeTruthy()
+  expect(screen.queryByText(/OpenAI image analysis/)).toBeNull()
+  expect(screen.getByText(/Image analysis is off/)).toBeTruthy()
+  pick('Choose from library', 'first')
+  expect(screen.getByText(/Image analysis is off/)).toBeTruthy()
+  expect(screen.queryByLabelText(/agree to send them to OpenAI/)).toBeNull()
+})
+
+it.each([true, false])('explains demo captures without implying an AI attempt when analysis is now %s', enabled => {
+  const item = details()
+  item.openai = enabled
+  item.workflow!.openai = false
+  const { api } = editor(item)
+  expect(screen.getByText(/These photos stayed local/)).toBeTruthy()
+  expect(screen.getByText(enabled ? /Start a new listing/ : /Enable image analysis/)).toBeTruthy()
+  expect(screen.queryByText(/Identification confidence|1 attempts/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry analysis' })).toBeNull()
+  expect(api).not.toHaveBeenCalled()
 })
 
 it('shows the external analysis disclosure and submits only reviewed photos in the advertised mode', async () => {
@@ -107,13 +134,14 @@ it('shows the external analysis disclosure and submits only reviewed photos in t
   pick('Choose from library', 'first')
   const generate = screen.getByRole('button', { name: 'Generate listing' }) as HTMLButtonElement
   expect(generate.disabled).toBe(true)
+  expect(screen.getByText(/cover serial numbers before uploading/)).toBeTruthy()
   check(/agree to send them to OpenAI/)
   input(/Public notes/, 'Test')
   expect(generate.disabled).toBe(true)
   check(/agree to send them to OpenAI/)
   click('Generate listing')
   await screen.findByText(/analysis settings or draft changed/)
-  expect(lastBody()).toMatchObject({ openai: true, compsPricing: false, reviewed: true, photos: [digest('first')] })
+  expect(lastBody()).toMatchObject({ openai: true, compsPricing: false, modelResearch: true, reviewed: true, photos: [digest('first')] })
   expect(lastBody()).not.toHaveProperty('webPricing')
   expect(screen.queryByText(/Automatic pricing is off/)).toBeNull()
   expect(api).toHaveBeenCalledTimes(2)
@@ -189,7 +217,7 @@ it('orders, removes and reviews multiple photos and retries only outstanding tra
   const manifests = vi.mocked(fetch).mock.calls.filter(([url]) => url === '/api/captures')
     .map(([,init]) => JSON.parse(String(init!.body)))
   expect(manifests).toHaveLength(3)
-  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, openai: false, photos: [digest('two'), digest('one')] })
+  expect(manifests[0]).toMatchObject({ notes: 'Lens only', reviewed: true, openai: false, modelResearch: false, photos: [digest('two'), digest('one')] })
   expect(manifests[2]).toEqual(manifests[0])
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('two')))).toHaveLength(1)
   expect(api.mock.calls.filter(([path]) => path.endsWith(digest('one')))).toHaveLength(2)
@@ -328,6 +356,50 @@ function expectIssue(label: string | RegExp) {
   return control
 }
 
+it('offers the Marketplace conditions in order and keeps an older ungraded draft blank', async () => {
+  const { reload } = editor()
+  const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Condition' })
+  expect(select.value).toBe('')
+  expect(Array.from(select.options).filter(option => option.value).map(option => option.text)).toEqual([
+    'New', 'Used - Like New', 'Used - Good', 'Used - Fair',
+  ])
+  input('Condition', 'Used - Fair')
+  check('Facebook Marketplace')
+  expect(screen.getByText('Used - Fair · Camera')).toBeTruthy()
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review.condition).toBe('Used - Fair')
+})
+
+it('keeps photo defects when the default fills a missing suggestion', () => {
+  const item = details()
+  const work = item.workflow!
+  item.openai = work.openai = true
+  work.review.defects = 'Scuff on base.'
+  work.analysis!.draft = { ...work.review }
+  work.review.condition = 'Used - Good'
+  editor(item)
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('Used - Good')
+  expect(screen.queryByText(/Review the original defect disclosure/)).toBeNull()
+  input('Condition', 'New')
+  expect(screen.getByText(/Review the original defect disclosure/)).toBeTruthy()
+})
+
+it('keeps ambiguous older descriptions visible until the seller chooses a grade', async () => {
+  const item = details()
+  Object.assign(item.workflow!.review, { condition: 'Used with scratches', defects: 'Scratch on base' })
+  const { api, reload } = editor(item)
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('')
+  expect(screen.getByText(/Used with scratches/)).toBeTruthy()
+  click('Save draft')
+  expectIssue('Condition')
+  expect(api).not.toHaveBeenCalled()
+  input('Condition', 'Used - Fair')
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().review).toMatchObject({ condition: 'Used - Fair', defects: 'Scratch on base' })
+})
+
 it('marks every approval issue, follows form order and clears corrected fields without moving focus', () => {
   const { api } = editor()
   expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
@@ -379,7 +451,7 @@ it('prevents fractional cents from silently changing the approved amounts', asyn
   input(/Packaging/, '0')
   click('Approve')
   await waitFor(() => expect(reload).toHaveBeenCalledOnce())
-  expect(lastBody().review).toMatchObject({ askingCents: 5210, minimumCents: 4200, fees: 29, packaging: 0 })
+  expect(lastBody().review).toMatchObject({ condition: 'Used - Good', askingCents: 5210, minimumCents: 4200, fees: 29, packaging: 0 })
 })
 
 it.each(['shipping', 'both'])('requires positive fees to approve %s and allows incomplete drafts', async (method) => {
@@ -453,7 +525,7 @@ it('saves one editable agent description separately from regenerated public copy
   expect(document.activeElement).toBe(expectIssue('Product or model'))
   input('Product or model','X-T30 II')
   input('Category','Camera kit')
-  input('Condition','Good')
+  input('Condition','Used - Good')
   click('Regenerate title')
   expect(screen.getByDisplayValue('Fuji X-T30 II Camera kit')).toBeTruthy()
   input('Description','Seller text')
@@ -487,6 +559,7 @@ it('discloses automatic CompsAPI pricing and requires consent before submitting'
   render(<App />)
   await screen.findByText(/No matching/)
   click('New listing')
+  expect(screen.getByText(/OpenAI image analysis .* CompsAPI pricing/)).toBeTruthy()
   pick('Choose from library', 'first')
   expect(screen.queryByLabelText(/Use CompsAPI/)).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
@@ -496,7 +569,7 @@ it('discloses automatic CompsAPI pricing and requires consent before submitting'
   check(/agree to send them to OpenAI/)
   click('Generate listing')
   await screen.findByText(/analysis settings or draft changed/)
-  expect(lastBody()).toMatchObject({ openai: true, compsPricing: true, reviewed: true })
+  expect(lastBody()).toMatchObject({ openai: true, compsPricing: true, modelResearch: true, reviewed: true })
   expect(lastBody()).not.toHaveProperty('webPricing')
 })
 
@@ -714,6 +787,37 @@ it('links to automatic listings, excludes asking prices and resets shipping on m
   expect(pricing([sale,sale,{ ...sale,match:'Exclude' }])?.count).toBe(1)
 })
 
+it.each(['Product or model', 'Category'])('removes sourced facts when correcting %s and retains seller notes', field => {
+  const item = details('ready')
+  const work = item.workflow!
+  work.analysis!.model = work.review.model = 'X-T30'
+  work.analysis!.draft = { ...work.review }
+  work.reference = {
+    status: 'matched', model: 'X-T30', category: 'Camera', facts: ['Resolution - 26 MP'],
+    title: 'X-T30 specifications', url: 'https://fujifilm-x.com/cameras/x-t30/',
+  }
+  work.review.agentDescription = suggestedAgentDescription(work.analysis!, work.reference)
+  expect(work.review.agentDescription).toContain('Has not been tested\n\nManufacturer specifications for X-T30')
+  expect(work.review.agentDescription).toContain('Resolution - 26 MP')
+  expect(JSON.stringify(publicPost(work.review, 'Facebook'))).not.toContain('26 MP')
+  expect(withoutReference('Seller notes', work.reference)).toBe('Seller notes')
+  editor(item)
+  expect(screen.getByRole('link', { name: 'X-T30 specifications' }).getAttribute('href')).toBe(work.reference.url)
+  if (field === 'Category') input('Agent knowledge', work.review.agentDescription + '\nOriginal case included.')
+  input(field, 'Corrected')
+  expect(screen.queryByRole('link', { name: 'X-T30 specifications' })).toBeNull()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value.trim()).toBe(
+    field === 'Category' ? 'Has not been tested\n\nOriginal case included.' : '')
+})
+
+it('shows lookup failures separately from the knowledge used for answers', () => {
+  const item = details()
+  item.workflow!.reference = { status: 'no-match' }
+  editor(item)
+  expect(screen.getByText(/No exact manufacturer match/)).toBeTruthy()
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Agent knowledge').value).toBe('Has not been tested')
+})
+
 it('clears sample prices, packaging confirmation and observations after a model correction', () => {
   const item = details('ready')
   const work = item.workflow!
@@ -735,7 +839,7 @@ it('rewrites just the selected field using the latest six public edits, without 
   expect(screen.getByText(/Regenerate sends/).textContent).toContain('$0.25 draft limit')
   input('Product or model', 'X-T30')
   input('Category', 'Mirrorless')
-  input('Condition', 'Used')
+  input('Condition', 'Used - Good')
   input('Title', 'My camera')
   input('Description', 'Selling my silver camera')
   input('Defects to disclose', 'Scratched dial')
@@ -746,7 +850,7 @@ it('rewrites just the selected field using the latest six public edits, without 
   click('Regenerate title')
   expect(screen.getByLabelText('Description').matches(':disabled')).toBe(true)
   await screen.findByDisplayValue('Silver Fuji X-T30')
-  const fields = { model: 'X-T30', category: 'Mirrorless', condition: 'Used', title: 'My camera',
+  const fields = { model: 'X-T30', category: 'Mirrorless', condition: 'Used - Good', title: 'My camera',
     description: 'Selling my silver camera', defects: 'Scratched dial' }
   expect(lastBody()).toEqual({ revision: 4, action: 'regenerate', field: 'title', id: expect.any(String), fields })
   api.mockResolvedValueOnce(Response.json({ suggestion: 'My silver Fuji is a mirrorless camera.' }))
@@ -780,17 +884,19 @@ it('explains a rejected rewrite and flags unchanged AI defects without discardin
   const item = details('ready')
   const work = item.workflow!
   item.openai = work.openai = true
-  work.review.condition = 'Used'
+  work.review.condition = 'Like new'
   work.review.defects = 'Wear on the body.'
   work.analysis!.draft = { ...work.review }
   const { api } = editor(item)
-  input('Condition', 'Brand new with no known issues')
+  expect(screen.getByLabelText<HTMLSelectElement>('Condition').value).toBe('Used - Like New')
+  expect(screen.queryByText(/Review the original defect disclosure/)).toBeNull()
+  input('Condition', 'New')
   expect(screen.getByText(/Review the original defect disclosure/)).toBeTruthy()
   api.mockResolvedValueOnce(Response.json({ reason: 'accessories', error: 'untrusted text' }, { status: 503 }))
   click('Regenerate description')
   await screen.findByText(/could not verify what comes with the item/i)
   expect(screen.queryByText(/untrusted text/)).toBeNull()
-  expect(screen.getByDisplayValue('Brand new with no known issues')).toBeTruthy()
+  expect(screen.getByDisplayValue('New')).toBeTruthy()
   expect(screen.getByDisplayValue('Wear on the body.')).toBeTruthy()
   input('Defects to disclose', '')
   expect(screen.queryByText(/Review the original defect disclosure/)).toBeNull()
@@ -813,6 +919,59 @@ it('regenerates the seller paragraph without repeating a heading, public notes o
   click('Regenerate description')
   expect(screen.getByLabelText<HTMLTextAreaElement>('Description').value).toBe(paragraph + '\n' + work.notes)
   expect(api).not.toHaveBeenCalled()
+})
+
+it('saves current edits for reanalysis and identifies the selected label photo', async () => {
+  const item = details()
+  const work = item.workflow!
+  item.openai = work.openai = true
+  work.analysis!.identification = 'unreadable'
+  work.analysis!.label = { photo: 2, rotation: '180', left: 0, top: 0, right: 1000, bottom: 1000 }
+  work.visionRuns = [{ purpose: 'label', model: 'test', promptVersion: 'v1', inputTokens: 20, outputTokens: 1,
+    outcome: 'completed', costCents: 1, heldCents: 0 }]
+  const { reload } = editor(item)
+  expect(screen.getByText(/Label in photo 2.*180 degrees/)).toBeTruthy()
+  expect(screen.getByText(/Label check - test/)).toBeTruthy()
+  input('Title', 'Seller title')
+  input('Agent knowledge', 'Testing pending.')
+  click('View photo 2')
+  check(/Use photo 2 for the label check/)
+  click('Reanalyze photos')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody()).toMatchObject({ revision: 4, action: 'reanalyze', reviewed: true, labelPhoto: 2,
+    review: { title: 'Seller title', agentDescription: 'Testing pending.' } })
+})
+
+it('requests manufacturer knowledge for a newly saved public code only', async () => {
+  const item = details()
+  item.workflow!.analysis!.question = 'What exact model is marked on the item? Please confirm this model works. Does it have a case?'
+  item.openai = item.workflow!.openai = true
+  const { api, reload } = editor(item)
+  for (const value of ['SN-321', 'Unknown', 'MX123456789', 'buyer@example.com']) {
+    input('Product or model', value)
+    expect(screen.queryByText(/Save draft to look up/)).toBeNull()
+  }
+  input('Product or model', 'MX-42')
+  expect(screen.getByText(/Save draft to look up/)).toBeTruthy()
+  expect(screen.getByText('Please confirm this model works. Does it have a case?')).toBeTruthy()
+  expect(api).not.toHaveBeenCalled()
+  click('Save draft')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody()).toMatchObject({ action: 'save', researchModel: true, review: { model: 'MX-42' } })
+})
+
+it.each(['demo', 'disabled', 'legacy', 'attempts', 'budget'])('does not allow photo reanalysis for %s', mode => {
+  const item = details()
+  const work = item.workflow!
+  item.openai = mode !== 'disabled'
+  work.openai = mode !== 'demo'
+  work.webPricing = mode === 'legacy'
+  work.attempts = mode === 'attempts' ? 3 : 1
+  work.costCents = mode === 'budget' ? 25 : 0
+  work.refreshFailed = true
+  editor(item)
+  expect(screen.queryByRole('button', { name: 'Reanalyze photos' })).toBeNull()
+  expect(screen.getByText(/saved draft is still available/)).toBeTruthy()
 })
 
 it('shows observations for the selected photo and only reuses proposed copy for the original identity', () => {

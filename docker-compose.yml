@@ -18,7 +18,13 @@ services:
   api:
     build:
       context: .
-      target: api
+      target: api-dev
+    init: true
+    restart: on-failure
+    command: ["node", "dev-watch.ts", "server"]
+    volumes: &backend-source
+      - ./api/src:/workspace/api/src:ro
+      - ./shared:/workspace/shared:ro
     environment:
       PUTER_TARGET: dev
     depends_on:
@@ -34,23 +40,43 @@ services:
   worker:
     build:
       context: .
-      target: api
+      target: api-dev
+    init: true
+    volumes: *backend-source
     environment:
       PUTER_TARGET: dev
-    command: ["node", "src/worker.ts"]
+    command: ["node", "dev-watch.ts", "worker"]
     depends_on:
       api:
         condition: service_healthy
     networks: [database]
     restart: on-failure
 
+  vite:
+    build:
+      context: .
+      target: vite-dev
+    init: true
+    volumes:
+      - ./frontend/src:/workspace/frontend/src:ro
+      - ./frontend/index.html:/workspace/frontend/index.html:ro
+      - ./shared:/workspace/shared:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1))"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+    networks: [ui]
+
   frontend:
     build:
       context: .
-      target: web
+      target: gateway-dev
     ports:
       - "127.0.0.1:5173:8080"
     depends_on:
+      vite:
+        condition: service_healthy
       api:
         condition: service_healthy
     healthcheck:
@@ -58,13 +84,15 @@ services:
       interval: 3s
       timeout: 5s
       retries: 15
-    networks: [gateway, backend]
+    networks: [gateway, backend, ui]
 
 volumes:
   inventory:
 
 networks:
   gateway: {}
+  ui:
+    internal: true
   backend:
     internal: true
   database:
