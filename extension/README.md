@@ -51,7 +51,7 @@ Puter rechecks approval before copying or downloading. Dragging uses the most re
 
 ## Try a synthetic reply
 
-For a two-sided test without pairing Edge, open [Messages → Messenger simulator](../README.md#messenger-simulator) in Puter. It shares the reply policy and Ollama worker. Its test transcripts are separate from sidebar messages.
+For a two-sided test without pairing Edge, open [Messages → Messenger simulator](../README.md#messenger-simulator) in Puter. The simulator uses the same local Ollama worker with a separate free-form chat mode and synthetic transcripts. The sidebar always applies the sales policy.
 
 Use a local Ollama instance with `qwen3:4b` available to Docker Desktop at `host.docker.internal:11434`. Keep the model offline. Only **Suggest reply** and **Retry** request an interpretation. A missing model, invalid response or timeout calls for manual review.
 

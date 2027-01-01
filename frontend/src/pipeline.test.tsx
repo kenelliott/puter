@@ -1138,6 +1138,8 @@ it('shows photos only in the gallery and keeps the approved listing unconfirmed 
   Object.assign(work.review, { model: 'Camera', markets: ['Facebook','eBay'], minimumCents: 500, askingCents: 600 })
   const { api, reload } = editor(item)
   expect(screen.getByText('Approved · revision 4')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Test in Messenger simulator' }).getAttribute('href'))
+    .toBe('/simulator/messenger?sku=CAM')
   expect(screen.getByText('Awaiting confirmation')).toBeTruthy()
   expect(screen.getAllByRole('button', { name: /^View photo / })).toHaveLength(2)
   click('View photo 2')

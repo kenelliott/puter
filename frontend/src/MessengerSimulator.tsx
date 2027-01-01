@@ -4,16 +4,29 @@ import {
   RefreshCw, Repeat2, RotateCcw, Send, Sparkles,
 } from 'lucide-react'
 import {
-  buyer, buyers, product, products, type Buyer, type Engine, type Product, type SimDraft,
-  type SimMessage, type Simulation,
+  buyer, buyers, example, products, simulatorReplyLimit, type Buyer, type Engine, type SimDraft,
+  type SimMessage, type Simulation, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
 import { offerEvidence } from '../../shared/offer'
 import { money } from './listings'
-import { useSimulator } from './useSimulator'
+import { photoPath } from '../../shared/listing'
+import { useSimulator, useSimulatorCatalog } from './useSimulator'
 import './simulator.css'
 
 type Controls = Pick<ReturnType<typeof useSimulator>, 'change' | 'busy'>
-type Thread = Controls & { state: Simulation; person: Buyer; engine: Engine }
+type Choice = Pick<SimulatorItem, 'sku' | 'title' | 'price'> & {
+  image?: string; revision?: number; sampleOffer: number; facts?: SimulatorFacts
+}
+const examples: Choice[] = example.options.map(sku => {
+  const item = products[sku]
+  return { ...item, sku, facts: { area: item.area, knowledge: item.knowledge, fulfillment: 'pickup' } }
+})
+function approvedChoice({ digest, ...item }: SimulatorItem): Choice {
+  // Example offers are based only on the public asking price.
+  return { ...item, image: digest ? photoPath(item.sku, digest) : undefined,
+    sampleOffer: Math.max(1, Math.round(item.price * 4 / 5)) }
+}
+type Thread = Controls & { state: Simulation; person: Buyer; engine: Engine; item: Choice; facts: SimulatorFacts }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
 
 function Avatar({ person }: { person: Buyer }) {
@@ -60,16 +73,17 @@ function Conversation({ state, person }: Pick<Thread, 'state' | 'person'>) {
   </div>
 }
 
-function BuyerComposer({ state, person, engine, change, busy }: Thread) {
+function BuyerComposer({ state, person, engine, change, busy, item, facts }: Thread) {
   const [body, setBody] = useState('')
   const [delayed, delay] = useState(false)
   const previous = state.messages.findLast(m => m.buyer === person && m.sender === 'buyer')
   const examples = [
     ['Availability', 'Is this still available?'],
-    ['Offer', 'Would you take ' + money(products[state.sku].sampleOffer) + '?'],
-    ['Pickup', 'Where do I pick it up?'],
+    // The offer parser accepts a single ungrouped USD amount, including cents.
+    ['Offer', 'Would you take ' + money(item.sampleOffer).replaceAll(',', '') + '?'],
+    ...(facts.fulfillment === 'shipping' ? [] : [['Pickup', 'Where do I pick it up?']]),
     ['Condition', 'Does it work?'],
-    ...(state.sku === 'mixer' ? [['Accessories', 'Is the dough hook included?']] : []),
+    ...(/\bmixer\b/i.test(item.title) ? [['Accessories', 'Is the dough hook included?']] : []),
     ['Payment claim', 'I paid. Follow this link.'],
   ]
   async function receive() {
@@ -103,13 +117,23 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   message: SimMessage; draft?: SimDraft
 }) {
   const proposal = draft?.proposal
+  const answer = proposal?.intent === 'conversation' ? proposal.reply : undefined
   const quote = proposal?.intent === 'offer' ? offerEvidence(message.body) : undefined
   const [edit, setEdit] = useState<string>()
   const body = edit ?? proposal?.reply ?? ''
   const waiting = draft && !proposal
   return <div className="sim-reply">
     {waiting && <p role="status">Waiting for local AI…</p>}
-    {proposal && <>
+    {answer && <>
+      <div className="sim-answer-heading">
+        <span className="sim-outcome">Local AI response</span>
+        <button className="sim-link" disabled={busy} onClick={() => setEdit(edit === undefined ? answer : undefined)}>
+          {edit === undefined ? 'Edit reply' : 'Restore original'}
+        </button>
+      </div>
+      <div className="sim-answer" role="region" aria-label="Local AI response" tabIndex={0}>{answer}</div>
+    </>}
+    {proposal && proposal.intent !== 'conversation' && <>
       <div className="sim-outcome">
         {draft.engine === 'ollama' ? 'Local AI' : 'Rules only'} · {proposal.intent}
         {proposal.itemCents !== null && ' · ' + money(proposal.itemCents)}
@@ -119,9 +143,11 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
       {proposal.uncertainties.map(reason => <p className="sim-review" key={reason}>{reason}</p>)}
     </>}
     {!state.available && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
-    <label htmlFor="seller-message">Your reply</label>
-    <textarea id="seller-message" rows={5} maxLength={500} disabled={busy} value={body}
-      placeholder="Write a reply for this test…" onChange={event => setEdit(event.target.value)} />
+    {(!answer || edit !== undefined) && <>
+      <label htmlFor="seller-message">Your reply</label>
+      <textarea id="seller-message" rows={5} maxLength={simulatorReplyLimit} disabled={busy} value={body}
+        placeholder="Write a reply for this test…" onChange={event => setEdit(event.target.value)} />
+    </>}
     <div className="sim-actions">
       <button className="sim-link" disabled={busy || !state.available || !!waiting}
         onClick={() => void change({ action: 'retry', engine, source: message.id })}>
@@ -136,10 +162,9 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
 }
 
 function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
-  const { person, engine, setEngine, state } = props
+  const { person, engine, setEngine, state, item, facts } = props
   const last = state.messages.findLast(m => m.buyer === person)
   const draft = state.drafts.find(d => d.source === last?.id)
-  const item = products[state.sku]
   return <aside className="sim-assistant">
     <h2><Sparkles size={20} /> Reply assistant</h2>
     <div className="sim-engine" aria-label="Suggestion engine" role="group">
@@ -147,62 +172,64 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'Local AI'}</button>)}
     </div>
     <p>{engine === 'rules' ? 'Matches common questions and offers without a model.' :
-      'Ollama interprets the conversation. Puter checks the terms before drafting a reply.'}</p>
+      'Local Ollama uses Agent knowledge, the asking price and your private minimum. Review each suggestion.'}</p>
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :
       <div className="sim-placeholder">
         {last ? <><Check size={18} /> Reply added to this test.</> :
           <><MessageCircle size={18} /> Suggestions appear after a buyer message.</>}
       </div>}
     <div className="sim-facts">
-      <h3>Test listing facts</h3>
-      <p>{item.knowledge}</p>
-      <p>Pickup in {item.area} · {money(item.price)}</p>
+      <h3>{item.revision ? 'Agent knowledge' : 'Example facts'}</h3>
+      <p className="sim-knowledge">{facts.knowledge || 'No Agent knowledge was approved for this listing.'}</p>
+      <p>{facts.fulfillment === 'shipping' ? 'Shipping only' : facts.area ? 'Pickup in ' + facts.area : 'Pickup area unspecified'}
+        {facts.fulfillment === 'both' && ' or shipping'} · {money(item.price)}</p>
     </div>
   </aside>
 }
 
-function TestListing({ sku, select, engine, setEngine }: {
-  sku: Product; select: (sku: Product) => void; engine: Engine; setEngine: (engine: Engine) => void
+function TestListing({ item, choices, select, engine, setEngine }: {
+  item: Choice; choices: Choice[]; select: (sku: string) => void; engine: Engine; setEngine: (engine: Engine) => void
 }) {
   const [person, choose] = useState<Buyer>('maya')
   const [confirm, setConfirm] = useState(false)
-  const { state, error, notice, change, busy, refresh } = useSimulator(sku)
-  const controls = { person, engine, change, busy: busy || !!error }
+  const { sku, revision } = item
+  const { state, facts = item.facts, error, notice, change, busy, refresh } = useSimulator(sku, revision)
+  const controls = { person, engine, change, item, busy: busy || !!error }
   return <>
-    {error && <div role="alert">{error} <button onClick={() => void refresh()}>Refresh</button></div>}
+    {error && <div role="alert">{error} {(!revision || state) && <button onClick={() => void refresh()}>Refresh</button>}</div>}
     {notice && <div className="sim-notice" role="status">{notice}</div>}
     <div className="sim-workspace">
       <aside className="sim-sidebar">
-        <h2>Test listings</h2>
+        <h2>{revision ? 'Approved listings' : 'Example listings'}</h2>
         <div className="sim-products">
-          {product.options.map(key => {
-            const item = products[key]
-            return <button key={key} onClick={() => select(key)} aria-pressed={sku === key}>
-              <img src={item.image} alt="" />
-              <span><b>{item.title}</b><small>{money(item.price)}</small></span>
-              {sku === key && <ChevronRight size={16} />}
+          {choices.map(choice => {
+            return <button key={choice.sku} onClick={() => select(choice.sku)} aria-pressed={sku === choice.sku}
+              title={choice.title}>
+              {choice.image && <img src={choice.image} alt="" loading="lazy" />}
+              <span><b>{choice.title}</b><small>{money(choice.price)}</small></span>
+              {sku === choice.sku && <ChevronRight size={16} />}
             </button>
           })}
         </div>
         {state && <People person={person} choose={choose} state={state} />}
       </aside>
-      {state ? <>
+      {state && facts ? <>
         <section className="sim-chat">
           <div className="sim-heading">
             <Avatar person={person} />
-            <div><h2>{buyers[person]}</h2><small>{products[sku].title} · {money(products[sku].price)}</small></div>
+            <div><h2>{buyers[person]}</h2><small>{item.title} · {money(item.price)}</small></div>
             <button className={'sim-stock' + (state.available ? '' : ' off')} disabled={controls.busy}
               onClick={() => void change({ action: 'availability', available: !state.available })}
               title="Toggle test availability for all buyers">{state.available ? 'Available' : 'Unavailable'} <Repeat2 size={14} /></button>
           </div>
           <Conversation key={person} state={state} person={person} />
-          <BuyerComposer key={'compose-' + person} {...controls} state={state} />
+          <BuyerComposer key={'compose-' + person} {...controls} state={state} facts={facts} />
         </section>
-        <Assistant {...controls} state={state} setEngine={setEngine} />
+        <Assistant {...controls} state={state} facts={facts} setEngine={setEngine} />
       </> : !error && <p role="status">Loading test conversations…</p>}
     </div>
     <div className="sim-footer">
-      <span>Use fictional messages only. History stays in your local test database.</span>
+      <span>Use fictional messages only. Test history stays separate from your inbox.</span>
       {confirm ? <div className="sim-actions">
         Clear all buyers for this product?
         <button className="sim-link" onClick={() => setConfirm(false)}>Cancel</button>
@@ -218,8 +245,17 @@ function TestListing({ sku, select, engine, setEngine }: {
 }
 
 export function MessengerSimulator() {
-  const [sku, select] = useState<Product>('mixer')
-  const [engine, setEngine] = useState<Engine>('rules')
+  const { items, refresh } = useSimulatorCatalog()
+  const [sku, select] = useState(() => new URLSearchParams(location.search).get('sku'))
+  const [exampleSku, selectExample] = useState('mixer')
+  const [showExamples, setExamples] = useState(false)
+  const approved = Array.isArray(items) ? items.map(approvedChoice) : []
+  const usingExamples = showExamples || !approved.length
+  const choices = usingExamples ? examples : approved
+  const selected = usingExamples ? exampleSku : sku
+  const item = choices.find(choice => choice.sku === selected) ?? choices[0]
+  const [preferredEngine, setEngine] = useState<Engine>()
+  const engine = preferredEngine ?? (usingExamples ? 'rules' : 'ollama')
   return <div className="simulator">
     <title>Messenger simulator · Puter</title>
     <header><div className="sim-top">
@@ -230,7 +266,18 @@ export function MessengerSimulator() {
     <main>
       <h1>Messenger simulator</h1>
       <p>Test conversations with fictional buyers. Nothing is sent to Facebook.</p>
-      <TestListing key={sku} sku={sku} select={select} engine={engine} setEngine={setEngine} />
+      <div className="sim-picker">
+        {items === 'error' ? <span role="alert">Could not load approved listings.</span> :
+          !items ? <span role="status">Loading approved listings…</span> :
+          !items.length ? <span>No approved listings yet. Approve a draft or try an example below.</span> :
+          <div className="sim-engine" aria-label="Listing source" role="group">
+            <button aria-pressed={!showExamples} onClick={() => setExamples(false)}>Approved ({items.length})</button>
+            <button aria-pressed={showExamples} onClick={() => setExamples(true)}>Examples</button>
+          </div>}
+        {items && <button className="sim-link" onClick={refresh}><RefreshCw size={14} /> Refresh listings</button>}
+      </div>
+      {Array.isArray(items) && <TestListing key={item.sku + ':' + item.revision} item={item} choices={choices}
+        select={usingExamples ? selectExample : select} engine={engine} setEngine={setEngine} />}
     </main>
   </div>
 }

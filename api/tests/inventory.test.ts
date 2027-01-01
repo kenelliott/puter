@@ -42,7 +42,7 @@ beforeAll(async () => {
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
       '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache',
       '0008_listing_events', '0009_round_draft_suggestions', '0010_listing_rewrites', '0011_edge', '0012_facebook_category',
-      '0013_messenger_simulator']) {
+      '0013_messenger_simulator', '0014_simulator_approvals']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT count(*)::int AS n FROM messenger_simulations')).rows).toEqual([{ n: 3 }])

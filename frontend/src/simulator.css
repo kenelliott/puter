@@ -43,6 +43,13 @@
   overflow: hidden;
 }
 .sim-workspace > * { min-width: 0; }
+.sim-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 15px; color: var(--muted); font-size: 13px; }
+.sim-picker .sim-engine { margin: 0; min-width: 244px; white-space: nowrap; }
+.sim-picker .sim-link { margin-left: auto; }
+.sim-products { max-height: 36vh; overflow-y: auto; }
+.sim-knowledge { max-height: 24vh; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sim-heading > div, .sim-products b { overflow-wrap: anywhere; }
+.sim-stock { flex-shrink: 0; }
 .sim-workspace h2 { font-size: 17px; letter-spacing: -.025em; }
 .sim-workspace small { color: var(--muted); font-size: 12px; }
 .sim-sidebar { padding: 22px 14px; border-right: 1px solid var(--hairline); }
@@ -109,6 +116,12 @@
 .sim-placeholder { display: flex; gap: 10px; }
 .sim-reply label { display: block; margin: 12px 0 8px; }
 .sim-outcome { color: var(--blue); font-weight: 600; font-size: 13px; }
+.sim-answer-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.sim-answer {
+  margin-top: 10px; padding: 13px 15px; border-radius: 12px; background: #eff4ff; line-height: 1.55;
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; overflow-y: auto;
+}
+.sim-answer:focus-visible { outline: 3px solid #8fa8ff; outline-offset: 2px; }
 .sim-assistant .sim-review { color: #86440b; background: #fff4df; padding: 9px 12px; border-radius: 9px; }
 .sim-facts { background: var(--surface); border-radius: 12px; padding: 16px; margin-top: auto; }
 .sim-facts h3 { margin: 0; }

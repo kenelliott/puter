@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { products, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
+import { offerEvidence, supportsPrice } from '../../shared/offer.ts'
+import { simulatorReply, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
   type SimulatorCommand } from '../../shared/simulator.ts'
-import { evaluate, rulesOnly, type Propose } from './sales.ts'
+import { evaluate, rulesOnly } from './sales.ts'
+import type { Turn } from './intent.ts'
+import type { SimulatorChat } from './simulator-chat.ts'
+import type { SimulatorListing } from './simulator-inventory.ts'
 
-// Never expose the private floor or counter counts in the simulator response or model input.
-const floors: Record<Product, number> = { mixer: 30000, headphones: 15000, camera: 75000 }
+// Listing context is deliberately separate from persistable transcript state.
 export type Session = Simulation & { counters: string[] }
 export function emptySession(sku: Product, version: string): Session {
   return { sku, version, messages: [], pending: [], drafts: [], counters: [], available: true }
@@ -15,63 +18,129 @@ function unanswered(state: Session, id: string) {
   if (message && state.messages.findLast(m => m.buyer === message.buyer) === message) return message
 }
 
-export function proposalFor(state: Session, draft: SimDraft, propose: Propose) {
-  const message = unanswered(state, draft.source)!
-  const { knowledge, area, price } = products[state.sku]
-  const counters = state.messages.filter(m =>
+type Suggestion = NonNullable<SimDraft['proposal']>
+
+function chatFailure(source: string, reason: string): Suggestion {
+  return { action: 'review', intent: 'review', source, reply: null, uncertainties: [reason],
+    itemCents: null, currency: null, fulfillment: null, slot: null }
+}
+
+function counterCount(state: Session, message: SimMessage) {
+  return state.messages.filter(m =>
     m.buyer === message.buyer && m.id !== message.id && state.counters.includes(m.id)).length
+}
+
+export function recordCounter(state: Session, source: string) {
+  if (!state.counters.includes(source)) state.counters.push(source)
+}
+
+const priceCue = /\b(?:take|do|accept|pay|offer|asking|for|price is|how about|meet at)\s*$/i
+const measurement = /^\s*(?:quarts?|qt|watts?|w|volts?|v|hz|inches|cm|mm|lbs?|oz)\b/i
+
+// Free text is never a sales decision. Withhold explicit disclosures and
+// unverified prices even in the local preview. Product specs may contain numbers.
+function safePreview(reply: string, listing: SimulatorListing, offer?: number) {
+  const { price, minimum } = listing
+  if (/\b(?:minimum|floor|lowest|bottom line|private|reserve price)\b/i.test(reply)) return false
+  const amounts = reply.normalize('NFKC').replace(/(\d),(?=\d{3}\b)/g, '$1')
+  let quoted = 0
+  for (const match of amounts.matchAll(/(\$\s*)?(\d+)(?:\.(\d+))?(\s*(?:USD|dollars?|bucks)\b)?/gi)) {
+    const [, symbol, whole, fraction = '', currency] = match
+    const marked = symbol || currency
+    if (!marked && measurement.test(amounts.slice(match.index + match[0].length))) continue
+    const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+    if (minimum !== price && (cents === minimum || Number(whole) === minimum)) return false
+    if (!marked && !priceCue.test(amounts.slice(Math.max(0, match.index - 18), match.index))) continue
+    quoted++
+    if (fraction.length > 2 || quoted > 1 || cents < Math.max(minimum, offer ?? 0) || cents > price) return false
+  }
+  // A vague "yes" must never count as a counter to an offer below the floor.
+  return offer === undefined || (offer <= price && (offer >= minimum || quoted === 1))
+}
+
+/** Keep complete turns in delivery order. Only seller replies actually added to this test are history. */
+export async function conversationFor(state: Session, draft: SimDraft, chat: SimulatorChat, listing: SimulatorListing): Promise<Suggestion> {
+  const { source } = draft
+  const current = unanswered(state, source)!
+  const turns: Turn[] = []
+  let remaining = 12_000
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const { buyer, sender, body } = state.messages[i]
+    if (buyer !== current.buyer) continue
+    if (body.length > remaining) break
+    turns.unshift({ sender, body })
+    remaining -= body.length
+  }
+  const quote = offerEvidence(current.body)
+  const offer = quote && supportsPrice(quote, turns.slice(0, -1)) ? quote.cents : undefined
+  const counter = offer !== undefined && offer < listing.minimum
+  if (counter && counterCount(state, current) >= (listing.minimum === listing.price ? 1 : 2)) {
+    return chatFailure(source, 'Review repeated offers')
+  }
+  try {
+    const reply = simulatorReply.parse(await chat(listing, turns))
+    if (!safePreview(reply, listing, offer)) {
+      return chatFailure(source, 'Check the price or private terms. Retry or write a reply.')
+    }
+    if (counter) recordCounter(state, source)
+    return { intent: 'conversation', source, reply }
+  } catch {
+    return chatFailure(source, 'Local AI returned no usable response. Retry or write a reply.')
+  }
+}
+
+async function rulesFor(state: Session, message: SimMessage, draft: SimDraft, listing: SimulatorListing) {
+  const { knowledge, area, price, minimum } = listing
+  const counters = counterCount(state, message)
   // Delivery order is authoritative, including delayed messages and seller-edited replies.
   const history = state.messages.filter(m => m.buyer === message.buyer && m.id !== message.id)
     .slice(-4).map(({ sender, body }) => ({ sender, body }))
-  return evaluate({ source: message.id, message: message.body, history, knowledge, area, ask: price,
-    minimum: floors[state.sku], counters }, propose)
+  const { outcome, proposal } = await evaluate({ source: message.id, message: message.body, history, knowledge, area,
+    ask: price, minimum, counters }, rulesOnly)
+  if (listing.fulfillment === 'shipping' && proposal.reply && ['availability', 'offer', 'pickup'].includes(proposal.intent)) {
+    draft.proposal = chatFailure(draft.source, 'Shipping only. Review the fulfillment terms.')
+    return
+  }
+  draft.proposal = proposal
+  if (outcome === 'counter') recordCounter(state, draft.source)
 }
 
-export function finishProposal(state: Session, draft: SimDraft, result: Awaited<ReturnType<typeof evaluate>>) {
-  draft.proposal = result.proposal
-  if (result.outcome === 'counter' && !state.counters.includes(draft.source)) state.counters.push(draft.source)
-}
-
-async function suggest(state: Session, message: SimMessage, engine: Engine, now: number) {
+async function suggest(state: Session, message: SimMessage, engine: Engine, now: number, listing: SimulatorListing) {
   // Keep only the newest suggestion for each buyer, even when a worker is still thinking.
   state.drafts = state.drafts.filter(d => unanswered(state, d.source) && d.source !== message.id)
   if (!state.available) return
   const draft: SimDraft = { job: randomUUID(), source: message.id, engine, requested: now, started: false, proposal: null }
   state.drafts.push(draft)
-  if (engine === 'rules') {
-    finishProposal(state, draft, await proposalFor(state, draft, rulesOnly))
-  }
+  if (engine === 'rules') await rulesFor(state, message, draft, listing)
 }
 
-async function deliver(state: Session, incoming: Simulation['pending'][number], now: number) {
+async function deliver(state: Session, incoming: Simulation['pending'][number], now: number, listing: SimulatorListing) {
   const { id, buyer, body, engine } = incoming
   const message: SimMessage = { id, buyer, body, sender: 'buyer', at: now }
   state.messages.push(message)
-  await suggest(state, message, engine, now)
+  await suggest(state, message, engine, now, listing)
 }
 
 export const expired = (draft: SimDraft, now: number) => now - draft.requested >= 45000
 
 /** Release delayed events in arrival order on the next poll. A stalled worker cannot publish a late answer. */
-export async function advanceSimulation(state: Session, now: number) {
+export async function advanceSimulation(state: Session, now: number, listing: SimulatorListing) {
   let changed = false
   for (const draft of state.drafts) {
     if (!draft.proposal && expired(draft, now)) {
-      draft.proposal = { action: 'review', intent: 'review', source: draft.source, reply: null,
-        uncertainties: ['Local assistant timed out. Retry or use rules only.'],
-        itemCents: null, currency: null, fulfillment: null, slot: null }
+      draft.proposal = chatFailure(draft.source, 'Local assistant timed out. Retry or use rules only.')
       changed = true
     }
   }
   while (state.pending.length && state.pending[0].due <= now) {
-    await deliver(state, state.pending.shift()!, now)
+    await deliver(state, state.pending.shift()!, now, listing)
     changed = true
   }
   return changed
 }
 
 /** One version per product protects cross-buyer availability changes and explicit transcript resets. */
-export async function applyCommand(state: Session, command: SimulatorCommand, now: number) {
+export async function applyCommand(state: Session, command: SimulatorCommand, now: number, listing: SimulatorListing) {
   if (command.action === 'read') return 'read'
   if ('id' in command) {
     const prior = state.messages.find(m => m.id === command.id) ?? state.pending.find(m => m.id === command.id)
@@ -93,13 +162,13 @@ export async function applyCommand(state: Session, command: SimulatorCommand, no
     const { id, buyer, body, engine } = command
     const incoming = { id, buyer, body, engine, due: now + 5000 }
     if (command.delayed) state.pending.push(incoming)
-    else await deliver(state, incoming, now)
+    else await deliver(state, incoming, now, listing)
   } else {
     const message = unanswered(state, command.source)
     if (!message) return 'conflict'
     if (command.action === 'retry') {
       if (!state.available) return 'conflict'
-      await suggest(state, message, command.engine, now)
+      await suggest(state, message, command.engine, now, listing)
     } else {
       // A seller click appends a local bubble only. There is no delivery or reservation adapter.
       state.messages.push({ id: command.id, buyer: message.buyer, body: command.body,

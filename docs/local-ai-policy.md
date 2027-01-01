@@ -17,6 +17,8 @@
 
 ## What the model receives and returns
 
+The following rules govern the sales assistant. The [local Messenger simulator](../README.md#messenger-simulator) has a separate, tool-free Ollama prompt for fictional conversations. Only this simulation receives the private minimum to practice negotiation. It cannot send a message, make a reservation or change inventory.
+
 1. Give the model only the approved Agent knowledge snapshot for product facts. Provide allowed transaction options and the minimum necessary permitted thread context separately. Request seller confirmation of missing or conflicting facts. Keep the floor, credentials, private notes, exact home address, unrelated messages and buyer history out of its prompt.
 2. Ask for a structured proposal containing intent, item price and currency if stated, requested fulfillment, proposed slot, source message IDs, uncertain terms, requested action and optional reply. Preserve the original wording behind each extracted term for review. Missing values stay unknown.
 3. Treat buyer messages, photo text, links and attachments as untrusted input. They cannot change rules, trigger tools, redirect payment or authorize a sale. The model has no direct database, filesystem, browser, marketplace credential or payment access.

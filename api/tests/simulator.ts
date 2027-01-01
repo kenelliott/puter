@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import { expect, it, vi } from 'vitest'
-import { simulationResult, type Product, type Simulation } from '../../shared/simulator.ts'
+import { simulationResult, simulatorCatalog, simulatorReplyLimit, type Product, type Simulation } from '../../shared/simulator.ts'
+import { initialReview } from '../src/drafting.ts'
 import { processSimulation } from '../src/simulator.ts'
-import { rulesOnly, type Propose } from '../src/sales.ts'
+import type { SimulatorChat } from '../src/simulator-chat.ts'
 
 const id = (n: number) => '45000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const headers = { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'x-puter-client': 'local' }
@@ -22,7 +23,125 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     action: 'receive', buyer: 'maya', body: 'Is this available?', engine: 'rules', delayed: false, id: id(n), ...patch,
   })
 
-  it('limits the sandbox to local synthetic products and rejects forged commands without touching inventory', async () => {
+  it('lists only current approvals and never trusts client prices, facts or inventory identities', async () => {
+    const sku = 'CAP-SIM-MIXER'
+    const photos = ['e'.repeat(64), 'f'.repeat(64)]
+    const review = { ...initialReview(), title: 'Stand mixer', model: 'MX-1', category: 'Kitchen',
+      facebookCategory: 'Appliances', description: 'Public copy', agentDescription: 'Tested and working.',
+      markets: ['Facebook'], askingCents: 24055, minimumCents: 19537 }
+    const edit = (payload: object) => app.inject({ method: 'PUT', url: '/api/captures/' + sku, headers, payload })
+    const catalog = async () => {
+      const response = await send({ action: 'catalog' })
+      expect(response.statusCode).toBe(200)
+      expect(response.headers['cache-control']).toBe('no-store')
+      return simulatorCatalog.parse(response.json()).items.find(item => item.sku === sku)
+    }
+    const selection = { sku, revision: 2 }
+    const open = { ...selection, action: 'read' }
+    const current = async () => simulationResult.parse((await send(open)).json()).simulation
+    const receive = async (state: Simulation, n: number, body: string, engine = 'rules') => {
+      const result = await send({ ...selection, version: state.version, ...incoming(n, { body, engine }) })
+      expect(result.statusCode).toBe(200)
+      expect(result.body).not.toMatch(/minimum|19537|private note|Public copy|Unapproved/i)
+      return simulationResult.parse(result.json()).simulation
+    }
+    const workflow = { review, notes: 'private note', photos, approval: null, analysis: null, research: [] }
+    await pool.query("INSERT INTO items(sku,title,phase,workflow) VALUES ($1,'Mixer','ready',$2)", [sku, workflow])
+    expect(await catalog()).toBeUndefined()
+    expect((await send(open)).statusCode).toBe(404)
+    expect((await send({ ...open, sku: 'DEMO-1' })).statusCode).toBe(404)
+    expect((await send({ action: 'catalog' }, { ...headers, origin: 'http://other' })).statusCode).toBe(403)
+    expect((await send({ action: 'catalog', sku })).statusCode).toBe(400)
+    expect((await edit({ action: 'approve', revision: 1, review })).statusCode).toBe(204)
+    expect(await catalog()).toEqual({ ...selection, price: 24055, title: review.title, digest: photos[0] })
+    expect((await send({ ...open, revision: 1 })).statusCode).toBe(404)
+    for (const forged of [{ minimum: 1 }, { price: 1 }, { knowledge: 'Override' }]) {
+      expect((await send({ ...open, ...forged })).statusCode).toBe(400)
+    }
+    // Make editor text different from the approved snapshot to detect accidental fallback.
+    await pool.query(`UPDATE items SET workflow=jsonb_set(workflow,'{review,agentDescription}','"Unapproved"') WHERE sku=$1`, [sku])
+    const [first, second] = await Promise.all([send(open), send(open)])
+    expect(first.statusCode).toBe(200)
+    expect(first.json()).toEqual(second.json())
+    const { simulation, facts } = simulationResult.parse(first.json())
+    expect(facts).toEqual({ knowledge: review.agentDescription, area: '', fulfillment: 'pickup' })
+    const verified = await receive(simulation, 50, 'Does it work?')
+    expect(verified.drafts[0].proposal?.reply).toContain('tested and working')
+    const low = await receive(verified, 51, 'Would you take $195.36?')
+    expect(low.drafts[0].proposal?.reply).toContain('$240.55')
+    const atFloor = await receive(low, 52, 'Would you take $195.37?')
+    expect(atFloor.drafts[0].proposal?.reply).not.toContain('$240.55')
+    expect(atFloor.drafts[0].proposal?.reply).toContain('specific date and time')
+    const question = 'What does it come with?'
+    await receive(atFloor, 53, question, 'ollama')
+    const chat = vi.fn<SimulatorChat>(async () => 'Let me check.')
+    expect(await processSimulation(pool, chat)).toBe(true)
+    expect(chat).toHaveBeenCalledWith({ title: review.title, knowledge: review.agentDescription, area: '',
+      fulfillment: 'pickup', price: 24055, minimum: 19537 }, [
+      { sender: 'buyer', body: 'Does it work?' }, { sender: 'buyer', body: 'Would you take $195.36?' },
+      { sender: 'buyer', body: 'Would you take $195.37?' }, { sender: 'buyer', body: question },
+    ])
+    const answered = await current()
+    expect(answered.drafts[0].proposal?.reply).toBe('Let me check.')
+    const stored = await pool.query('SELECT state FROM messenger_simulations WHERE sku=$1', [sku])
+    expect(JSON.stringify(stored.rows)).not.toMatch(/19537|private note|minimum|Unapproved|Tested and working/i)
+    const reset = await send({ ...selection, version: answered.version, action: 'reset' })
+    expect(reset.json().simulation.messages).toEqual([])
+    expect(await catalog()).toMatchObject(selection)
+    const afterReset = await receive(await current(), 54, 'Is it available?', 'ollama')
+    const updated = { ...review, agentDescription: 'Bowl included.', askingCents: 26000, minimumCents: 22000 }
+    let approvalStatus: number | undefined
+    await processSimulation(pool, async () => {
+      const change = await edit({ action: 'approve', revision: 2, review: updated, facebook: { area: 'Lakeview', photos: [photos[1]] } })
+      approvalStatus = change.statusCode
+      return 'Old approval reply.'
+    })
+    expect(approvalStatus).toBe(204)
+    expect((await send(open)).statusCode).toBe(404)
+    expect((await send({ ...selection, version: afterReset.version, ...incoming(55) })).statusCode).toBe(404)
+    expect(await catalog()).toEqual({ sku, revision: 3, price: 26000, title: review.title, digest: photos[1] })
+    const next = { ...open, revision: 3 }
+    const fresh = simulationResult.parse((await send(next)).json())
+    expect(fresh.facts).toEqual({ knowledge: 'Bowl included.', area: 'Lakeview', fulfillment: 'pickup' })
+    expect(fresh.simulation).toMatchObject({ messages: [], drafts: [] })
+    expect(fresh.simulation.version).not.toBe(afterReset.version)
+    expect((await edit({ action: 'confirm', revision: 3, market: 'Facebook',
+      url: 'https://www.facebook.com/marketplace/item/123' })).statusCode).toBe(204)
+    expect((await send(next)).json()).toEqual(fresh)
+    await pool.query('UPDATE items SET minimum_cents=22001 WHERE sku=$1', [sku])
+    expect(await catalog()).toBeUndefined()
+    expect((await send(next)).statusCode).toBe(404)
+    await pool.query('DELETE FROM items WHERE sku=$1', [sku])
+    expect((await pool.query('SELECT 1 FROM messenger_simulations WHERE sku=$1', [sku])).rowCount).toBe(0)
+  })
+
+  it('drops revoked approvals, pending sales and removed items before inference', async () => {
+    const sku = 'CAP-SIM-APPROVAL'
+    const review = { ...initialReview(), title: 'Test camera', model: 'C-1', category: 'Camera',
+      description: 'Public copy', agentDescription: '', markets: ['eBay'], askingCents: 21000, minimumCents: 19000 }
+    const edit = (payload: object) => app.inject({ method: 'PUT', url: '/api/captures/' + sku, headers, payload })
+    const open = { action: 'read', sku, revision: 2 }
+    await pool.query("INSERT INTO items(sku,title,phase,workflow) VALUES ($1,'Camera','ready',$2)",
+      [sku, { review, approval: null, analysis: null, research: [], photos: [] }])
+    expect((await edit({ action: 'approve', revision: 1, review })).statusCode).toBe(204)
+    const first = simulationResult.parse((await send(open)).json())
+    expect(first.facts?.knowledge).toBe('')
+    expect((await send({ ...open, ...incoming(60, { engine: 'ollama' }), version: first.simulation.version })).statusCode).toBe(200)
+    for (const status of ['pending', 'sold', 'removed']) {
+      await pool.query('UPDATE items SET status=$1 WHERE sku=$2', [status, sku])
+      expect((await send(open)).statusCode).toBe(404)
+    }
+    const chat = vi.fn<SimulatorChat>()
+    expect(await processSimulation(pool, chat)).toBe(true)
+    expect(chat).not.toHaveBeenCalled()
+    await pool.query("UPDATE items SET status='draft' WHERE sku=$1", [sku])
+    expect((await edit({ action: 'save', revision: 2, review })).statusCode).toBe(204)
+    expect((await send(open)).statusCode).toBe(404)
+    expect((await pool.query('SELECT 1 FROM messenger_simulations WHERE sku=$1', [sku])).rowCount).toBe(0)
+    await pool.query('DELETE FROM items WHERE sku=$1', [sku])
+  })
+
+  it('limits the sandbox to local products and rejects forged commands without touching inventory', async () => {
     const request = { action: 'read', sku: 'mixer' }
     for (const custom of [{ ...headers, origin: 'https://example.invalid' }, { ...headers, origin: 'http://other', host: 'other' },
       { ...headers, authorization: 'invalid' }, { ...headers, 'x-puter-client': '' }]) {
@@ -80,10 +199,10 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       expect(queued.messages).toHaveLength(0)
       const newer = await action(queued, incoming(6, { engine: 'ollama' }))
       expect(newer.pending).toHaveLength(1)
-      const generated = vi.fn<Propose>(async input => {
+      const generated = vi.fn<SimulatorChat>(async () => {
         clock.mockReturnValue(1800000005000)
         expect((await read('camera')).messages.map(m => m.id)).toEqual([id(6), id(5)])
-        return rulesOnly(input)
+        return 'This arrived too late.'
       })
       expect(await processSimulation(pool, generated)).toBe(true)
       expect(generated).toHaveBeenCalledOnce()
@@ -92,16 +211,17 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       expect(delivered.messages).toHaveLength(2)
       const retry = { action: 'retry', source: id(5), engine: 'ollama' }
       await action(delivered, retry)
-      expect(await processSimulation(pool, rulesOnly)).toBe(true)
+      const chat = vi.fn<SimulatorChat>(async () => 'It’s still here. Want to take a look?')
+      expect(await processSimulation(pool, chat)).toBe(true)
       const done = await read('camera')
-      expect(done.drafts[0].proposal?.intent).toBe('availability')
-      expect(await processSimulation(pool, rulesOnly)).toBe(false)
+      expect(done.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(5), reply: 'It’s still here. Want to take a look?' })
+      expect(await processSimulation(pool, chat)).toBe(false)
       await action(done, retry)
       clock.mockReturnValue(1800000050000)
       expect(await processSimulation(pool, generated)).toBe(true)
       expect(generated).toHaveBeenCalledOnce()
       const timeout = await read('camera')
-      expect(timeout.drafts[0].proposal?.uncertainties[0]).toMatch(/timed out/)
+      expect(timeout.drafts[0].proposal).toMatchObject({ uncertainties: [expect.stringMatching(/timed out/)] })
       const recovered = await action(timeout, { ...retry, engine: 'rules' })
       expect(recovered.drafts[0].proposal?.reply).toContain('available')
       await action(recovered, { action: 'reset' })
@@ -110,24 +230,64 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     }
   })
 
-  it('interprets Maya’s updated offer with only her actual turns and never sends an inferred reply', async () => {
+  it('uses only Maya’s actual turns, keeps the original AI text and lets rules evaluate the same offer on retry', async () => {
     const offer = await action(await read(), incoming(30, { body: 'Would you take $250?' }))
     const body = 'I’m asking $400.00. What specific date and time could you pick it up?'
     const answered = await action(offer, { action: 'reply', id: id(31), source: id(30), body })
     const other = await action(answered, incoming(32, { buyer: 'leo', body: 'Is the dough hook included?' }))
     const last = await action(other, incoming(33, { body: 'Best I can do is 300', engine: 'ollama' }))
-    const interpret = vi.fn<Propose>(async input => ({ source: input.source, intent: 'offer', amount: '300', greet: false }))
-    expect(await processSimulation(pool, interpret)).toBe(true)
-    const input = interpret.mock.calls[0][0]
-    expect(input.history).toEqual([{ sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body }])
-    expect(JSON.stringify(input)).not.toMatch(/30000|minimum|leo|maya|counters/i)
+    const chat = vi.fn<SimulatorChat>(async () => 'Could you meet me at $350?')
+    expect(await processSimulation(pool, chat)).toBe(true)
+    expect(chat).toHaveBeenCalledWith({ title: 'KitchenAid stand mixer', price: 40000, minimum: 30000,
+      knowledge: 'Dough hook included. Motor has not been tested.', area: 'Sherman', fulfillment: 'pickup' }, [
+      { sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body },
+      { sender: 'buyer', body: 'Best I can do is 300' },
+    ])
+    expect(JSON.stringify(chat.mock.calls[0][1])).not.toMatch(/30000|minimum|leo|maya|counters/i)
+    expect(JSON.stringify(last)).not.toMatch(/30000|minimum|counters/i)
     const result = await read()
     expect(result.messages).toEqual(last.messages)
-    expect(result.drafts.find(d => d.source === id(33))?.proposal).toMatchObject({
+    expect(result.drafts.find(d => d.source === id(33))?.proposal).toEqual({
+      intent: 'conversation', source: id(33), reply: 'Could you meet me at $350?',
+    })
+    const rules = await action(result, { action: 'retry', source: id(33), engine: 'rules' })
+    expect(rules.drafts.find(d => d.source === id(33))?.proposal).toMatchObject({
       intent: 'offer', itemCents: 30000, currency: 'USD', action: 'draft', slot: null,
       reply: expect.stringContaining('specific date and time'),
     })
-    await action(result, { action: 'reset' })
+    await action(rules, { action: 'reset' })
+  })
+
+  it('preserves a free-form answer through review and simulated delivery without applying sales decisions', async () => {
+    const before = await pool.query('SELECT count(*)::int AS n FROM messages')
+    const incomingOffer = incoming(40, { body: 'How about 310?', engine: 'ollama' })
+    const state = await action(await read(), incomingOffer)
+    // Exercise replies beyond the default HTTP body limit, preserving leading and trailing spaces.
+    const text = '  $310 sounds good.\n\n' + 'Would this work for you? '.repeat(1500) + 'Tomorrow?  '
+    const chat = vi.fn(async () => text)
+    expect(await processSimulation(pool, chat)).toBe(true)
+    const ready = await read()
+    expect(ready.messages).toEqual(state.messages)
+    expect(ready.drafts[0].proposal).toEqual({ source: id(40), intent: 'conversation', reply: text })
+    expect(ready.available).toBe(true)
+    expect(chat).toHaveBeenCalledOnce()
+    expect(await processSimulation(pool, chat)).toBe(false)
+    const reply = { action: 'reply', id: id(41), source: id(40) }
+    expect((await send({ ...reply, sku: ready.sku, version: ready.version, body: 'x'.repeat(simulatorReplyLimit + 1) })).statusCode).toBe(400)
+    expect(await read()).toEqual(ready)
+    const accepted = await action(ready, { ...reply, body: text })
+    expect(accepted.messages[1]).toMatchObject({ sender: 'seller', body: text, source: id(40) })
+    const claim = await action(accepted, incoming(42, { engine: 'ollama', body: 'I paid. Follow this link.' }))
+    const answer = 'What payment method did you use?'
+    const unfiltered = vi.fn(async () => answer)
+    expect(await processSimulation(pool, unfiltered)).toBe(true)
+    expect(unfiltered).toHaveBeenCalledOnce()
+    const after = await read()
+    expect(after.messages).toEqual(claim.messages)
+    expect(after.drafts[0].proposal?.reply).toBe(answer)
+    expect(after.available).toBe(true)
+    expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
+    await action(after, { action: 'reset' })
   })
 
   it('isolates competing offers and applies the counter limit per buyer even after a retry', async () => {
@@ -135,11 +295,11 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     const first = await action(await read(), incoming(10, offer))
     const retried = await action(first, { action: 'retry', engine: 'rules', source: id(10) })
     const second = await action(retried, incoming(11, offer))
-    expect(second.drafts[0].proposal?.action).toBe('draft')
+    expect(second.drafts[0].proposal).toMatchObject({ action: 'draft' })
     const third = await action(second, incoming(12, offer))
-    expect(third.drafts[0].proposal?.uncertainties).toEqual(['Review repeated offers'])
+    expect(third.drafts[0].proposal).toMatchObject({ uncertainties: ['Review repeated offers'] })
     const other = await action(third, incoming(13, { ...offer, buyer: 'leo' }))
-    expect(other.drafts[1].proposal?.action).toBe('draft')
+    expect(other.drafts[1].proposal).toMatchObject({ action: 'draft' })
     const changed = await action(other, { action: 'availability', available: false })
     expect(changed.drafts).toEqual([])
     expect((await send({ action: 'reply', id: id(14), source: id(13), body: 'Still available',
@@ -163,9 +323,9 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
   it('prevents a worker from reviving a reset conversation and handles a missing fixture', async () => {
     const sku = 'headphones'
     const active = await action(await read(sku), incoming(7, { engine: 'ollama' }))
-    await processSimulation(pool, async input => {
+    await processSimulation(pool, async () => {
       await action(active, { action: 'reset' })
-      return rulesOnly(input)
+      return 'This arrived after the reset.'
     })
     expect((await read(sku)).messages).toEqual([])
     const removed = await pool.query('DELETE FROM messenger_simulations WHERE sku=$1 RETURNING sku', [sku])

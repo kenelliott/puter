@@ -14,15 +14,19 @@ An active item needs an asking price. A local pickup requires an active item wit
 
 ## Messenger simulator
 
-Open **Messages → Messenger simulator** or go directly to [the local simulator](http://127.0.0.1:5173/simulator/messenger). After adding this feature, rebuild the designated development stack with `pnpm stack:up` so startup applies migration `0013_messenger_simulator`. Demo mode is sufficient. No Facebook account, Edge pairing, paid service or published listing is needed.
+Rebuild the designated development stack with `pnpm stack:up` to apply migration `0014_simulator_approvals`. Approve a photo draft and choose **Test in Messenger simulator**, or open **Messages → Messenger simulator**. The [local simulator](http://127.0.0.1:5173/simulator/messenger) lists current approvals, including active listings that still have the same approval. Demo mode is sufficient. No Facebook account, Edge pairing, paid service or publication is needed.
 
-Use fictional messages only. The three test listings and three buyers are synthetic. Each listing has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. **Reset listing** clears that product’s test buyers, pending messages and suggestions after confirmation. It leaves the seller inbox, inventory, payments and pickup calendar untouched.
+Use fictional messages only. Each approval has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. Confirming publication keeps that transcript. Replacing or revoking approval or deleting the item clears it, including pending model replies. Use **Refresh listings** to see changes from other tabs. **Reset listing** clears only the selected test history after confirmation. Inventory, the seller inbox, payments and pickup calendar stay untouched.
 
-1. Select the $400 mixer and Maya. Pick **Offer** and click **Send as buyer**. Review the response to the $250 offer, edit it and click **Simulate reply**. The reply appears only in this test thread. Follow up as Maya with “Best I can do is 300”. Look for a $300 offer, a note about the inferred currency and a pickup question. This creates no agreement or hold.
-2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** to trigger manual review.
+**Local AI** is the default for approved listings. Local Ollama (`qwen3:4b`) gets the title, approved **Agent knowledge**, fulfillment, pickup area when provided, asking price, private minimum and recent simulated messages from the selected buyer. Empty Agent knowledge stays empty. The simulator keeps the minimum out of the picker, transcript metadata and browser requests. The real sales assistant still receives no minimum.
+
+Review suggestions before clicking **Simulate reply**. Puter checks for explicit private terms, invalid price quotes and repeated low offers. These checks cannot catch every possible wording. Only the local test thread receives your chosen text. **Examples** opens the three synthetic listings and is also available when there are no approvals.
+
+1. Choose the $400 mixer under **Examples**, select Maya and switch to **Local AI**. Pick **Offer** and click **Send as buyer**. Try **Edit reply** and **Restore original**. Follow up as Maya with “Best I can do is 300” or “How about 310?” and see how the model responds.
+2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes to compare the model’s answer with the manual review in **Rules only**.
 3. Select **Delay 5s** before sending a question, then send another immediately. The delayed message arrives on the first refresh after five seconds. The page polls while the listing is open. **Replay** repeats the last delivered buyer message ID to test duplicate suppression.
 4. Toggle **Available** to simulate an unavailable item for all buyers. This removes suggestions. Restore availability and use **Suggest** for an unanswered message.
-5. **Rules only** recognizes common phrases. **Local AI** uses Ollama with `qwen3:4b` to interpret the latest message in context, including up to four earlier buyer and seller messages from that test conversation. Puter verifies the amount against the latest message and applies the same sales rules in both modes. Switch modes and click **Retry** to compare results. If the model is unavailable or times out, use rules or write a manual test response.
+5. **Rules only** matches common phrases and applies the usual sales checks. Switch modes and click **Retry** to compare the same unanswered message. This also regenerates older suggestions. If the model is unavailable or times out, use rules or write a manual test response.
 
 The sandbox accepts new buyer messages while the transcript and delayed queue contain fewer than 100 messages in total. Sends require the latest version and an unanswered buyer message. If another tab changed the listing, refresh before trying again. This simulator tests conversation handling and review. It has no live Messenger transport or reservation actions.
 
@@ -159,7 +163,7 @@ Use synthetic data or explicitly reviewed test photos. These private development
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/api/health` | Check database connectivity and the inventory table. |
-| POST | `/api/simulator/messenger` | Read or change one synthetic listing's test transcript. Requires a same-origin loopback dashboard and the local write header. See [commands](shared/simulator.ts). |
+| POST | `/api/simulator/messenger` | Use `catalog` to list approvals. Supply the SKU and approval revision to read a transcript and its version to change it. Example keys omit the revision. Requires a same-origin loopback dashboard and the local write header. See [commands](shared/simulator.ts). |
 | GET | `/api/listings` | Newest-first seller dashboard, channels, latest message and count per buyer. Excludes the private minimum. |
 | GET | `/api/listings/DEMO-5` | Full listing, private minimum, event details and chronological messages grouped by buyer and channel. |
 | DELETE | `/api/listings/:sku?revision=1&createdAt=2026-11-12T14%3A00%3A00.000Z` | Use the revision and creation timestamp from listing details. Returns 204 after local deletion, 404 if already gone or 409 for a stale version or pending pickup. No marketplace calls. |

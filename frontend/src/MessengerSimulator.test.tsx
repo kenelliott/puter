@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { Simulation, SimDraft, SimMessage } from '../../shared/simulator'
+import { simulatorCommand, type Simulation, type SimDraft, type SimMessage } from '../../shared/simulator'
 import App from './App'
 
 const id = (n: number) => '76000000-0000-4000-8000-' + String(n).padStart(12, '0')
@@ -12,10 +12,13 @@ const change = (label: string, value: string) => fireEvent.change(field(label), 
 const command = () => JSON.parse(String(api.mock.calls.at(-1)![1]!.body))
 const question = 'Is this still available?'
 const timestamp = 1800000000000
+const listing = { sku: 'CAP-ONE', revision: 4, title: 'Five quart mixer', price: 24055, digest: 'b'.repeat(64) }
+const facts = { knowledge: 'Stainless bowl included. Operation unconfirmed.', area: 'Sherman', fulfillment: 'pickup' }
+const catalog = vi.fn(() => Response.json({ items: [] }))
 const message: SimMessage = { id: id(2), buyer: 'maya', at: timestamp, sender: 'buyer', body: question }
-const draft: SimDraft = { job: id(3), source: id(2), engine: 'rules', requested: timestamp, started: false,
+const draft = { job: id(3), source: id(2), engine: 'rules', requested: timestamp, started: false,
   proposal: { source: id(2), intent: 'availability', reply: 'Yes, it’s available.', action: 'draft', uncertainties: [],
-    itemCents: null, currency: null, fulfillment: null, slot: null } }
+    itemCents: null, currency: null, fulfillment: null, slot: null } } satisfies SimDraft
 function response(fields: Partial<Simulation> = {}, duplicate = false) {
   const simulation: Simulation = { sku: 'mixer', version: id(1), messages: [], pending: [], drafts: [], available: true, ...fields }
   return Response.json({ simulation, duplicate })
@@ -23,7 +26,13 @@ function response(fields: Partial<Simulation> = {}, duplicate = false) {
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/simulator/messenger')
-  vi.stubGlobal('fetch', api)
+  vi.stubGlobal('fetch', (path: string, options: RequestInit) => {
+    const request = simulatorCommand.parse(JSON.parse(String(options.body)))
+    if (request.action !== 'catalog') return api(path, options)
+    expect(path).toBe('/api/simulator/messenger')
+    expect(options).toMatchObject({ method: 'POST', headers: { 'X-Puter-Client': 'local' } })
+    return Promise.resolve(catalog())
+  })
   vi.spyOn(crypto, 'randomUUID').mockReturnValue('76000000-0000-4000-8000-000000000002')
 })
 afterEach(() => {
@@ -31,8 +40,95 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
   vi.useRealTimers()
   api.mockReset()
+  catalog.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('selects approved inventory first and uses only its approved facts, cover and asking price', async () => {
+  catalog.mockReturnValueOnce(Response.json({ items: [listing] }))
+  const simulation = { ...(await response().json()).simulation, sku: listing.sku }
+  api.mockResolvedValueOnce(Response.json({ simulation, duplicate: false, facts }))
+  render(<App />)
+  await screen.findByText(facts.knowledge)
+  expect(command()).toEqual({ action: 'read', sku: listing.sku, revision: 4 })
+  expect(screen.getByRole('button', { name: /Five quart mixer/ }).querySelector('img')?.getAttribute('src'))
+    .toBe('/api/captures/CAP-ONE/photos/' + listing.digest)
+  expect(screen.getByText(/Pickup in Sherman/).textContent).toContain('$240.55')
+  expect(screen.queryByText(/Motor has not been tested/)).toBeNull()
+  click('Local AI')
+  click('Offer')
+  expect(field('Message as Maya Chen').value).toBe('Would you take $192.44?')
+  api.mockResolvedValueOnce(new Response(null, { status: 404 }))
+  click('Send as buyer')
+  await screen.findByText(/approval changed/i)
+  expect(command()).toEqual({ action: 'receive', sku: listing.sku, revision: 4, version: id(1),
+    body: 'Would you take $192.44?', buyer: 'maya', id: id(2), engine: 'ollama', delayed: false })
+  expect(screen.queryByText(facts.knowledge)).toBeNull()
+  api.mockResolvedValueOnce(response())
+  click('Refresh listings')
+  await screen.findByText('Start a conversation')
+  expect(screen.getByText(/No approved listings/)).toBeTruthy()
+  expect(command()).toEqual({ action: 'read', sku: 'mixer' })
+})
+
+it('keeps examples separate and never substitutes public copy when Agent knowledge is blank', async () => {
+  catalog.mockReturnValueOnce(Response.json({ items: [{ ...listing, digest: null }] }))
+  const simulation = { ...(await response().json()).simulation, sku: listing.sku }
+  api.mockResolvedValueOnce(Response.json({ simulation, duplicate: false,
+    facts: { knowledge: '', area: '', fulfillment: 'shipping' } }))
+  render(<App />)
+  await screen.findByText(/No Agent knowledge/)
+  expect(screen.getByText(/Shipping only/)).toBeTruthy()
+  expect(screen.queryByText('Pickup')).toBeNull()
+  api.mockResolvedValueOnce(response())
+  click('Examples')
+  await screen.findByText(/Motor has not been tested/)
+  expect(screen.queryByText(/Five quart mixer/)).toBeNull()
+  expect(command()).toEqual({ action: 'read', sku: 'mixer' })
+})
+
+it('opens a linked approval directly and keeps transcripts and Agent knowledge separate when switching', async () => {
+  const second = { ...listing, sku: 'CAP-TWO', revision: 6, title: 'Coffee grinder', price: 150000 }
+  window.history.replaceState(null, '', '/simulator/messenger?sku=CAP-TWO')
+  catalog.mockReturnValueOnce(Response.json({ items: [listing, second] }))
+  const grinder = { knowledge: 'Ceramic burrs.', area: '', fulfillment: 'both' }
+  const simulation = (await response().json()).simulation
+  api.mockResolvedValueOnce(Response.json({ duplicate: false, facts: grinder,
+    simulation: { ...simulation, sku: second.sku, messages: [message] } }))
+  render(<App />)
+  await screen.findByText(grinder.knowledge)
+  expect(command()).toEqual({ action: 'read', sku: second.sku, revision: 6 })
+  expect(screen.getByRole('button', { name: 'Local AI' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(/Pickup area unspecified or shipping/)).toBeTruthy()
+  expect(screen.getByRole('log').textContent).toContain(question)
+  click('Offer')
+  expect(field('Message as Maya Chen').value).toBe('Would you take $1200?')
+  api.mockResolvedValueOnce(Response.json({ duplicate: false, facts, simulation: { ...simulation, sku: listing.sku } }))
+  click(/Five quart mixer/)
+  await screen.findByText(facts.knowledge)
+  expect(screen.queryByText(grinder.knowledge)).toBeNull()
+  expect(screen.getByRole('log').textContent).not.toContain(question)
+  expect(command()).toEqual({ action: 'read', sku: listing.sku, revision: 4 })
+})
+
+it('requires current approval references and rejects prices and knowledge from the browser', () => {
+  const request = { action: 'read', sku: listing.sku, revision: 4 }
+  for (const patch of [{ revision: undefined }, { revision: 0 }, { sku: 'mixer' }, { price: 100 },
+    { minimum: 10 }, { knowledge: 'Unreviewed' }]) {
+    expect(simulatorCommand.safeParse({ ...request, ...patch }).success).toBe(false)
+  }
+})
+
+it('rejects an unexpected private catalog field and recovers without starting the wrong chat', async () => {
+  catalog.mockReturnValueOnce(Response.json({ items: [{ ...listing, minimumCents: 9999 }] }))
+  render(<App />)
+  await screen.findByText(/Could not load approved listings/)
+  expect(api).not.toHaveBeenCalled()
+  api.mockResolvedValueOnce(response())
+  click('Refresh listings')
+  await screen.findByText('Start a conversation')
+  expect(catalog).toHaveBeenCalledTimes(2)
 })
 
 it('runs an editable two-way test without sending an unreviewed response or contacting a channel', async () => {
@@ -100,7 +196,35 @@ it('isolates drafts and buyers, reports uncertain offers, and refreshes item ava
   expect(screen.queryByText('Accessories')).toBeNull()
 })
 
-it('shows the original amount when Local AI interprets a follow-up without a dollar sign', async () => {
+it('shows the full plain-text Ollama response, keeps edits separate and only simulates a reply on click', async () => {
+  const incoming = { ...message, body: 'How about 310?' }
+  const text = 'I could do $310.\n\n' + 'What about tomorrow? '.repeat(85) + '<b>Any time?</b>'
+  const chat: SimDraft = { ...draft, engine: 'ollama', started: true,
+    proposal: { source: message.id, intent: 'conversation', reply: text } }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [chat] }))
+  render(<App />)
+  const original = await screen.findByLabelText('Local AI response')
+  expect(original.textContent).toBe(text)
+  expect(original.querySelector('b')).toBeNull()
+  expect(screen.queryByText(/verify a single USD/)).toBeNull()
+  expect(api).toHaveBeenCalledOnce()
+  click('Edit reply')
+  expect(field('Your reply').value).toBe(text)
+  expect(field('Your reply').maxLength).toBeGreaterThan(text.length)
+  change('Your reply', 'Edited response')
+  click('Restore original')
+  expect(screen.getByLabelText('Local AI response').textContent).toBe(text)
+  expect(api).toHaveBeenCalledOnce()
+  vi.mocked(crypto.randomUUID).mockReturnValue('76000000-0000-4000-8000-000000000005')
+  const sent: SimMessage = { ...message, sender: 'seller', body: text, id: id(5), source: message.id }
+  api.mockResolvedValueOnce(response({ messages: [incoming, sent] }))
+  click('Simulate reply')
+  await screen.findByText('Reply added to this test.')
+  expect(screen.getByRole('log').textContent).toContain(text)
+  expect(command()).toEqual({ action: 'reply', id: id(5), sku: 'mixer', version: id(1), body: text, source: message.id })
+})
+
+it('shows the original amount on a previously saved structured Local AI suggestion', async () => {
   const incoming = { ...message, body: 'Best I can do is 300' }
   const offer: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'offer',
     itemCents: 30000, currency: 'USD', reply: 'When would you like to pick it up?' } }
@@ -112,7 +236,22 @@ it('shows the original amount when Local AI interprets a follow-up without a dol
   expect(api).toHaveBeenCalledOnce()
 })
 
-it('polls delayed messages and pending Ollama choices, stops after review and retries with rules', async () => {
+it('keeps the full output visible while simulating an edited reply', async () => {
+  const text = 'Would $350 work?'
+  const chat: SimDraft = { ...draft, engine: 'ollama', started: true,
+    proposal: { source: message.id, intent: 'conversation', reply: text } }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [chat] }))
+  render(<App />)
+  await screen.findByLabelText('Local AI response')
+  click('Edit reply')
+  change('Your reply', 'How about $375?')
+  expect(screen.getByLabelText('Local AI response').textContent).toBe(text)
+  api.mockResolvedValueOnce(response({ messages: [message] }))
+  click('Simulate reply')
+  await waitFor(() => expect(command()).toMatchObject({ action: 'reply', body: 'How about $375?' }))
+})
+
+it('polls delayed messages and pending Ollama responses, stops after review and retries with rules', async () => {
   api.mockResolvedValueOnce(response())
   render(<App />)
   await screen.findByText('Start a conversation')

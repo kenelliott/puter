@@ -99,6 +99,7 @@ function Handoff({ item, send }: { item: Details; send: Command }) {
   return (
     <section>
       <h3>Approved · revision {approval!.revision}</h3>
+      <a href={'/simulator/messenger?sku=' + encodeURIComponent(item.sku)}>Test in Messenger simulator</a>
       <p>Only one marketplace can be active. The demo never posts online. Confirm a direct URL only after posting.</p>
       {review.markets.map((market) => (
         <section key={market}>
