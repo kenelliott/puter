@@ -1088,21 +1088,22 @@ it('opts in only the selected public photos and a general pickup area for this a
   expect(lastBody().facebook).toEqual({ area: 'Lakeview', photos: [digest('two')] })
 })
 
-it('keeps a copy unconfirmed and uses explicit publication requests for the approved version', async () => {
+it('shows photos only in the gallery and keeps the approved listing unconfirmed until an explicit request', async () => {
   const item = details('approved')
   const work = item.workflow!
   work.approval = { revision: 4, states: { Facebook:'Awaiting confirmation', eBay:'Ready for demo' }, agentDescription: 'Has not been tested' }
   Object.assign(work.review, { model: 'Camera', markets: ['Facebook','eBay'], minimumCents: 500, askingCents: 600 })
-  const clipboard = vi.fn(async () => {})
-  vi.stubGlobal('navigator', { clipboard: { writeText: clipboard } })
   const { api, reload } = editor(item)
-  click('Copy title')
-  await screen.findByText(/Copied. Confirm/)
-  expect(clipboard).toHaveBeenCalledWith('Camera')
-  click('Copy description')
-  clipboard.mockRejectedValueOnce(new Error('Denied'))
-  click('Copy price')
-  await screen.findByText(/manually/)
+  expect(screen.getByText('Approved · revision 4')).toBeTruthy()
+  expect(screen.getByText('Awaiting confirmation')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: /^View photo / })).toHaveLength(2)
+  click('View photo 2')
+  expect(screen.getByAltText('Item photo 2')).toBeTruthy()
+  expect(screen.queryAllByRole('link', { name: /^Photo \d+$/ })).toHaveLength(0)
+  expect(screen.queryAllByRole('button', { name: /^Copy (title|description|price)$/ })).toHaveLength(0)
+  const marketplace = screen.getByRole('link', { name: 'Open Marketplace' })
+  expect(marketplace.getAttribute('href')).toBe('https://www.facebook.com/marketplace/create/item')
+  expect(marketplace.getAttribute('target')).toBe('_blank')
   expect(api).not.toHaveBeenCalled()
   click('Simulate eBay post')
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))

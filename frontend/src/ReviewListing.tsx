@@ -93,47 +93,27 @@ function Preview({ market, review, full = false }: { market: Market; review: Rev
 
 type Command = (action: string, fields?: object) => Promise<void>
 function Handoff({ item, send }: { item: Details; send: Command }) {
-  const { approval, review, photos } = item.workflow!
-  const [message, setMessage] = useState('')
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setMessage('Copied. Confirm the post separately.')
-    } catch {
-      setMessage('Select the preview text to copy it manually.')
-    }
-  }
+  const { approval, review } = item.workflow!
   return (
     <section>
       <h3>Approved · revision {approval!.revision}</h3>
       <p>Only one marketplace can be active. The demo never posts online. Confirm a direct URL only after posting.</p>
-      {(approval?.facebook?.photos ?? photos).map((id, i) => <a className="download" key={id} href={photoPath(item.sku, id)}
-        download={item.sku + '-' + (i + 1) + '.jpg'}>Photo {i + 1}</a>)}
-      {review.markets.map((market) => {
-        const post = publicPost(review, market)
-        return (
-          <section key={market}>
-            <Preview market={market} review={review} full />
-            <strong>{approval!.states[market]}</strong>
-            {market === 'Facebook' ? (
-              <div className="copy-actions">
-                <Button onClick={() => void copy(post.title)}>Copy title</Button>
-                <Button onClick={() => void copy(post.description)}>Copy description</Button>
-                <Button onClick={() => void copy(money(post.askingCents))}>Copy price</Button>
-                <a href="https://www.facebook.com/marketplace/create/item" rel="noopener noreferrer" target="_blank">Open Marketplace</a>
-              </div>
-            ) : <Button onClick={() => void send('simulate')}>Simulate eBay post</Button>}
-            {message && market === 'Facebook' && <p role="status">{message}</p>}
-            <form onSubmit={(event) => {
-              event.preventDefault()
-              void send('confirm', { market, url: new FormData(event.currentTarget).get('url') })
-            }}>
-              <label>{market} listing URL<input required name="url" type="url" placeholder="https://" /></label>
-              <Button type="submit">Confirm {market} listing</Button>
-            </form>
-          </section>
-        )
-      })}
+      {review.markets.map((market) => (
+        <section key={market}>
+          <Preview market={market} review={review} full />
+          <strong>{approval!.states[market]}</strong>
+          {market === 'Facebook' ? (
+            <a href="https://www.facebook.com/marketplace/create/item" rel="noopener noreferrer" target="_blank">Open Marketplace</a>
+          ) : <Button onClick={() => void send('simulate')}>Simulate eBay post</Button>}
+          <form onSubmit={(event) => {
+            event.preventDefault()
+            void send('confirm', { market, url: new FormData(event.currentTarget).get('url') })
+          }}>
+            <label>{market} listing URL<input required name="url" type="url" placeholder="https://" /></label>
+            <Button type="submit">Confirm {market} listing</Button>
+          </form>
+        </section>
+      ))}
     </section>
   )
 }

@@ -6,7 +6,7 @@ Give one seller managing about 50 listings a sidebar for preparing Facebook Mark
 
 ## What works today
 
-Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) offers ordered photo downloads, copy buttons for title, description and price, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. This remains the manual baseline for the trial.
+Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) shows the photo gallery and listing preview, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. The [Edge sidebar](../extension/README.md#transfer-photos-and-fields) provides the transfer, copy and download controls.
 
 The [Edge sidebar setup and trial guide](../extension/README.md) covers loading the unpacked build, pairing, photo selection, draft reconciliation and synthetic replies. The local worker uses Ollama for constrained suggestions. Publishing and messaging stay manual. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
 

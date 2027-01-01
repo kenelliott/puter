@@ -87,7 +87,7 @@
   object-fit: cover;
   display: block;
 }
-.shot div, .review-actions, .evidence, .copy-actions {
+.shot div, .review-actions, .evidence {
   display: flex;
   justify-content: space-between;
   align-items: center;
