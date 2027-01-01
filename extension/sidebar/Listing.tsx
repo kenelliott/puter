@@ -58,7 +58,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
           const result = await transferPhotos(tab, photos, active, authorized)
           if (active()) setPhotoResult(result)
         } else {
-          const result = await fillTab(tab, current, active, authorized)
+          const result = await fillTab(tab, current, item.sku, active, authorized)
           if (active()) setFeedback(result)
         }
       } catch {
@@ -70,6 +70,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
   }
 
   function field(name: Field, value: string) {
+    const sellerOnly = name === 'SKU'
     function drag(event: DragEvent) {
       if (busy || !freshDrag(checkedAt)) {
         event.preventDefault()
@@ -83,16 +84,17 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
     }
     return <div className="field" key={name}>
       <div className="bar">
-        <strong draggable={!busy} onDragStart={drag}>
-          <GripVertical />{name === 'Category' ? 'Category suggestion' : name}
-        </strong>
+        {sellerOnly ? <strong>SKU · Seller only</strong> :
+          <strong draggable={!busy} onDragStart={drag}>
+            <GripVertical />{name === 'Category' ? 'Category suggestion' : name}
+          </strong>}
         <button disabled={busy} onClick={() => void run(async active => {
           setLastCopy(name)
-          const fresh = listingFields(await load())[name]
+          const fresh = listingFields(await load(), item.sku)[name]
           if (active()) await copy(fresh)
-        })}><Copy /> Copy {name.toLowerCase()}</button>
+        })}><Copy /> Copy {sellerOnly ? 'SKU' : name.toLowerCase()}</button>
       </div>
-      <p draggable={!busy && !clipboardBlocked} onDragStart={drag}>{value}</p>
+      <p draggable={!sellerOnly && !busy && !clipboardBlocked} onDragStart={sellerOnly ? undefined : drag}>{value}</p>
       {name === 'Category' && value !== post?.category && <small>Approved category · {post?.category}</small>}
       {lastCopy === name && notice && <small role="status">{notice}</small>}
     </div>
@@ -118,7 +120,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
         <button className="primary fill" disabled={busy || !authorized} onClick={() => transfer()}>
           <ClipboardPaste /> Transfer all text
         </button>
-        <small>Fills empty title, price and description fields. Selects condition only on an exact match. Choose category manually.</small>
+        <small>Fills empty title, price, description and seller-only SKU fields. Selects condition only on an exact match. Choose category manually.</small>
         {feedback && <p role="status">{feedback}</p>}
       </div>
       <Photos item={item} count={post.count} checkedAt={checkedAt} fail={fail}
@@ -126,7 +128,7 @@ export function Listing({ item, tab, checkedAt, state, ready, prepared, done, fa
         transferStatus={photoResult?.message} />
       <div className="field-list">
         <small>Use Copy to paste individual fields. Check both dropdowns in Marketplace.</small>
-        {Object.entries(listingFields(post)).map(([name, value]) => field(name as Field, value))}
+        {Object.entries(listingFields(post, item.sku)).map(([name, value]) => field(name as Field, value))}
       </div>
       <p>Check category, condition, pickup, defects and photo order. Review any Meta AI edits. Choose <strong>Save draft</strong> and stop before publishing.</p>
       <details>

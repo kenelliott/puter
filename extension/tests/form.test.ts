@@ -5,7 +5,7 @@ import itemForSale from './fixtures/item-for-sale.html?raw'
 
 const post = { title: 'Mixer', askingCents: 17950, description: 'Bowl included.\n\nScratches.', category: 'Stand mixer',
   condition: 'Used - Good', area: 'Lakeview', count: 2, fulfillment: 'pickup' as const, trial: null }
-const values = { Title: post.title, Price: '179.50', Description: post.description, Condition: post.condition }
+const values = { Title: post.title, Price: '179.50', Description: post.description, Condition: post.condition, SKU: 'MIX-0123' }
 const input = (name: string) => document.querySelector<HTMLInputElement>('[aria-label="' + name + '"]')!
 
 beforeEach(() => {
@@ -22,12 +22,40 @@ afterEach(() => {
 
 it('keeps page access off without seller opt-in and gives a category hint without altering the approval', async () => {
   expect(await requestFormAccess(false)).toBe(false)
-  expect(await fillTab(1, post, () => true, false)).toMatch(/disabled/)
-  expect(listingFields(post)).toEqual({ ...values, Category: 'Small kitchen appliances' })
+  expect(await fillTab(1, post, values.SKU, () => true, false)).toMatch(/disabled/)
+  expect(listingFields(post, values.SKU)).toEqual({ ...values, Category: 'Small kitchen appliances' })
   expect(categoryHint('laptop')).toBe('Laptops')
   expect(categoryHint('Digital camera')).toBe('Cameras')
   expect(categoryHint('Other')).toBe('Other')
   expect(post.category).toBe('Stand mixer')
+})
+
+it('fills the exact optional SKU input without opening unrelated or already expanded sections', async () => {
+  document.body.innerHTML = `<form>
+    <div role="button" aria-expanded="true"><span>More details</span></div>
+    <div role="button" aria-expanded="false"><span>Other options</span></div>
+    <input aria-label="SKU (optional)"><input aria-label="Product SKU notes">
+  </form>`
+  const click = vi.fn()
+  document.querySelector('form')!.onclick = click
+  expect(await fillEmptyFields(values)).toEqual(['SKU'])
+  expect(input('SKU (optional)').value).toBe(values.SKU)
+  expect(input('Product SKU notes').value).toBe('')
+  expect(await fillEmptyFields({ ...values, SKU: 'OTHER' })).toEqual([])
+  expect(input('SKU (optional)').value).toBe(values.SKU)
+  expect(click).not.toHaveBeenCalled()
+})
+
+it('leaves ambiguous, incompatible or too-short SKU fields alone without truncating the ID', async () => {
+  for (const markup of ['<input aria-label="SKU"><input aria-label="SKU">', '<input aria-label="SKU" maxlength="4">',
+    '<input type="number" aria-label="SKU">', '<textarea aria-label="SKU"></textarea>']) {
+    document.body.innerHTML = '<form>' + markup + '</form>'
+    const change = vi.fn()
+    document.querySelector('form')!.onchange = change
+    expect(await fillEmptyFields(values)).toEqual([])
+    expect(input('SKU').value).toBe('')
+    expect(change).not.toHaveBeenCalled()
+  }
 })
 
 it('uses the saved listing structure, preserving unrelated fields and recognizing price formatting', async () => {

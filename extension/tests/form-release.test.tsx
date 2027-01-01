@@ -8,7 +8,7 @@ import itemForSale from './fixtures/item-for-sale.html?raw'
 import { photoInput } from './photo-input'
 import type { EdgeCommand } from '../../shared/edge'
 
-const item = { sku: 'MIX', revision: 2, version: '10000000-0000-4000-8000-000000000001',
+const item = { sku: 'CAP-10000000-0000-4000-8000-000000000003', revision: 2, version: '10000000-0000-4000-8000-000000000001',
   scope: '10000000-0000-4000-8000-000000000002' }
 const post = { title: 'Mixer', askingCents: 40000, description: 'Bowl included. Small scratch.', category: 'stand mixer',
   condition: 'Used - Good', area: 'Lakeview', count: 1, fulfillment: 'pickup' as const,
@@ -84,7 +84,7 @@ it('runs the entire seller-clicked transfer on the reduced HTML, leaving existin
   expect(title.value).toBe(post.title)
   expect(price.value).toBe('400')
   expect(description.value).toBe(post.description)
-  expect(screen.getByText(/Check Condition manually/)).toBeTruthy()
+  expect(screen.getByText(/Check Condition, SKU manually/)).toBeTruthy()
   title.value = 'Seller changed this'
   click()
   await screen.findByText(/No empty fields matched/)
@@ -166,11 +166,20 @@ it('updates actual React-controlled listing state when the sidebar transfers tex
     const [title, setTitle] = useState('')
     const [price, setPrice] = useState('')
     const [description, setDescription] = useState('')
+    const [expanded, setExpanded] = useState(false)
+    const [sku, setSku] = useState('')
     return <div role="main">
       <div role="form">
         <label><div><span>Title</span><input value={title} onChange={e => setTitle(e.target.value)} /></div></label>
         <label><div><span>Price</span><input value={price} onChange={e => setPrice('$' + e.target.value)} /></div></label>
         <label><div><span>Description</span><textarea value={description} onChange={e => setDescription(e.target.value)} /></div></label>
+        <div role="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          <div><span>More details</span><span>Optional</span></div>
+        </div>
+        {expanded && <div>
+          <label><div><span>SKU</span><input type="text" value={sku} onChange={e => setSku(e.target.value)} /></div></label>
+          <small>Optional. Only visible to you</small>
+        </div>}
       </div>
       <output data-testid="preview">{[title, price, description].join(' / ')}</output>
     </div>
@@ -178,8 +187,14 @@ it('updates actual React-controlled listing state when the sidebar transfers tex
   render(<ControlledListing />)
   await load()
   click()
-  await screen.findByText(/Review Title, Price, Description/)
+  await screen.findByText(/Review Title, Price, Description, SKU/)
+  const sku = screen.getByRole<HTMLInputElement>('textbox', { name: 'SKU' })
+  expect(sku.value).toBe(item.sku)
   expect(screen.getByTestId('preview').textContent).toBe('Mixer / $400 / Bowl included. Small scratch.')
+  fireEvent.change(sku, { target: { value: 'Seller edit' } })
+  click()
+  await screen.findByText(/No empty fields matched/)
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'SKU' }).value).toBe('Seller edit')
 })
 
 it('handles declined or unavailable browser access and cancels a pending permission on unmount', async () => {
@@ -201,7 +216,7 @@ it('handles declined or unavailable browser access and cancels a pending permiss
   expect(fail).not.toHaveBeenCalled()
 })
 
-it('requires a gesture and a fresh approval, passing only the four intended fields to the active tab', async () => {
+it('requires a gesture and a fresh approval, passing only the four listing fields and the selected SKU to the active tab', async () => {
   await load()
   expect(screen.getByText('Small kitchen appliances')).toBeTruthy()
   expect(screen.getByText(/Approved category · stand mixer/)).toBeTruthy()
@@ -212,7 +227,7 @@ it('requires a gesture and a fresh approval, passing only the four intended fiel
   expect(sendMessage).toHaveBeenLastCalledWith({ ...item, action: 'post' })
   expect(executeScript).toHaveBeenCalledWith({
     target: { tabId: 7 }, func: fillEmptyFields,
-    args: [{ Title: 'Mixer', Price: '400', Description: post.description, Condition: 'Used - Good' }],
+    args: [{ Title: 'Mixer', Price: '400', Description: post.description, Condition: 'Used - Good', SKU: item.sku }],
   })
   sendMessage.mockResolvedValueOnce({ status: 409 })
   click()
@@ -247,7 +262,7 @@ it('blocks changed, inaccessible and unrelated tabs and cancelled selections', a
   query.mockResolvedValueOnce([{ id: 9, url: createItem }]).mockResolvedValueOnce([{ id: 7 }])
     .mockResolvedValueOnce([{ id: 7, url: createItem + '/other' }])
   for (const active of [true, true, true, false]) {
-    expect(await fillTab(7, post, () => active, true)).toMatch(/Open Item for sale/)
+    expect(await fillTab(7, post, item.sku, () => active, true)).toMatch(/Open Item for sale/)
   }
   expect(executeScript).not.toHaveBeenCalled()
 })

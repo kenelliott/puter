@@ -237,6 +237,8 @@ it('offers click transfer for the batch and preserves single drag and plain publ
   ))
   click('Copy condition')
   await waitFor(() => expect(clipboard).toHaveBeenCalledWith(post.condition))
+  click('Copy SKU')
+  await waitFor(() => expect(clipboard).toHaveBeenCalledWith(mixer.sku))
   await switchTo(2)
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:01-cover.jpg')
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:02.jpg')

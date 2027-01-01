@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { handoff } from '../../../shared/edge'
+import type { handoff, Selection } from '../../../shared/edge'
 import { createItem, price } from './manual'
 
 /** Marketplace category labels vary. Suggest a search term and leave the final choice to the seller. */
@@ -16,10 +16,11 @@ export function categoryHint(category: string) {
   }
 }
 
-export function listingFields(post: z.infer<typeof handoff>) {
+/** Keep the selected inventory identifier separate from the public title and description. */
+export function listingFields(post: z.infer<typeof handoff>, sku: Selection['sku']) {
   return {
     Title: post.title, Price: price(post.askingCents), Category: categoryHint(post.category),
-    Condition: post.condition, Description: post.description,
+    Condition: post.condition, Description: post.description, SKU: sku,
   }
 }
 
@@ -48,14 +49,34 @@ export async function fillEmptyFields(values: Values) {
         const labelId = el.getAttribute('aria-labelledby')
         const caption = el.getAttribute('aria-label') || (labelId && document.getElementById(labelId)?.textContent) ||
           el.closest('label')?.querySelector('span')?.textContent || el.getAttribute('placeholder') || ''
-        return normalize(caption) === normalize(name)
+        const label = normalize(caption)
+        return label === normalize(name) || (name === 'SKU' && label === 'sku (optional)')
       })
     return matches.length === 1 ? matches[0] : undefined
   }
 
+  // Marketplace may mount the seller-only SKU input only after More details opens.
+  async function revealSku() {
+    const toggles = Array.from(form.querySelectorAll<HTMLElement>('div[role="button"][aria-expanded="false"]'))
+      .filter(toggle => available(toggle) && Array.from(toggle.querySelectorAll('span'))
+        .some(span => normalize(span.textContent) === 'more details'))
+    if (toggles.length !== 1 || !onListing() || !form.isConnected) return
+    toggles[0].click()
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await settle()
+      if (!onListing() || !form.isConnected) return
+      const field = control('SKU')
+      if (field) return field
+    }
+  }
+
   const attempted: (keyof Values)[] = []
-  for (const name of ['Title', 'Price', 'Description'] as const) {
-    const field = control(name)
+  for (const name of ['Title', 'Price', 'Description', 'SKU'] as const) {
+    let field = control(name)
+    if (name === 'SKU') {
+      field ??= await revealSku()
+      if (!(field instanceof HTMLInputElement) || field.type !== 'text') continue
+    }
     if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) continue
     if (field instanceof HTMLInputElement && !['text', 'number', 'tel'].includes(field.type)) continue
     const value = values[name]
@@ -148,15 +169,15 @@ export async function checkListingTab(tab: number, active: () => boolean, author
 
 /** Run once in the selected tab, after seller confirmation, browser consent and a fresh approval check. */
 export async function fillTab(
-  tab: number, post: z.infer<typeof handoff>, active: () => boolean, authorized: boolean,
+  tab: number, post: z.infer<typeof handoff>, sku: Selection['sku'], active: () => boolean, authorized: boolean,
 ) {
   const blocked = await checkListingTab(tab, active, authorized)
   if (blocked) return blocked
-  const { Title, Price, Description, Condition } = listingFields(post)
+  const { Title, Price, Description, Condition, SKU } = listingFields(post, sku)
   const [frame] = await chrome.scripting.executeScript({
-    target: { tabId: tab }, func: fillEmptyFields, args: [{ Title, Price, Description, Condition }],
+    target: { tabId: tab }, func: fillEmptyFields, args: [{ Title, Price, Description, Condition, SKU }],
   })
-  const names: (keyof Values)[] = ['Title', 'Price', 'Description', 'Condition']
+  const names: (keyof Values)[] = ['Title', 'Price', 'Description', 'Condition', 'SKU']
   const filled = names.filter(name => frame?.result?.includes(name))
   if (!filled.length) return 'No empty fields matched. Review the listing manually.'
   const remaining = names.filter(name => !filled.includes(name))

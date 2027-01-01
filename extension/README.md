@@ -27,9 +27,10 @@ The service worker accepts only internal panel messages. It uses a fixed destina
 1. In a regular Edge tab, open **Item for sale** and resume the matching revision in the panel. Check the listing before transferring anything.
 2. Both transfer buttons start disabled for each selection. Only check the permission box if you have verified and documented that the account supports each action you choose, including permission to upload photos if you use that button. Keep that evidence outside Puter. The checkbox records your choice in memory for this selection. If unsure, use the individual **Copy** buttons and paste into each field.
 3. Click **Transfer all text**. On first use, Edge can prompt for optional scripting and site access to `www.facebook.com`. This browser permission can persist until revoked in Edge. It does not establish platform authorization. Puter rechecks approval and the active tab after the prompt. It only targets the top-level `/marketplace/create/item` page on that host.
-4. Check the preview. Puter fills empty **Title**, **Price** and **Description** controls and tries to select the exact approved **Condition**. Existing entries, even partial ones, are left alone. Choose the **Category** manually and check the pickup area. If the transfer is interrupted, review what is already present and use **Copy** for any missing values.
+4. Check the preview. Puter fills empty **Title**, **Price** and **Description** controls and tries to select the exact approved **Condition**. Existing entries, even partial ones, are left alone. Choose the **Category** manually and check the pickup area.
+5. Check the seller-only **SKU** under **More details**. Puter opens this section when needed and fills the empty SKU field with the full identifier shown on **Review listing**. If the field is missing, ambiguous or too short, Puter leaves it alone. Use **Copy SKU** for manual entry if needed.
 
-The transfer sends only these four approved values to the form. The panel receives field names for changes it could verify. There is no automatic retry, save, advance or publish. Changing tabs or leaving the selection clears the local opt-in. The browser grant alone cannot trigger a transfer.
+The transfer sends the four approved listing values and the selected item's SKU to the form. The SKU stays out of the public title and description. The panel receives field names for changes it could verify. There is no automatic retry, save, advance or publish. Changing tabs or leaving the selection clears the local opt-in. The browser grant alone cannot trigger a transfer.
 
 ### Transfer all photos
 
@@ -67,7 +68,7 @@ Choose the item explicitly and use synthetic IDs such as `buyer-1` and `thread-1
 | --- | --- |
 | Regular Edge tab and browser restart | Pending live verification. Automated tests use fake tabs and session storage. |
 | Installed Facebook web app | Untested. Use a regular Edge tab if the panel is unavailable. |
-| Transfer all text | Passed offline against the [sanitized form](tests/fixtures/item-for-sale.html) and a React-controlled preview. The saved page has no open menu. Condition choices are simulated. Live acceptance needs a seller trial. |
+| Transfer all text | Passed offline against the [sanitized form](tests/fixtures/item-for-sale.html) and a React-controlled preview. The saved page has no open menu and **More details** is collapsed. Tests simulate condition choices and the expanded SKU control. Live SKU acceptance needs a seller trial. |
 | Transfer all photos and batch download | Tested offline with simulated files, a photo picker and a separate video picker. Live uploads and final order need a seller trial. |
 | Reopened mixer draft, cover and corrections | Pending seller trial. |
 | Local Ollama response quality and time saved per reply | Pending local evaluation. |
