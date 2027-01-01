@@ -109,11 +109,12 @@ Run `pnpm stack:up` once after switching to this setup, then open or refresh the
 | `pnpm stack:down` | Stop development containers and preserve the PostgreSQL volume. |
 | `pnpm install --frozen-lockfile` | Install local dependencies for frontend development and static checks. |
 | `pnpm dev` | Optional host Vite server at http://127.0.0.1:5174 with the Compose stack running. |
-| `pnpm check` | Test the development launcher and watcher, then lint, test, measure coverage, type-check and build the frontend. |
+| `pnpm build:extension` | Build the [Edge sidebar](extension/README.md) in `extension/dist` for manual Facebook drafts and local replies. |
+| `pnpm check` | Test the development launcher and watcher, then lint, test, measure coverage, type-check and build the frontend and extension. |
 | `pnpm test:api` | Build and test the API inside a unique [Compose test project](docker-compose.test.yml) with temporary PostgreSQL storage and no external service network. |
 | `pnpm test:photos` | Prepare a single offline image request from reviewed JPEGs in `Downloads/test images`. See the [image analysis plan](docs/image-analysis.md). No database or model calls. |
 | `pnpm test:photos:compare` | Exercise all four mixer photo arrangements with scripted answers. Verify image order and photo citations offline. See [how to read the comparison](docs/image-analysis.md#offline-comparison). |
-| `pnpm check:all` | Run both suites, as in CI. Each suite requires 90% lines, branches, statements and functions. |
+| `pnpm check:all` | Run all suites, as in CI. Each suite requires 90% lines, branches, statements and functions. |
 | `pnpm --filter @puter/frontend test:browser` | Run read-only desktop and phone tests against the running development gateway. Install the test browser once with `pnpm --filter @puter/frontend exec playwright install chromium --only-shell`. |
 
 ## Development database

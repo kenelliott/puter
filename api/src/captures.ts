@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import { z } from 'zod'
 import { canRefresh, draftAiLimitCents, manualModelCode, matchesResearch, publicPost, withoutReference, type Phase, type Workflow } from '../../shared/listing.ts'
 import { approvalSchema, draftSchema, market } from '../../shared/review.ts'
+import { facebookReview } from '../../shared/edge.ts'
 import { committedCents } from './openai.ts'
 import { initialReview } from './drafting.ts'
 import { params } from './inventory.ts'
@@ -26,7 +27,7 @@ const command = z.union([
   z.strictObject({ revision, action: z.literal('save'), review: draftSchema, researchModel: z.literal(true).optional() }),
   z.strictObject({ revision, action: z.literal('reanalyze'), review: draftSchema, reviewed: z.literal(true),
     labelPhoto: z.int().min(1).max(10).optional() }),
-  z.strictObject({ revision, action: z.literal('approve'), review: approvalSchema }),
+  z.strictObject({ revision, action: z.literal('approve'), review: approvalSchema, facebook: facebookReview.optional() }),
   z.strictObject({ revision, action: z.enum(['retry', 'simulate']) }),
   z.strictObject({ revision, action: z.literal('confirm'), market, url: z.string() }),
 ])
@@ -73,6 +74,11 @@ function decide(item: Capture, change: Command) {
   if (!('review' in change) || !['ready', 'needs-info', 'approved', 'failed'].includes(phase)) return 'conflict'
   const { review } = change
   if (change.action === 'save') return review.model ? 'ready' : 'needs-info'
+  if (change.action === 'approve' && change.facebook) {
+    const { photos } = change.facebook
+    if (!review.markets.includes('Facebook') || !unique(photos) ||
+        photos.some(digest => !workflow.photos.includes(digest))) return 'invalid'
+  }
   if (workflow.analysis?.multiple) return 'invalid'
   return 'approved'
 }
@@ -140,6 +146,7 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       if (!matchesResearch(work, change.review)) work.research = []
       work.approval = change.action === 'approve' ? {
         revision: item.revision + 1,
+        facebook: change.facebook,
         agentDescription: change.review.agentDescription,
         states: Object.fromEntries(change.review.markets.map((channel) =>
           [channel, channel === 'Facebook' ? 'Awaiting confirmation' : 'Ready for demo'])),
@@ -178,6 +185,13 @@ export function registerCaptures(app: FastifyInstance, pool: Pool, publisher: Re
       if (change.action === 'simulate') {
         const key = sku + '-' + item.revision
         work.approval!.states.eBay = publisher.publish(key, publicPost(review, 'eBay'))
+      }
+      if (change.action === 'approve' && change.facebook) {
+        await db.query(`INSERT INTO facebook_preparations(sku) VALUES ($1)
+          ON CONFLICT (sku) DO UPDATE SET version=gen_random_uuid()`, [sku])
+      }
+      if (change.action === 'confirm') {
+        await db.query('UPDATE facebook_preparations SET version=gen_random_uuid() WHERE sku=$1', [sku])
       }
       await db.query(`UPDATE items SET workflow=$2, phase=$3, revision=revision+$4,
           title=COALESCE(NULLIF($5,''),title), description=$6, asking_cents=$7, minimum_cents=$8,

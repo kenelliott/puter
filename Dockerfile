@@ -3,6 +3,7 @@ WORKDIR /workspace
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && npm install --global pnpm@12.31.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY frontend/package.json ./frontend/
+COPY extension/package.json ./extension/
 COPY api/package.json ./api/
 RUN pnpm install --frozen-lockfile
 
@@ -10,6 +11,7 @@ FROM dependencies AS api
 WORKDIR /workspace/api
 COPY frontend/public/products/ ./fixtures/
 COPY agents/listing-drafter.md ./listing-drafter.md
+COPY agents/sales-assistant.md ./sales-assistant.md
 COPY shared/ /workspace/shared/
 COPY api/prisma ./prisma
 RUN pnpm exec prisma generate --schema prisma/schema.prisma

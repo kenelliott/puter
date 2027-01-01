@@ -6,6 +6,7 @@ import { createBody, deleteQuery, inventory, params, replaceBody } from './inven
 import { deleteListing, listingDeletion, listingEdit, saveListing, withChannels } from './listing.ts'
 import { demoPublisher, registerCaptures } from './captures.ts'
 import { registerEvents } from './events.ts'
+import { registerEdge } from './edge.ts'
 
 /** Development-only seller API. The caller owns the pool lifecycle. */
 export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, publisher = demoPublisher(), openai = false, comps = false) {
@@ -23,6 +24,10 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
 
   // A custom header prevents cross-origin form writes. This is not seller authentication.
   app.addHook('onRequest', async (request, reply) => {
+    if (request.routeOptions.url === '/api/edge') return
+    if (request.headers.origin?.startsWith('chrome-extension:') || request.headers.authorization) {
+      return reply.code(403).send({ error: 'Use the paired sidebar' })
+    }
     if (request.method !== 'GET' && request.headers['x-puter-client'] !== 'local') {
       return reply.code(403).send({ error: 'Expected local client header' })
     }
@@ -30,6 +35,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
 
   registerCaptures(app, pool, publisher, openai, comps)
   registerEvents(app, pool)
+  registerEdge(app, pool)
   app.get('/api/health', async () => {
     await pool.query('SELECT 1 FROM items LIMIT 1')
     return { status: 'ok' }
@@ -43,6 +49,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
       orderBy: [{ createdAt: 'desc' }, { sku: 'asc' }],
       include: {
         threads: {
+          omit: { latestRequest: true },
           where: { messages: { some: {} } },
           include: {
             _count: { select: { messages: true } },
@@ -58,6 +65,7 @@ export function buildApp(pool: Pool, observe?: (app: FastifyInstance) => void, p
       include: {
         photos: { select: { digest: true } },
         threads: {
+          omit: { latestRequest: true },
           orderBy: { id: 'asc' },
           include: {
             messages: { orderBy: { sentAt: 'asc' } },

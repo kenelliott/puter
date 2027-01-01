@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { date, money, phaseNames, statuses, useResource, type Listing } from './listings'
+import { EdgeAccess } from './EdgeAccess'
 import { ListingDialog, NewDraft } from './ListingDialog'
 import { sampleListings, sampleProduct } from '../../shared/sampleListings'
 import '@fontsource-variable/inter'
@@ -128,7 +129,8 @@ function Dashboard() {
   const listings = result && result !== 'error' ? result.listings : []
   const messages = listings
     .flatMap((item) => item.threads.map((thread) => ({ item, thread, last: thread.messages[0] })))
-    .sort((a, b) => b.last.sentAt.localeCompare(a.last.sentAt))
+    .sort((a, b) => Number(!!b.thread.reviewReason) - Number(!!a.thread.reviewReason) ||
+      b.last.sentAt.localeCompare(a.last.sentAt))
   const unread = messages.filter((m) => m.last.unread).length
   const sales = listings.filter((item) => item.status === 'sold' || item.status === 'pending')
   const matches = listings.filter(
@@ -174,6 +176,7 @@ function Dashboard() {
             })}
           </nav>
           <div className="profile">
+            <EdgeAccess />
             <IconButton aria-label="Refresh listings" onClick={refresh}>
               <RefreshCw size={18} />
             </IconButton>
@@ -299,6 +302,7 @@ function Dashboard() {
                   <strong>
                     {thread.buyer} · {item.title}
                   </strong>
+                  {thread.reviewReason && <b>{thread.reviewReason} · </b>}
                   <small>
                     {thread.channel} · {last.body}
                   </small>

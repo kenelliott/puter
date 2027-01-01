@@ -1,5 +1,6 @@
 packages:
   - frontend
+  - extension
   - api
 
 # The Windows agent sandbox blocks hard links to the shared pnpm store.

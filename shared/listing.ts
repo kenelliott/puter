@@ -103,6 +103,7 @@ export type Workflow = {
   visionRuns?: VisionRun[]
   approval: null | {
     revision: number
+    facebook?: { photos: string[]; area: string }
     states: Partial<Record<Market, string>>
     agentDescription: string
   }

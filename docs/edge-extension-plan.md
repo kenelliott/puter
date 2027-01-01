@@ -1,14 +1,14 @@
 # Puter Marketplace Assistant for Edge
 
-**Proposed design · January 1, 2027** · [Marketplace plan](marketplace-plan.md) · [Local AI policy](local-ai-policy.md) · [Agent isolation](agent-isolation.md)
+**Assisted development workflow · January 1, 2027** · [Marketplace plan](marketplace-plan.md) · [Local AI policy](local-ai-policy.md) · [Agent isolation](agent-isolation.md)
 
 Give one seller managing about 50 listings a sidebar for preparing Facebook Marketplace drafts and answering buyers. Start with a personal Facebook profile and local pickup. The first milestone is **one unpublished KitchenAid mixer draft**. The second is a useful, locally generated reply to a synthetic buyer question.
 
 ## What works today
 
-Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) offers ordered photo downloads, copy buttons for title, description and price, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. We can use this flow as the baseline before building the extension.
+Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) offers ordered photo downloads, copy buttons for title, description and price, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. This remains the manual baseline for the trial.
 
-The extension, local conversation assistant and automatic Facebook messaging are proposed work. Puter's existing Ollama integration scores comparable sales. It does not read Messenger. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
+The [Edge sidebar setup and trial guide](../extension/README.md) covers loading the unpacked build, pairing, photo selection, draft reconciliation and synthetic replies. The local worker uses Ollama for constrained suggestions. Publishing and messaging stay manual. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
 
 ## Who does what
 
@@ -19,7 +19,7 @@ The extension, local conversation assistant and automatic Facebook messaging are
 | Puter worker and local Ollama model | Interpret one permitted conversation and propose a reply using the [sales assistant instructions](../agents/sales-assistant.md). The model stays offline and has no authority to act. |
 | Seller | Confirm the item and thread, review public copy, publish on Facebook, send messages and confirm outcomes. |
 
-Build a Manifest V3 extension in a proposed `extension/` workspace using TypeScript, React and shared contracts. Put the sidebar in `sidebar/`, the connection to Puter in `background/` and channel-specific behavior in `adapters/facebook/`. Add `content/` only for a permitted page interaction. A future eBay adapter can reuse the sales rules and reply workflow after separate authorization.
+The Manifest V3 [extension workspace](../extension/) uses TypeScript, React and shared contracts. The sidebar lives in `sidebar/`, the connection to Puter in `background/` and channel-specific behavior in `adapters/facebook/`. Add `content/` only for a permitted page interaction. A future eBay adapter can reuse the sales rules and reply workflow after separate authorization.
 
 ### Connection and privacy
 
@@ -30,9 +30,9 @@ Build a Manifest V3 extension in a proposed `extension/` workspace using TypeScr
 
 ## Phase 1 · Connect the sidebar
 
-- [ ] Pair with Puter and show connected, unavailable and paused states.
-- [ ] List approved Facebook items. Search by title or SKU and distinguish similar items with cover photo, price and revision.
-- [ ] Keep the selected item tied to the current tab. Clear stale suggestions when the seller switches items or threads.
+- [x] Pair with Puter and show connected, unavailable and paused states.
+- [x] List approved Facebook items. Search by title or SKU and distinguish similar items with cover photo, price and revision.
+- [x] Keep the selected item tied to the current tab. Clear stale suggestions when the seller switches items or threads.
 - [ ] Test browser restart, local API restart, revoked access and switching between two tabs showing similar mixers.
 
 **Pass when** the seller can identify the correct approved item in a normal Edge tab and no stale or unauthorized data appears after reconnecting. Record whether the installed Facebook app also works.
@@ -40,7 +40,7 @@ Build a Manifest V3 extension in a proposed `extension/` workspace using TypeScr
 ## Phase 2 · Prepare an unpublished listing
 
 1. Review the mixer's exact model, condition, defects, accessories, photos, asking price and pickup terms in Puter. Exclude any photo exposing a serial number or other private information. Select Facebook and approve that revision.
-2. Choose **Prepare Facebook listing** in the proposed sidebar. Recheck approval, availability and existing channel links. Use the [public listing projection](../shared/listing.ts) and seller-reviewed photos in cover-first order. Keep Agent knowledge and the private minimum out of the transfer.
+2. Choose **Prepare Facebook listing** in the sidebar. Recheck approval, availability and existing channel links. Use the [public listing projection](../shared/listing.ts) and seller-reviewed photos in cover-first order. Keep Agent knowledge and the private minimum out of the transfer.
 3. Open **Item for sale**. Copy the title, numeric asking price and description. Match the category and condition, check the pickup area and attach the photos. Compare Facebook's preview with Puter's approved copy, including defects. Flag any changes suggested by Meta AI.
 4. For the seller-run trial, choose **Save draft** and stop before publication. Reopen the Facebook draft and compare all fields, photo order and cover. Record missing fields, time spent and manual corrections. Never enter a draft URL as a published listing.
 5. Keep Puter at **Awaiting confirmation**. Only after a separate seller decision to publish should the seller paste the direct listing URL into Puter and confirm. Preserve the current one-active-channel rule.

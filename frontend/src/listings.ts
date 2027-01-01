@@ -6,7 +6,7 @@ export const statuses = ['active', 'pending', 'sold', 'removed', 'draft'] as con
 export type Status = (typeof statuses)[number]
 export type Channel = 'Facebook' | 'eBay'
 type Message = { id: string; sentAt: string; sender: 'buyer' | 'seller'; body: string; unread: boolean }
-type Thread = { id: string; channel: Channel; buyer: string; messages: Message[] }
+type Thread = { id: string; channel: Channel; buyer: string; messages: Message[]; reviewReason?: string | null }
 export type Listing = {
   phase: Phase | null
   sku: string

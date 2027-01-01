@@ -1053,6 +1053,41 @@ it('handles worker retries, validation failures, stale revisions and offline sav
   expect(reload).toHaveBeenCalledOnce()
 })
 
+it('opens pasted buyer questions on an unpublished listing from the inbox', async () => {
+  const item = details('approved')
+  item.workflow!.approval = { revision: 4, states: { Facebook: 'Awaiting confirmation' }, agentDescription: '' }
+  item.threads = [{ buyer: 'Pat', id: 'thread', channel: 'Facebook', reviewReason: 'Confirm pickup time',
+    messages: [{ id: 'incoming', body: 'What time?', sender: 'buyer', unread: true, sentAt: item.createdAt }] }]
+  vi.stubGlobal('fetch', async (path: string) => Response.json(path === '/api/listings' ? { listings: [
+    { ...item, threads: [{ ...item.threads[0], _count: { messages: 1 } }] },
+  ] } : item))
+  render(<App />)
+  await screen.findByText('Camera')
+  click(/^Messages/)
+  click(/Pat · Camera/)
+  await screen.findByRole('dialog', { name: 'Review listing' })
+  await screen.findByText('Buyer conversations')
+  expect(screen.getByText('What time?')).toBeTruthy()
+})
+
+it('opts in only the selected public photos and a general pickup area for this approval', async () => {
+  const item = details('ready')
+  Object.assign(item.workflow!.review, { model: 'X1', condition: 'Used - Good', description: 'Body',
+    markets: ['Facebook'], minimumCents: 500, askingCents: 600 })
+  const { api, reload } = editor(item)
+  check(/Enable this revision/)
+  check(/Public photo 1/)
+  check(/Public photo 2/)
+  click('Approve')
+  await screen.findByText(/Select at least one public photo/)
+  expect(api).not.toHaveBeenCalled()
+  check(/Public photo 2/)
+  input(/Public pickup area/, 'Lakeview')
+  click('Approve')
+  await waitFor(() => expect(reload).toHaveBeenCalledOnce())
+  expect(lastBody().facebook).toEqual({ area: 'Lakeview', photos: [digest('two')] })
+})
+
 it('keeps a copy unconfirmed and uses explicit publication requests for the approved version', async () => {
   const item = details('approved')
   const work = item.workflow!

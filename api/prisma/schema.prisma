@@ -51,6 +51,7 @@ model Item {
   workflow     Json?
   photos       ItemPhoto[]
   rewrites     ListingRewrite[]
+  preparation  FacebookPreparation?
   threads      Conversation[]
   @@map("items")
 }
@@ -72,6 +73,9 @@ model Conversation {
   buyer     String
   channel   String
   messages  Message[]
+  takenOver Boolean @default(false) @map("taken_over")
+  reviewReason String? @map("review_reason")
+  latestRequest String? @map("latest_request") @db.Uuid
   @@index([itemSku])
   @@map("conversations")
 }
@@ -85,6 +89,7 @@ model Message {
   sentAt         DateTime @map("sent_at") @db.Timestamptz(3)
   offerCents     Int? @map("offer_cents")
   unread         Boolean @default(false)
+  requests       ReplyRequest[]
   @@index([conversationId, sentAt])
   @@map("messages")
 }
@@ -92,4 +97,42 @@ model Message {
 model SeedHistory {
   version Int @id
   @@map("seed_history")
+}
+
+model EdgeAccess {
+  id Int @id
+  origin String?
+  codeHash String? @map("code_hash")
+  tokenHash String? @map("token_hash")
+  expiresAt DateTime? @map("expires_at") @db.Timestamptz(3)
+  scope String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paused Boolean @default(false)
+  @@map("edge_access")
+}
+
+model FacebookPreparation {
+  sku String @id
+  item Item @relation(fields: [sku], references: [sku], onDelete: Cascade)
+  version String @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  paused Boolean @default(false)
+  preparedRevision Int? @map("prepared_revision")
+  trial Json?
+  @@map("facebook_preparations")
+}
+
+model ReplyRequest {
+  id String @id @db.Uuid
+  messageId String @map("message_id")
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  revision Int
+  version String @db.Uuid
+  scope String @db.Uuid
+  model String
+  policy String
+  outcome String @default("queued")
+  proposal Json?
+  expiresAt DateTime @default(dbgenerated("clock_timestamp() + interval '60 seconds'")) @map("expires_at") @db.Timestamptz(3)
+  @@index([messageId])
+  @@index([outcome, expiresAt])
+  @@map("reply_requests")
 }

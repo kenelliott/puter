@@ -5,6 +5,7 @@ import { money, phaseNames, type Details } from './listings'
 import { Fulfillment, MarketPrices, type EditorProps, type MoneyField } from './Terms'
 import { ConditionOptions } from './Condition'
 import { approvalSchema, conditionChoice, draftSchema, rewriteFailure, rewriteFields, rewriteResult, type RewriteFailure, type RewriteField } from '../../shared/review'
+import { facebookReview } from '../../shared/edge'
 import { Field, ReviewErrors } from './ReviewField'
 
 const rewriteMessages: Record<RewriteFailure, string> = {
@@ -106,7 +107,7 @@ function Handoff({ item, send }: { item: Details; send: Command }) {
     <section>
       <h3>Approved · revision {approval!.revision}</h3>
       <p>Only one marketplace can be active. The demo never posts online. Confirm a direct URL only after posting.</p>
-      {photos.map((id, i) => <a className="download" key={id} href={photoPath(item.sku, id)}
+      {(approval?.facebook?.photos ?? photos).map((id, i) => <a className="download" key={id} href={photoPath(item.sku, id)}
         download={item.sku + '-' + (i + 1) + '.jpg'}>Photo {i + 1}</a>)}
       {review.markets.map((market) => {
         const post = publicPost(review, market)
@@ -152,6 +153,9 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
   const [editing, setEditing] = useState(!work.approval)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [edge, setEdge] = useState(!!work.approval?.facebook)
+  const [area, setArea] = useState(work.approval?.facebook?.area ?? '')
+  const [photos, setPhotos] = useState(work.approval?.facebook?.photos ?? work.photos)
   const [photo, setPhoto] = useState(1)
   const [targetLabel, setTargetLabel] = useState(false)
   const canAnalyze = !!item.openai && canRefresh(work, item.phase)
@@ -282,8 +286,14 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
       setAttempt({ action: validationAction })
       return
     }
+    const share = action === 'approve' && edge && review.markets.includes('Facebook')
+    if (share && !facebookReview.safeParse({ area, photos }).success) {
+      setError('Select at least one public photo and use only a neighborhood or city name for pickup.')
+      return
+    }
     setAttempt(undefined)
     void send(action, {
+      ...(share && { facebook: { area, photos } }),
       review: result.data,
       ...(action === 'reanalyze' && { reviewed: true, labelPhoto: targetLabel ? photo : undefined }),
       ...(action === 'save' && researchModel && { researchModel: true }),
@@ -413,6 +423,23 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
           </Alert>}
           <Knowledge {...editor} reference={reference} />
           <Fulfillment {...editor} />
+          {review.markets.includes('Facebook') && <section>
+            <label className="tick"><input type="checkbox" checked={edge} onChange={e => setEdge(e.target.checked)} />
+              Enable this revision in the Edge sidebar
+            </label>
+            {edge && <>
+              <p>Check the gallery above. Leave out serial numbers and private details. The first selected photo is the cover.</p>
+              {work.photos.map((id, i) => <label key={id} className="tick">
+                <input type="checkbox" checked={photos.includes(id)} onChange={e => setPhotos(e.target.checked
+                  ? work.photos.filter(value => value === id || photos.includes(value))
+                  : photos.filter(value => value !== id))} />
+                Public photo {i + 1}{photos[0] === id && ' · Cover'}
+              </label>)}
+              <label>Public pickup area (optional)
+                <input maxLength={60} placeholder="Neighborhood or city only" value={area} onChange={e => setArea(e.target.value)} />
+              </label>
+            </>}
+          </section>}
           {review.markets.length > 0 && <h3>Public previews</h3>}
           {review.markets.map((market) => <Preview key={market} market={market} review={review} />)}
           {work.approval && <p>Saving changes will invalidate the previous approval.</p>}

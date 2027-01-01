@@ -117,6 +117,31 @@ function MarketplaceLinks({ item, add }: { item: Details; add: (channel: Channel
   )
 }
 
+function Conversations({ item }: { item: Details }) {
+  return <>
+    <h3>
+      <MessageSquare size={18} /> Buyer conversations
+    </h3>
+    {!item.threads.length && <p>No messages yet.</p>}
+    {item.threads.map((thread) => (
+      <section className="thread" key={thread.id}>
+        <strong>
+          {thread.buyer} · {thread.channel}
+        </strong>
+        {thread.reviewReason && <p>{thread.reviewReason}</p>}
+        {thread.messages.map((message) => (
+          <div key={message.id} className={'bubble ' + message.sender}>
+            {message.body}
+            <small>
+              {message.sender === 'seller' ? 'You' : thread.buyer} · {date(message.sentAt, true)} CT
+            </small>
+          </div>
+        ))}
+      </section>
+    ))}
+  </>
+}
+
 export function ListingDialog({ sku, close, saved }: Close & { sku: string; saved: () => void }) {
   const [editing, setEditing] = useState<Channel | 'details' | null>(null)
   // Hold the version the seller chose even if a socket refresh changes the underlying listing.
@@ -142,6 +167,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
           {item.phase === 'uploading' ? <Resume item={item} reload={reload} /> :
             processing(item.phase) ? <p role="status">{phaseNames[item.phase]} · Photos saved. You can close this window.</p> :
               <Suspense fallback={<CircularProgress />}><ReviewListing item={item} reload={reload} /></Suspense>}
+          {item.threads.length > 0 && <Conversations item={item} />}
         </DialogContent>
       </Dialog>
     )
@@ -204,25 +230,7 @@ export function ListingDialog({ sku, close, saved }: Close & { sku: string; save
               {item.notes && <span>{item.notes}</span>}
               {item.status === 'pending' && <span>Resolve the pickup in Edit listing before deleting this listing.</span>}
             </div>
-            <h3>
-              <MessageSquare size={18} /> Buyer conversations
-            </h3>
-            {!item.threads.length && <p>No messages yet.</p>}
-            {item.threads.map((thread) => (
-              <section className="thread" key={thread.id}>
-                <strong>
-                  {thread.buyer} · {thread.channel}
-                </strong>
-                {thread.messages.map((message) => (
-                  <div key={message.id} className={'bubble ' + message.sender}>
-                    {message.body}
-                    <small>
-                      {message.sender === 'seller' ? 'You' : thread.buyer} · {date(message.sentAt, true)} CT
-                    </small>
-                  </div>
-                ))}
-              </section>
-            ))}
+            <Conversations item={item} />
           </>
         )}
       </DialogContent>

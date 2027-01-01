@@ -447,6 +447,21 @@ it('filters and sorts the grid and changes the view', async () => {
   expect(money(199)).toBe('$1.99')
 })
 
+it('puts seller review requests first and shows the review reason inside the conversation', async () => {
+  const flagged = { ...camera, title: 'Mixer', sku: 'MIX', threads: [
+    { ...thread, id: 'two', reviewReason: 'Suspicious request', messages: [{ ...thread.messages[0], sentAt: '2025-01-01T00:00:00Z' }] },
+  ] }
+  mockServer([camera, flagged])
+  render(<App />)
+  await screen.findByText('Mixer')
+  click(/^Messages/)
+  const rows = screen.getAllByRole('button', { name: /Sam ·/ })
+  expect(rows[0].textContent).toContain('Suspicious request')
+  fireEvent.click(rows[0])
+  const dialog = await screen.findByRole('dialog', { name: 'Listing details' })
+  expect(await within(dialog).findByText('Suspicious request')).toBeTruthy()
+})
+
 it('shows messages, event dates, sale amounts and unpriced drafts', async () => {
   mockServer()
   render(<App />)

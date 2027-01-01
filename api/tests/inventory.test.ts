@@ -10,6 +10,7 @@ import { connect, databaseName, prepare, verifyIdentity } from '../src/database.
 import { start } from '../src/server.ts'
 import { captureTests } from './captures.ts'
 import { testListingEvents } from './events.ts'
+import { edgeTests } from './edge.ts'
 
 if (process.env.PUTER_TARGET !== 'test') throw new Error('Use pnpm test:api')
 const pool = await connect('test')
@@ -39,13 +40,14 @@ beforeAll(async () => {
     await blank.query('BEGIN')
     for (const migration of ['0000_inventory', '0001_pricing', '0002_listings', '0003_listing_links',
       '0004_captures', '0005_agent_description', '0006_automatic_research', '0007_comps_cache',
-      '0008_listing_events', '0009_round_draft_suggestions', '0010_listing_rewrites']) {
+      '0008_listing_events', '0009_round_draft_suggestions', '0010_listing_rewrites', '0011_edge']) {
       await blank.query(readFileSync(`prisma/migrations/${migration}/migration.sql`, 'utf8'))
     }
     expect((await blank.query('SELECT facebook_url, ebay_url FROM items')).rows).toEqual([])
     expect((await blank.query('SELECT sku, digest FROM item_photos')).rows).toEqual([])
     expect((await blank.query('SELECT query_key, page, fetched_at FROM comps_cache')).rows).toEqual([])
     expect((await blank.query('SELECT sku, run FROM listing_rewrites')).rows).toEqual([])
+    expect((await blank.query('SELECT paused, origin FROM edge_access')).rows).toEqual([{ paused: false, origin: null }])
     const legacy = {
       review: { title: 'Headphones', facts: [
         { source: 'Unknown', text: 'Battery untested.', share: false },
@@ -466,6 +468,7 @@ it('protects pending terms and requires seller confirmation to record a sale', a
 })
 
 captureTests(app, pool)
+edgeTests(app, pool)
 
 it('upgrades untouched generated asks once and preserves saved, approved and protected prices', async () => {
   const migration = readFileSync('prisma/migrations/0009_round_draft_suggestions/migration.sql', 'utf8')
