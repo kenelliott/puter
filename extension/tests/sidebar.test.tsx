@@ -24,12 +24,16 @@ function browser(items = [{ ...mixer }, { ...second }]) {
   let remove!: (id: number) => void
   let paused = false
   const clipboard = vi.fn(async (_text: string) => {})
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = vi.fn((file: File) => 'blob:' + file.name)
+    static revokeObjectURL = vi.fn()
+  })
   vi.stubGlobal('navigator', { clipboard: { writeText: clipboard } })
   vi.stubGlobal('crypto', { randomUUID: () => uid(5) })
   const send = vi.fn(async (value: EdgeCommand): Promise<{ status: number; data?: unknown }> => {
     const c = edgeCommand.parse(value)
     if (c.action === 'catalog') return success({ scope: uid(3), items: paused ? [] : items, paused })
-    if (c.action === 'cover' || c.action === 'photo') return success({ jpeg: 'YWJj' })
+    if (c.action === 'cover' || c.action === 'photo') return success({ jpeg: '/9j/2Q==' })
     if (c.action === 'post') return success(post)
     if (c.action === 'prepare') {
       items[0].state = 'Draft prepared'
@@ -173,10 +177,12 @@ it('prepares only public copy and ordered downloads, then records a manual trial
   await waitFor(() => expect(clipboard).toHaveBeenCalledWith(post.description))
   clipboard.mockRejectedValueOnce(new Error('denied'))
   click('Copy title')
-  await screen.findByText(/Clipboard unavailable/)
+  const fallback = await screen.findByText(/Clipboard unavailable/)
+  expect(fallback.closest('.field')?.querySelector('p')?.draggable).toBe(false)
   click('Photo 1 · Cover')
   await waitFor(() => expect(download).toHaveBeenCalledOnce())
   expect((download.mock.instances[0] as HTMLAnchorElement).download).toBe('MIX-1-01.jpg')
+  expect((download.mock.instances[0] as HTMLAnchorElement).href).toBe('blob:01-cover.jpg')
   change('Minutes spent', '4')
   change('Missing fields or corrections', 'Category')
   fireEvent.click(screen.getByLabelText(/Reopened draft/))
@@ -194,6 +200,129 @@ it('prepares only public copy and ordered downloads, then records a manual trial
   expect(clipboard).toHaveBeenCalledTimes(3)
 })
 
+it('offers click transfer for the batch and preserves single drag and plain public fields', async () => {
+  const { switchTo, clipboard } = browser()
+  render(<Sidebar />)
+  await choose()
+  click('Prepare Facebook listing')
+  const photo = await screen.findByRole('button', { name: 'Photo 2' })
+  expect((button('Transfer all text') as HTMLButtonElement).disabled).toBe(true)
+  expect(document.querySelectorAll('.thumb img')).toHaveLength(2)
+  const files: File[] = []
+  const transfer = {
+    items: { clear: () => { files.length = 0 }, add: (file: File) => files.push(file) },
+    files, clearData: vi.fn(), setData: vi.fn(), effectAllowed: '',
+  }
+  const drag = (el: HTMLElement) => fireEvent.dragStart(el, { dataTransfer: transfer })
+  expect(screen.queryByText(/Drag all/)).toBeNull()
+  expect((button('Transfer all photos') as HTMLButtonElement).disabled).toBe(true)
+  expect(drag(button('Photo 1 · Cover'))).toBe(true)
+  expect(files.map(f => f.name)).toEqual(['01-cover.jpg'])
+  expect(files[0].type).toBe('image/jpeg')
+  expect(transfer.effectAllowed).toBe('copy')
+  expect(drag(photo)).toBe(true)
+  expect(files[0].type).toBe('image/jpeg')
+  expect(files.map(f => f.name)).toEqual(['02.jpg'])
+  expect(transfer.setData).not.toHaveBeenCalled()
+  for (const text of ['180', post.condition, post.category]) {
+    expect(drag(screen.getByText(text))).toBe(true)
+  }
+  expect(drag(screen.getByText(/Small scratch/))).toBe(true)
+  const handle = screen.getByText('Title')
+  expect(handle.draggable).toBe(true)
+  expect(drag(handle)).toBe(true)
+  expect(transfer.clearData).toHaveBeenCalledTimes(5)
+  expect(transfer.setData.mock.calls).toEqual(['180', post.condition, post.category, post.description, post.title].map(
+    value => ['text/plain', value],
+  ))
+  click('Copy condition')
+  await waitFor(() => expect(clipboard).toHaveBeenCalledWith(post.condition))
+  await switchTo(2)
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:01-cover.jpg')
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:02.jpg')
+  expect(screen.queryByText(/Small scratch/)).toBeNull()
+})
+
+it('removes cached photos if the approved revision changes during a session', async () => {
+  const { items } = browser()
+  render(<Sidebar />)
+  await choose()
+  vi.useFakeTimers()
+  await act(async () => { click('Prepare Facebook listing') })
+  expect(button('Photo 2')).toBeTruthy()
+  await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(2)
+  items[0].revision++
+  await act(async () => { await vi.advanceTimersByTimeAsync(4100) })
+  expect(screen.queryByText('Download all photos')).toBeNull()
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2)
+  expect(screen.getByText(/Selection changed/)).toBeTruthy()
+})
+
+it('blocks an unsupported photo drag and offline text and photo drags', async () => {
+  browser()
+  render(<Sidebar />)
+  await choose()
+  click('Prepare Facebook listing')
+  const photo = await screen.findByRole('button', { name: 'Photo 2' })
+  const items = { clear: vi.fn(), add: vi.fn(() => null) }
+  expect(fireEvent.dragStart(photo, { dataTransfer: { items } })).toBe(false)
+  expect(screen.getByText(/Edge could not attach/)).toBeTruthy()
+  vi.stubGlobal('navigator', { onLine: false })
+  expect(fireEvent.dragStart(photo, { dataTransfer: { items } })).toBe(false)
+  expect(screen.getByText(/Wait for Puter/)).toBeTruthy()
+  expect(fireEvent.dragStart(screen.getByText('180'))).toBe(false)
+  expect(screen.getByText(/Wait for the listing/)).toBeTruthy()
+  expect(items.add).toHaveBeenCalledOnce()
+})
+
+it('saves a single folder and stops on a changed approval before the next batch', async () => {
+  const { send } = browser()
+  const download = vi.fn(async (_options: { filename: string }) => 1)
+  const show = vi.fn()
+  Object.assign(chrome, { permissions: { request: vi.fn(async () => true) }, downloads: {
+    download, search: async () => [{ state: 'complete' }], show,
+  } })
+  render(<Sidebar />)
+  await choose()
+  click('Prepare Facebook listing')
+  await screen.findByRole('button', { name: 'Photo 2' })
+  click('Download all photos')
+  await screen.findByText(/Saved to Downloads/)
+  expect(download.mock.calls.map(([file]) => file.filename)).toEqual([
+    'Puter/MIX-1-r4-10000000/01-cover.jpg', 'Puter/MIX-1-r4-10000000/02.jpg',
+  ])
+  expect(show).toHaveBeenCalledWith(1)
+  send.mockResolvedValueOnce(success({ ...post, count: 3 }))
+  click('Download all photos')
+  await screen.findByText('Selection changed')
+  expect(download).toHaveBeenCalledTimes(2)
+  expect(show).toHaveBeenCalledOnce()
+})
+
+it('discards late previews on tab changes and removes the gallery on failed authorization', async () => {
+  const { send, switchTo } = browser()
+  const reply = send.getMockImplementation()!
+  const late = Promise.withResolvers<{ status: number; data: unknown }>()
+  send.mockImplementation(async c => c.action === 'photo' && c.index === 1 ? late.promise : reply(c))
+  render(<Sidebar />)
+  await choose()
+  click('Prepare Facebook listing')
+  await screen.findByRole('button', { name: 'Photo 1 · Cover' })
+  expect((button('Download all photos') as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByLabelText(/documented permission/))
+  expect((button('Transfer all photos') as HTMLButtonElement).disabled).toBe(true)
+  await switchTo(2)
+  await act(async () => late.resolve(success({ jpeg: '/9j/2Q==' })))
+  expect(URL.createObjectURL).toHaveBeenCalledOnce()
+  expect(URL.revokeObjectURL).toHaveBeenCalledOnce()
+  send.mockImplementation(async c => c.action === 'photo' ? { status: 403 } : reply(c))
+  await choose()
+  click('Resume existing draft')
+  await screen.findByText('Pair required')
+  expect(screen.queryByText('Copy title')).toBeNull()
+})
+
 it('requires reconciliation and rechecks the reply before copying edits without sending', async () => {
   const { send, clipboard } = browser([{ ...mixer, state: 'Needs review' }])
   render(<Sidebar />)
@@ -201,6 +330,10 @@ it('requires reconciliation and rechecks the reply before copying edits without 
   click(/I reconciled/)
   await screen.findByText('Copy price')
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: 'prepare', mode: 'reconcile' }))
+  const reply = screen.getByText('Buyer reply')
+  expect(reply.closest('details')?.open).toBe(false)
+  fireEvent.click(reply)
+  expect(reply.closest('details')?.open).toBe(true)
   confirm()
   click('Suggest reply')
   await screen.findByText('What time works?')
@@ -286,6 +419,7 @@ it('invalidates the selection on a missing cover and on stale downloads', async 
   await choose()
   click('Prepare Facebook listing')
   await screen.findByText('Copy title')
+  await screen.findByRole('button', { name: 'Photo 2' })
   const late = Promise.withResolvers<{ status: number }>()
   fake.send.mockReturnValueOnce(late.promise)
   click(/Photo 2/)

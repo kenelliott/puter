@@ -6,9 +6,9 @@ import { price } from '../adapters/facebook/manual'
 import { call, ok } from './client'
 import { useTask } from './useTask'
 
-type Props = { item: Selection; fail: (error: unknown) => void }
+type Props = { item: Selection; fail: (error: unknown) => void; preparing: boolean }
 
-export function Reply({ item, fail }: Props) {
+export function Reply({ item, fail, preparing }: Props) {
   const [buyer, setBuyer] = useState('')
   const [thread, setThread] = useState('')
   const [message, setMessage] = useState('')
@@ -62,8 +62,8 @@ export function Reply({ item, fail }: Props) {
     return () => { active = false; clearInterval(timer) }
   }, [answer, fail])
   const proposal = answer?.proposal
-  return <section>
-    <h2>Buyer reply</h2>
+  return <details className="reply" open={!preparing}>
+    <summary>Buyer reply</summary>
     <small>Paste only this buyer’s question. Puter saves it in Messages. Use consistent buyer and thread IDs, with letters, digits, hyphens or underscores.</small>
     <label>Buyer ID<input maxLength={64} value={buyer} onChange={e => { changeThread(); setBuyer(e.target.value) }} /></label>
     <label>Thread ID<input maxLength={64} value={thread} onChange={e => { changeThread(); setThread(e.target.value) }} /></label>
@@ -109,5 +109,5 @@ export function Reply({ item, fail }: Props) {
       </>}
       {notice && <p role="status">{notice}</p>}
     </>}
-  </section>
+  </details>
 }

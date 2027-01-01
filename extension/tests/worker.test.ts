@@ -4,11 +4,13 @@ import config from '../vite.config'
 
 afterEach(() => vi.unstubAllGlobals())
 
-it('limits the manifest to the sidebar, clipboard and loopback without page access', () => {
+it('limits required access to the sidebar, clipboard and loopback with optional Facebook access only', () => {
   expect(config.envDir).toBe(false)
   expect(manifest.manifest_version).toBe(3)
   expect(manifest.host_permissions).toEqual(['http://127.0.0.1/*'])
   expect(manifest.permissions).toEqual(['sidePanel', 'storage', 'clipboardWrite'])
+  expect(manifest.optional_permissions).toEqual(['downloads', 'scripting'])
+  expect(manifest.optional_host_permissions).toEqual(['https://www.facebook.com/*'])
   expect(manifest).not.toHaveProperty('content_scripts')
   expect(manifest.side_panel.default_path).toBe('index.html')
   expect(manifest.background.service_worker).toBe('background.js')

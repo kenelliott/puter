@@ -16,9 +16,37 @@ The service worker accepts only internal panel messages. It uses a fixed destina
 
 1. In Puter, check the exact product, defects, condition, accessories, description, terms and asking price. Select Facebook and **Enable this revision in the Edge sidebar**. Use only a general area for pickup. Clear the checkboxes for any private or serial-number photos. The first remaining photo becomes the cover. Approve the revision. Earlier approvals require explicit reapproval to appear.
 2. Search the sidebar by title or SKU. Check the cover, price and revision. **Prepare Facebook listing** records the start in Puter. It leaves approval at **Awaiting confirmation**. **Draft prepared** means local preparation began. It does not verify anything on Facebook.
-3. For a seller-run trial, open **Item for sale**. If a new tab opens, choose the same SKU and **Resume existing draft** in that tab. Check for an existing draft first. Copy the three fields, set the category, condition and pickup area, and attach the numbered JPEGs in order. Compare defects and any AI changes. Choose **Save draft** and stop.
+3. Open **Item for sale**. Check for an existing draft first. If a new tab opens, choose the same SKU and **Resume existing draft** in that tab. Use the [transfer controls](#transfer-photos-and-fields) below. Compare the preview with Puter, including defects and any Meta AI edits. For the trial, choose **Save draft** and stop.
 4. Reopen the Facebook draft. Compare all fields, order and cover. Use **Record reopened draft check** for minutes and corrections. Leave the match box clear for any unresolved differences. **Needs review** requires manual correction or removal of the old draft before preparing again. Reapproving a changed revision also triggers this check.
 5. Only after a separate decision to publish, confirm the direct live listing URL in Puter. Never submit a draft URL. The extension has no publication or confirmation operation.
+
+## Transfer photos and fields
+
+### Transfer all text
+
+1. In a regular Edge tab, open **Item for sale** and resume the matching revision in the panel. Check the listing before transferring anything.
+2. Both transfer buttons start disabled for each selection. Only check the permission box if you have verified and documented that the account supports each action you choose, including permission to upload photos if you use that button. Keep that evidence outside Puter. The checkbox records your choice in memory for this selection. If unsure, use the individual **Copy** buttons and paste into each field.
+3. Click **Transfer all text**. On first use, Edge can prompt for optional scripting and site access to `www.facebook.com`. This browser permission can persist until revoked in Edge. It does not establish platform authorization. Puter rechecks approval and the active tab after the prompt. It only targets the top-level `/marketplace/create/item` page on that host.
+4. Check the preview. Puter fills empty **Title**, **Price** and **Description** controls and tries to select the exact approved **Condition**. Existing entries, even partial ones, are left alone. Choose the **Category** manually and check the pickup area. If the transfer is interrupted, review what is already present and use **Copy** for any missing values.
+
+The transfer sends only these four approved values to the form. The panel receives field names for changes it could verify. There is no automatic retry, save, advance or publish. Changing tabs or leaving the selection clears the local opt-in. The browser grant alone cannot trigger a transfer.
+
+### Transfer all photos
+
+1. Open the matching **Item for sale** form with an empty photo area. Wait for all the approved thumbnails in Puter. Check the count and cover before sharing. The same per-selection permission checkbox and Edge site access apply as for text.
+2. Click **Transfer all photos** once. This hands the numbered JPEGs to the photo picker together, cover first. Facebook can upload them immediately, before you save a draft. Transferring text never initiates this upload.
+3. Verify the photos, order and upload progress on Facebook. The panel checks the displayed count, which does not guarantee the upload has finished. Puter leaves existing photos and video alone. If the result is uncertain, inspect Facebook and add only missing images manually. There is no automatic retry.
+
+#### Download fallback
+
+- For a folder of JPEGs, click **Download all photos**. Allow Edge's optional downloads permission when prompted. Puter checks each file and asks Edge to reveal the completed folder under `Downloads/Puter/<SKU>-r<revision>-<batch>/`. In File Explorer, sort by name, verify the count, press **Ctrl+A** and drag the selection starting from `01-cover.jpg` onto **Add photos**. Verify the cover and order in the preview.
+- Each batch uses a fresh folder. Interrupted downloads can leave files on disk. Check Edge downloads before retrying. If you decline the permission, click individual thumbnails to download them.
+
+### Manual entry
+
+Click **Copy** and paste each field if Marketplace ignores a text drop. The price omits the currency symbol. Use the category suggestion as a search term and match the approved condition in the dropdown. Check the pickup area manually. **Buyer reply** collapses during preparation and can be reopened at any time.
+
+Puter rechecks approval before copying or downloading. Dragging uses the most recent catalog check and stops offline or after five seconds without a successful check. Switching tabs, changing selections or losing approval clears the gallery. Downloaded files remain on your computer.
 
 ## Try a synthetic reply
 
@@ -39,7 +67,11 @@ Choose the item explicitly and use synthetic IDs such as `buyer-1` and `thread-1
 | --- | --- |
 | Regular Edge tab and browser restart | Pending live verification. Automated tests use fake tabs and session storage. |
 | Installed Facebook web app | Untested. Use a regular Edge tab if the panel is unavailable. |
+| Transfer all text | Passed offline against the [sanitized form](tests/fixtures/item-for-sale.html) and a React-controlled preview. The saved page has no open menu. Condition choices are simulated. Live acceptance needs a seller trial. |
+| Transfer all photos and batch download | Tested offline with simulated files, a photo picker and a separate video picker. Live uploads and final order need a seller trial. |
 | Reopened mixer draft, cover and corrections | Pending seller trial. |
 | Local Ollama response quality and time saved per reply | Pending local evaluation. |
 
-Form filling, inbox collection, notifications from Facebook, publishing, delivery and automatic reservations remain disabled. Any future integration needs the [separate authorization and release checks](../docs/edge-extension-plan.md#phase-4--decide-what-can-be-automated).
+The [form tests](tests/form.test.ts) and [sidebar transfer tests](tests/form-release.test.tsx) cover the saved field structure, duplicate prevention, seller edits, denied access, changed tabs, stale revisions, partial results and recovery. The [photo tests](tests/photo-transfer.test.ts) cover existing photos, capacity, ambiguous controls and incomplete transfers. The fixture keeps the upload controls, counters and five label structures with synthetic IDs. It omits all scripts, account information, original attributes unrelated to the controls and remote resources. The raw capture is unnecessary for tests and stays outside the build.
+
+Follow the [separate authorization and release checks](../docs/edge-extension-plan.md#phase-4--decide-what-can-be-automated). Inbox collection, notifications from Facebook, publishing, delivery and automatic reservations remain disabled.

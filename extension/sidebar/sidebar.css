@@ -37,8 +37,31 @@ small, footer { font-size: 12px; color: #576880; font-weight: 400; }
 .meta { color: var(--blue); font-weight: 600; font-size: 13px; }
 .field { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
 .field p, .draft { white-space: pre-wrap; margin-top: 3px; }
-.photos { display: flex; gap: 6px; flex-wrap: wrap; }
-.photos button, .draft, code { background: #eff4ff; padding: 10px; border-radius: 8px; }
+.draft, code { background: #eff4ff; padding: 10px; border-radius: 8px; }
+.gallery { margin: 14px 0; font-size: 13px; }
+.gallery .bar > span { color: #576880; font-size: 12px; }
+.photos { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 6px; margin: 7px 0; }
+.thumb { padding: 0; position: relative; overflow: hidden; max-height: 110px; background: #f1f4fc; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; aspect-ratio: 1; pointer-events: none; }
+.thumb span { position: absolute; left: 3px; bottom: 3px; padding: 1px 5px; border-radius: 5px; background: #122038d9; color: white; font-size: 11px; }
+.thumb:first-child span { background: var(--blue); }
+.download-batch { width: 100%; border: 1px solid var(--line); }
+[draggable=true] { cursor: grab; user-select: none; }
+[draggable=true]:active { cursor: grabbing; }
+.gallery .primary, .fill { width: 100%; }
+.transfer { margin: 12px 0; padding: 10px; background: #f4f7ff; border-radius: 10px; }
+.transfer .check { margin: 0 0 8px; line-height: 1.35; }
+.transfer small, .transfer p { margin: 7px 0 0; font-size: 12px; }
+.field p { margin: 0 0 6px; padding: 4px 6px; border-radius: 5px; }
+.field strong[draggable=true]:hover { color: var(--blue); }
+.field p[draggable=true]:hover, .thumb:hover { background: #eff4ff; outline: 1px solid #9cb5fb; }
+.field strong { display: flex; gap: 4px; align-items: center; }
+.field strong svg { width: 13px; color: #75819a; }
+.reply { padding: 12px 14px; border: 1px solid var(--line); background: white; border-radius: 14px; }
+.reply > summary { margin: 0; font-size: 16px; color: inherit; }
+.reply > summary:focus-visible { outline: 3px solid #79a1ff; }
+.field-list { margin-top: 10px; }
+.field-list > small { line-height: 1.4; }
 [role="alert"] { color: #844009; border-left: 3px solid #e39b36; padding-left: 10px; }
 [role="status"] { color: #096247; }
 footer { text-align: center; margin-top: 18px; }

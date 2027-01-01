@@ -5,6 +5,7 @@ export function useTask(fail: (error: unknown) => void) {
   const generation = useRef(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [clipboardBlocked, setClipboardBlocked] = useState(false)
   useLayoutEffect(() => () => { ++generation.current }, [])
   function cancel() {
     ++generation.current
@@ -27,10 +28,12 @@ export function useTask(fail: (error: unknown) => void) {
   async function copy(text: string) {
     try {
       await navigator.clipboard.writeText(text)
+      setClipboardBlocked(false)
       setNotice('Copied. Nothing was sent or published.')
     } catch {
+      setClipboardBlocked(true)
       setNotice('Clipboard unavailable. Select the text to copy it manually.')
     }
   }
-  return { run, cancel, copy, busy, notice }
+  return { run, cancel, copy, busy, notice, clipboardBlocked }
 }

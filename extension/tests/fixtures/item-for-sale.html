@@ -1,0 +1,22 @@
+<!-- Layout of the upload controls and listing labels in reference/fb-new-listing.html. Synthetic IDs, no page data or scripts. -->
+<div role="main">
+  <h1>Item for sale</h1>
+  <div role="form">
+    <div>
+      <span dir="auto">Photos <span><span> </span><span aria-hidden="true">·</span></span> 0 / 10 Videos <span><span> </span><span aria-hidden="true">·</span></span> 0 / 1</span>
+      <label><input type="file" accept="image/*,image/heif,image/heic" multiple></label>
+      <label><input type="file" accept="video/*"></label>
+      <div><div><div>
+        <div role="button"><span>Add photos</span><span>or drag and drop</span></div>
+        <div role="button"><span>Add video</span><span>or drag and drop</span></div>
+      </div></div></div>
+      <div role="status">0 photos attached</div>
+    </div>
+    <label><div><span id="title-label">Title</span><input id="title-field" type="text" dir="ltr"></div></label>
+    <label><div><span id="price-label">Price</span><input id="price-field" type="text" autocomplete="off" dir="ltr"></div></label>
+    <label role="combobox" aria-expanded="false" aria-labelledby="category-label"><div><span id="category-label">Category</span><div id="category-field"><div><span></span></div></div></div><div><div><i></i></div></div></label>
+    <label role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-labelledby="condition-label"><div><span id="condition-label">Condition</span><div id="condition-field"><div><span></span></div></div></div><div><div><i></i></div></div></label>
+    <label><div><span id="description-label">Description</span><div><div><br><br><br><br></div><div></div><textarea id="description-field" dir="ltr"></textarea></div></div><div><div><i></i></div></div></label>
+  </div>
+  <div><h3><span>Title</span></h3><span>Price</span></div>
+</div>

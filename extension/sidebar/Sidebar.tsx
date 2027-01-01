@@ -7,7 +7,7 @@ import { call, ok, reason, type Failure } from './client'
 import { Listing } from './Listing'
 import { Reply } from './Reply'
 
-type Session = { catalog: Catalog; tab: number }
+type Session = { catalog: Catalog; tab: number; checkedAt: number }
 type FailureHandler = (error: unknown) => void
 
 function Connect({ retry, fail, status }: { retry: () => void; fail: FailureHandler; status: Failure }) {
@@ -106,7 +106,7 @@ export function Sidebar() {
       if (tab?.id === undefined) throw new Error()
       const data = await call({ action: 'catalog' }, catalog)
       if (ticket !== epoch.current) return
-      setSession({ catalog: data, tab: tab.id })
+      setSession({ catalog: data, tab: tab.id, checkedAt: performance.now() })
       setFailure(undefined)
     } catch (error) {
       if (ticket === epoch.current) fail(error)
@@ -148,7 +148,8 @@ export function Sidebar() {
 
   const data = session?.catalog
   const selected = session && selections.get(session.tab)
-  const current = data?.items.find(card => selected?.scope === data.scope && card.version === selected.version)
+  const current = data?.items.find(card => selected?.scope === data.scope && card.sku === selected.sku &&
+    card.revision === selected.revision && card.version === selected.version)
   const status = failure ?? (!data ? 'Checking…' : data.paused ? 'Paused' : 'Connected')
   function choose(card?: Card, ready = false) {
     const { tab, catalog: { scope } } = session!
@@ -161,7 +162,7 @@ export function Sidebar() {
     setPrepared(ready && card ? card.version : '')
     // Start rotates the version. Replace the card before mounting any more cover requests.
     if (ready && card) {
-      setSession({ tab, catalog: { ...session!.catalog,
+      setSession({ tab, checkedAt: performance.now(), catalog: { ...session!.catalog,
         items: session!.catalog.items.map(item => item.sku === card.sku ? card : item) } })
       void refresh()
     }
@@ -186,9 +187,9 @@ export function Sidebar() {
       </div>
       <section className="row"><Summary card={current} scope={data.scope} fail={fail} /></section>
       {!current.paused && <>
-        {current.state !== 'Confirmed' && <Listing item={selected} state={current.state} ready={current.version === prepared}
+        {current.state !== 'Confirmed' && <Listing item={selected} tab={session.tab} checkedAt={session.checkedAt} state={current.state} ready={current.version === prepared}
           prepared={card => choose(card, true)} done={() => { choose(); void refresh(true) }} fail={fail} />}
-        <Reply item={selected} fail={fail} />
+        <Reply item={selected} fail={fail} preparing={current.version === prepared} />
       </>}
     </div>)}
     <footer>Manual Facebook workflow · Keep Facebook notifications on.</footer>
