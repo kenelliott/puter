@@ -47,6 +47,30 @@ export const sessionCommand = z.discriminatedUnion('action', [
 export const simulatorCommand = z.union([z.strictObject({ action: z.literal('catalog') }), sessionCommand])
 
 const time = z.int().nonnegative()
+// Fixed development destination. No request may supply settings or diagnostic fields.
+export const simulatorRuntime = {
+  endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b',
+  contextTokens: 8192, requestTimeoutMs: 40_000, jobTimeoutMs: 45_000,
+} as const
+export const networkCode = z.enum([
+  'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT',
+  'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
+])
+// The same allowlist covers worker output and the seller's copyable report.
+export const simulatorDiagnostics = z.strictObject({
+  code: z.enum([
+    'ok', 'headers_timeout', 'body_timeout', 'network_error', 'http_error', 'body_error',
+    'invalid_json', 'invalid_response', 'incomplete', 'empty_reply', 'invalid_reply', 'oversized_reply',
+    'price_review', 'counter_limit', 'queue_timeout', 'worker_timeout', 'unexpected_error',
+  ]),
+  elapsedMs: time, queueMs: time.optional(), requestMs: time.optional(), sentMs: time.optional(), headersMs: time.optional(),
+  status: z.int().min(100).max(599).optional(), networkCode: networkCode.optional(),
+  turns: time.optional(), requestBytes: time.optional(), replyChars: time.optional(),
+  loadMs: time.optional(), promptMs: time.optional(), generationMs: time.optional(),
+  promptTokens: time.optional(), generatedTokens: time.optional(),
+})
+export type SimulatorDiagnostics = z.infer<typeof simulatorDiagnostics>
+
 const message = z.discriminatedUnion('sender', [
   z.strictObject({ ...inbound, at: time, sender: z.literal('buyer') }),
   z.strictObject({ buyer, id: uuid, at: time, sender: z.literal('seller'), source: uuid, body: simulatorReply }),
@@ -56,6 +80,7 @@ const pending = z.strictObject({ ...inbound, due: time, engine })
 const conversation = z.strictObject({ intent: z.literal('conversation'), source: uuid, reply: simulatorReply })
 const draft = z.strictObject({
   source: uuid, engine, job: uuid, requested: time, started: z.boolean(),
+  diagnostics: simulatorDiagnostics.optional(),
   proposal: z.union([decision, conversation]).nullable(),
 })
 export const simulation = z.strictObject({

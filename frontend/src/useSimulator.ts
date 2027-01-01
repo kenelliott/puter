@@ -1,10 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  simulationResult, simulatorCatalog, type Simulation, type SimulatorCommand, type SimulatorFacts, type SimulatorItem,
+  simulationResult, simulatorCatalog, simulatorRuntime, type Simulation, type SimulatorCommand,
+  type SimulatorDiagnostics, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
 
 type Change = Exclude<SimulatorCommand, { action: 'read' }>
 type WithoutVersion<T> = T extends Change ? Omit<T, 'sku' | 'version' | 'revision'> : never
+
+/** Leave the original review message in place for policy decisions and older drafts. */
+export function failureSummary(report?: SimulatorDiagnostics) {
+  if (!report) return
+  switch (report.code) {
+    case 'headers_timeout': return 'The Ollama request timed out before response headers arrived.'
+    case 'body_timeout': return 'Ollama started responding but timed out before the reply finished.'
+    case 'queue_timeout': return `The assistant did not pick up this request within ${simulatorRuntime.jobTimeoutMs / 1000} seconds.`
+    case 'worker_timeout': return `The assistant picked up this request but missed the ${simulatorRuntime.jobTimeoutMs / 1000}-second deadline.`
+    case 'network_error': return 'Could not reach Ollama from the assistant container' +
+      (report.networkCode ? ' (' + report.networkCode + ').' : '.')
+    case 'http_error':
+      if (!report.status) return 'Ollama returned no HTTP status.'
+      return 'Ollama returned HTTP ' + report.status +
+        (report.status === 404 ? '. Check the endpoint and model name.' : '. Check AI diagnostics.')
+    case 'body_error': return 'The connection failed while reading the Ollama reply.'
+    case 'invalid_json': return 'The Ollama endpoint returned invalid JSON.'
+    case 'invalid_response': return 'The response did not match the Ollama chat format.'
+    case 'incomplete': return 'Ollama marked the reply as incomplete.'
+    case 'empty_reply': return 'Ollama returned an empty reply.'
+    case 'invalid_reply': return 'The reply contains unsupported characters.'
+    case 'oversized_reply': return 'The Ollama reply exceeded the simulator length limit.'
+    case 'unexpected_error': return 'The assistant encountered an unexpected error while preparing the reply.'
+  }
+}
 
 function post(command: SimulatorCommand | { action: 'catalog' }, signal: AbortSignal) {
   return fetch('/api/simulator/messenger', {

@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { simulationResult, simulatorCatalog, simulatorReplyLimit, type Product, type Simulation } from '../../shared/simulator.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processSimulation } from '../src/simulator.ts'
-import type { SimulatorChat } from '../src/simulator-chat.ts'
+import { localSimulatorChat, type SimulatorChat } from '../src/simulator-chat.ts'
 
 const id = (n: number) => '45000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const headers = { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'x-puter-client': 'local' }
@@ -80,9 +80,10 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       fulfillment: 'pickup', price: 24055, minimum: 19537 }, [
       { sender: 'buyer', body: 'Does it work?' }, { sender: 'buyer', body: 'Would you take $195.36?' },
       { sender: 'buyer', body: 'Would you take $195.37?' }, { sender: 'buyer', body: question },
-    ])
+    ], expect.objectContaining({ headers: expect.any(Function) }))
     const answered = await current()
     expect(answered.drafts[0].proposal?.reply).toBe('Let me check.')
+    expect(answered.drafts[0].diagnostics).toMatchObject({ code: 'ok', replyChars: 13 })
     const stored = await pool.query('SELECT state FROM messenger_simulations WHERE sku=$1', [sku])
     expect(JSON.stringify(stored.rows)).not.toMatch(/19537|private note|minimum|Unapproved|Tested and working/i)
     const reset = await send({ ...selection, version: answered.version, action: 'reset' })
@@ -190,6 +191,42 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
   })
 
+  it('persists sanitized diagnostics for just one attempt and ignores a result that arrives after the job deadline', async () => {
+    const at = 1800000000000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at)
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const first = await action(await read(), incoming(80, { engine: 'ollama', body: 'A fictional private message' }))
+      const job = first.drafts[0].job
+      clock.mockReturnValue(at + 100)
+      const failing = localSimulatorChat('dev', async () => {
+        clock.mockReturnValue(at + 291)
+        return new Response('sensitive body', { status: 503 })
+      })
+      expect(await processSimulation(pool, failing)).toBe(true)
+      const failed = await read()
+      expect(failed.drafts[0]).toMatchObject({ job, diagnostics: { code: 'http_error', status: 503,
+        queueMs: 100, headersMs: 191, requestMs: 191, elapsedMs: 291 }, proposal: { reply: null } })
+      const events = info.mock.calls.map(([entry]) => JSON.parse(entry)).filter(entry => entry.job === job)
+      expect(events.map(entry => entry.event)).toEqual(['queued', 'claimed', 'request', 'headers', 'result', 'saved'])
+      expect(JSON.stringify([events, failed.drafts])).not.toMatch(/sensitive body|fictional private|Sherman|Dough hook/)
+      const retry = await action(failed, { action: 'retry', engine: 'ollama', source: id(80) })
+      expect(retry.drafts[0].job).not.toBe(job)
+      expect(retry.drafts[0].diagnostics).toBeUndefined()
+      expect(await processSimulation(pool, async () => {
+        clock.mockReturnValue(at + 45291)
+        return 'Late answer.'
+      })).toBe(true)
+      const timedOut = await read()
+      expect(timedOut.drafts[0]).toMatchObject({ diagnostics: { code: 'worker_timeout', elapsedMs: 45000 },
+        proposal: { reply: null } })
+      await action(timedOut, { action: 'reset' })
+    } finally {
+      info.mockRestore()
+      clock.mockRestore()
+    }
+  })
+
   it('delivers a delayed message once, rejects stale answers and allows manual recovery after a worker timeout', async () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(1800000000000)
     try {
@@ -221,8 +258,10 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       expect(await processSimulation(pool, generated)).toBe(true)
       expect(generated).toHaveBeenCalledOnce()
       const timeout = await read('camera')
+      expect(timeout.drafts[0].diagnostics).toMatchObject({ code: 'queue_timeout', elapsedMs: 45000 })
       expect(timeout.drafts[0].proposal).toMatchObject({ uncertainties: [expect.stringMatching(/timed out/)] })
       const recovered = await action(timeout, { ...retry, engine: 'rules' })
+      expect(recovered.drafts[0].diagnostics).toBeUndefined()
       expect(recovered.drafts[0].proposal?.reply).toContain('available')
       await action(recovered, { action: 'reset' })
     } finally {
@@ -242,7 +281,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       knowledge: 'Dough hook included. Motor has not been tested.', area: 'Sherman', fulfillment: 'pickup' }, [
       { sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body },
       { sender: 'buyer', body: 'Best I can do is 300' },
-    ])
+    ], expect.objectContaining({ headers: expect.any(Function) }))
     expect(JSON.stringify(chat.mock.calls[0][1])).not.toMatch(/30000|minimum|leo|maya|counters/i)
     expect(JSON.stringify(last)).not.toMatch(/30000|minimum|counters/i)
     const result = await read()

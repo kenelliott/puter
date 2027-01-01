@@ -1,15 +1,17 @@
 import { z } from 'zod'
-import { model, type Turn } from './intent.ts'
+import { simulatorRuntime } from '../../shared/simulator.ts'
+import type { Turn } from './intent.ts'
+import { ChatError, observeUpload, type ChatObserver } from './simulator-diagnostics.ts'
 import type { SimulatorListing } from './simulator-inventory.ts'
 
-export type SimulatorChat = (listing: SimulatorListing, turns: Turn[]) => Promise<string>
+export type SimulatorChat = (listing: SimulatorListing, turns: Turn[], observer?: ChatObserver) => Promise<string>
 
 const usd = (cents: number) => '$' + (cents / 100).toFixed(2)
 
 /** Only the local simulator may give private negotiation terms to Ollama. */
 export function localSimulatorChat(mode: string, send: typeof fetch): SimulatorChat {
   if (mode !== 'dev') throw new Error('Development only')
-  return async ({ title, price, minimum, area, knowledge, fulfillment }, turns) => {
+  return async ({ title, price, minimum, area, knowledge, fulfillment }, turns, observer) => {
     const instructions = [
       'You are the seller in a Marketplace simulation. Write only the next natural, concise buyer-facing reply.',
       'You have no tools. Never promise a hold, confirm a meeting or claim payment or handoff.',
@@ -23,20 +25,38 @@ export function localSimulatorChat(mode: string, send: typeof fetch): SimulatorC
       JSON.stringify({ title, askingPriceUSD: usd(price), privateMinimumUSD: usd(minimum), fulfillment,
         pickupArea: area || null, approvedAgentKnowledge: knowledge }),
     ].join('\n')
-    const response = await send('http://host.docker.internal:11434/api/chat', {
-      method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(40_000),
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model, stream: false, think: false, options: { num_ctx: 16384 },
-        messages: [
-          { role: 'system', content: instructions },
-          ...turns.map(({ sender, body }) => ({ role: sender === 'buyer' ? 'user' : 'assistant', content: body })),
-        ],
-      }),
+    const { endpoint, model, contextTokens, requestTimeoutMs } = simulatorRuntime
+    const body = JSON.stringify({
+      model, stream: false, think: false, options: { num_ctx: contextTokens },
+      messages: [
+        { role: 'system', content: instructions },
+        ...turns.map(({ sender, body }) => ({ role: sender === 'buyer' ? 'user' : 'assistant', content: body })),
+      ],
     })
-    if (!response.ok) throw new Error('Local chat unavailable')
-    const envelope = z.object({ done: z.literal(true), message: z.object({ content: z.string() }) })
-      .parse(await response.json())
-    return envelope.message.content
+    observer?.request(turns.length, Buffer.byteLength(body))
+    const signal = AbortSignal.timeout(requestTimeoutMs)
+    let response: Response
+    try {
+      response = await observeUpload(observer, () => send(endpoint, {
+        method: 'POST', redirect: 'error', credentials: 'omit', signal,
+        headers: { 'Content-Type': 'application/json' }, body,
+      }))
+    } catch (error) {
+      throw new ChatError(signal.aborted ? 'headers_timeout' : 'network_error', error)
+    }
+    observer?.headers(response.status)
+    if (!response.ok) throw new ChatError('http_error')
+    let value: unknown
+    try {
+      value = await response.json()
+    } catch (error) {
+      if (signal.aborted) throw new ChatError('body_timeout')
+      throw new ChatError(error instanceof SyntaxError ? 'invalid_json' : 'body_error', error)
+    }
+    observer?.usage(value)
+    const envelope = z.object({ done: z.boolean(), message: z.object({ content: z.string() }) }).safeParse(value)
+    if (!envelope.success) throw new ChatError('invalid_response')
+    if (!envelope.data.done) throw new ChatError('incomplete')
+    return envelope.data.message.content
   }
 }

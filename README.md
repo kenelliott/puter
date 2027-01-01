@@ -30,6 +30,23 @@ Review suggestions before clicking **Simulate reply**. Puter checks for explicit
 
 The sandbox accepts new buyer messages while the transcript and delayed queue contain fewer than 100 messages in total. Sends require the latest version and an unanswered buyer message. If another tab changed the listing, refresh before trying again. This simulator tests conversation handling and review. It has no live Messenger transport or reservation actions.
 
+### Debug a Local AI reply
+
+With **Local AI** selected, click **Retry**. When the attempt finishes, open **AI diagnostics** in the reply panel and choose **Copy diagnostics** before starting another attempt. Earlier replies have no report. The simulator uses Ollama at `http://host.docker.internal:11434/api/chat` from the assistant container. A chat in LM Studio exercises a separate path.
+
+The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. Reports include timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
+
+| Observation | Meaning |
+| --- | --- |
+| `queue_timeout` or `worker_timeout` | The 45-second job deadline passed before or after the worker claimed the job, respectively. |
+| `network_error` | Check the network code. For example, `ECONNREFUSED` means the connection was refused. |
+| `headers_timeout` | The 40-second request deadline passed without response headers. If present, `sentMs` records when the client finished sending the request. Its absence is inconclusive. |
+| `body_timeout` | Headers arrived, but the response body did not finish in time. |
+| `http_error` | Check the HTTP status, endpoint and model name. |
+| `price_review` | The assistant received text and held it for pricing review. |
+
+Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. When available, [Ollama usage metrics](https://docs.ollama.com/api/usage) break out model loading, prompt processing and generation. A timed-out request may have no model timings.
+
 ## Live updates
 
 The dashboard and open listing share one read-only WebSocket at `/api/events` per tab. PostgreSQL sends the API a notification when a listing, photo, conversation or message change commits. The socket carries only a readiness signal and changed SKUs. The browser groups nearby changes and fetches fresh data through the existing HTTP routes. Open editors keep their unsaved fields and original revision.

@@ -10,7 +10,8 @@ import {
 import { offerEvidence } from '../../shared/offer'
 import { money } from './listings'
 import { photoPath } from '../../shared/listing'
-import { useSimulator, useSimulatorCatalog } from './useSimulator'
+import { failureSummary, useSimulator, useSimulatorCatalog } from './useSimulator'
+import { DiagnosticReport } from './SimulatorDiagnostics'
 import './simulator.css'
 
 type Controls = Pick<ReturnType<typeof useSimulator>, 'change' | 'busy'>
@@ -122,6 +123,7 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   const [edit, setEdit] = useState<string>()
   const body = edit ?? proposal?.reply ?? ''
   const waiting = draft && !proposal
+  const failure = failureSummary(draft?.diagnostics)
   return <div className="sim-reply">
     {waiting && <p role="status">Waiting for local AI…</p>}
     {answer && <>
@@ -140,8 +142,9 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
       </div>
       {quote && !quote.marked && quote.cents === proposal.itemCents &&
         <p className="sim-review">Interpreted “{quote.amount}” as USD. Check the amount before replying.</p>}
-      {proposal.uncertainties.map(reason => <p className="sim-review" key={reason}>{reason}</p>)}
+      {(failure ? [failure] : proposal.uncertainties).map(reason => <p className="sim-review" key={reason}>{reason}</p>)}
     </>}
+    {draft?.engine === 'ollama' && draft.diagnostics && <DiagnosticReport job={draft.job} report={draft.diagnostics} />}
     {!state.available && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
     {(!answer || edit !== undefined) && <>
       <label htmlFor="seller-message">Your reply</label>

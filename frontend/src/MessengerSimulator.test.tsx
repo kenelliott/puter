@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { simulatorCommand, type Simulation, type SimDraft, type SimMessage } from '../../shared/simulator'
 import App from './App'
+import { failureSummary } from './useSimulator'
 
 const id = (n: number) => '76000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const api = vi.fn<typeof fetch>()
@@ -43,6 +44,77 @@ afterEach(() => {
   catalog.mockClear()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('shows a shareable timeout report for only the current Local AI attempt', async () => {
+  const failed = { ...draft, engine: 'ollama' as const, started: true,
+    proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
+      uncertainties: ['Local AI returned no usable response. Retry or write a reply.'] },
+    diagnostics: { code: 'headers_timeout' as const, queueMs: 322, requestMs: 40002, elapsedMs: 40324 } }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
+  render(<App />)
+  await screen.findByText(/timed out before response headers/i)
+  fireEvent.click(screen.getByText('AI diagnostics'))
+  const output = screen.getByLabelText('AI diagnostic report').textContent!
+  expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', contextTokens: 8192,
+    endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b', queueMs: 322, requestMs: 40002 })
+  expect(output).not.toMatch(/maya|dough hook|available|mixer|40000 cents|minimum/i)
+  expect(output).not.toContain(message.id)
+  const writeText = vi.fn(async () => {})
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  try {
+    click('Copy diagnostics')
+    await screen.findByText('Copied')
+    expect(writeText).toHaveBeenCalledWith(output)
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard')
+  }
+  const next = { ...draft, engine: 'ollama' as const, job: id(7), proposal: null }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
+  click('Local AI')
+  click('Retry')
+  await screen.findByText('Waiting for local AI…')
+  expect(screen.queryByText('AI diagnostics')).toBeNull()
+  expect(command()).not.toHaveProperty('diagnostics')
+})
+
+it('reports HTTP errors and allows manual selection if copying the report fails', async () => {
+  const failed = { ...draft, engine: 'ollama' as const, started: true,
+    proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
+      uncertainties: ['Unable to answer'] },
+    diagnostics: { code: 'http_error' as const, status: 404, headersMs: 23, requestMs: 24, elapsedMs: 50 } }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
+  render(<App />)
+  await screen.findByText(/HTTP 404/)
+  fireEvent.click(screen.getByText('AI diagnostics'))
+  click('Copy diagnostics')
+  await screen.findByText(/select the report/i)
+})
+
+it('refuses diagnostics containing raw server details', async () => {
+  const bad = { ...draft, engine: 'ollama' as const, diagnostics: { code: 'network_error' as const, elapsedMs: 3, raw: 'untrusted detail' } }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [bad] }))
+  render(<App />)
+  await screen.findByText(/Could not verify/)
+  expect(screen.queryByText(/untrusted detail/)).toBeNull()
+})
+
+it('distinguishes queue, response and validation failures while preserving original review decisions', () => {
+  const examples = {
+    queue_timeout: /did not pick up/, worker_timeout: /missed the 45-second deadline/,
+    body_timeout: /started responding/, body_error: /reading the Ollama reply/,
+    network_error: /Could not reach/, http_error: /no HTTP status/, invalid_json: /invalid JSON/,
+    invalid_response: /chat format/, incomplete: /incomplete/, empty_reply: /empty reply/,
+    invalid_reply: /unsupported characters/, oversized_reply: /length limit/, unexpected_error: /unexpected error/,
+  }
+  for (const code of Object.keys(examples) as (keyof typeof examples)[]) {
+    expect(failureSummary({ code, elapsedMs: 10 })).toMatch(examples[code])
+  }
+  expect(failureSummary({ code: 'network_error', networkCode: 'ECONNREFUSED', elapsedMs: 12 })).toContain('ECONNREFUSED')
+  expect(failureSummary({ code: 'http_error', status: 503, elapsedMs: 20 })).toContain('HTTP 503')
+  for (const code of ['ok', 'price_review', 'counter_limit'] as const) {
+    expect(failureSummary({ code, elapsedMs: 3 })).toBeUndefined()
+  }
 })
 
 it('selects approved inventory first and uses only its approved facts, cover and asking price', async () => {

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { offerEvidence, supportsPrice } from '../../shared/offer.ts'
-import { simulatorReply, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
+import { simulatorReply, simulatorReplyLimit, simulatorRuntime, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
   type SimulatorCommand } from '../../shared/simulator.ts'
 import { evaluate, rulesOnly } from './sales.ts'
 import type { Turn } from './intent.ts'
 import type { SimulatorChat } from './simulator-chat.ts'
+import { ChatError, logSimulation, observeChat } from './simulator-diagnostics.ts'
 import type { SimulatorListing } from './simulator-inventory.ts'
 
 // Listing context is deliberately separate from persistable transcript state.
@@ -61,6 +62,7 @@ function safePreview(reply: string, listing: SimulatorListing, offer?: number) {
 /** Keep complete turns in delivery order. Only seller replies actually added to this test are history. */
 export async function conversationFor(state: Session, draft: SimDraft, chat: SimulatorChat, listing: SimulatorListing): Promise<Suggestion> {
   const { source } = draft
+  const trace = observeChat(draft)
   const current = unanswered(state, source)!
   const turns: Turn[] = []
   let remaining = 12_000
@@ -75,16 +77,25 @@ export async function conversationFor(state: Session, draft: SimDraft, chat: Sim
   const offer = quote && supportsPrice(quote, turns.slice(0, -1)) ? quote.cents : undefined
   const counter = offer !== undefined && offer < listing.minimum
   if (counter && counterCount(state, current) >= (listing.minimum === listing.price ? 1 : 2)) {
+    draft.diagnostics = trace.finish('counter_limit')
     return chatFailure(source, 'Review repeated offers')
   }
   try {
-    const reply = simulatorReply.parse(await chat(listing, turns))
+    const reply = await chat(listing, turns, trace)
+    if (!simulatorReply.safeParse(reply).success) {
+      if (!reply.trim()) throw new ChatError('empty_reply')
+      throw new ChatError(reply.length > simulatorReplyLimit ? 'oversized_reply' : 'invalid_reply')
+    }
     if (!safePreview(reply, listing, offer)) {
+      draft.diagnostics = trace.finish('price_review', reply.length)
       return chatFailure(source, 'Check the price or private terms. Retry or write a reply.')
     }
     if (counter) recordCounter(state, source)
+    draft.diagnostics = trace.finish('ok', reply.length)
     return { intent: 'conversation', source, reply }
-  } catch {
+  } catch (error) {
+    draft.diagnostics = error instanceof ChatError
+      ? trace.finish(error.code, undefined, error.networkCode) : trace.finish('unexpected_error')
     return chatFailure(source, 'Local AI returned no usable response. Retry or write a reply.')
   }
 }
@@ -112,6 +123,7 @@ async function suggest(state: Session, message: SimMessage, engine: Engine, now:
   const draft: SimDraft = { job: randomUUID(), source: message.id, engine, requested: now, started: false, proposal: null }
   state.drafts.push(draft)
   if (engine === 'rules') await rulesFor(state, message, draft, listing)
+  else logSimulation(draft.job, 'queued')
 }
 
 async function deliver(state: Session, incoming: Simulation['pending'][number], now: number, listing: SimulatorListing) {
@@ -121,14 +133,20 @@ async function deliver(state: Session, incoming: Simulation['pending'][number], 
   await suggest(state, message, engine, now, listing)
 }
 
-export const expired = (draft: SimDraft, now: number) => now - draft.requested >= 45000
+export const expired = (draft: SimDraft, now: number) => now - draft.requested >= simulatorRuntime.jobTimeoutMs
+
+export function expireDraft(draft: SimDraft, now: number) {
+  draft.diagnostics = { code: draft.started ? 'worker_timeout' : 'queue_timeout', elapsedMs: now - draft.requested }
+  logSimulation(draft.job, 'expired', draft.diagnostics)
+  draft.proposal = chatFailure(draft.source, 'Local assistant timed out. Retry or use rules only.')
+}
 
 /** Release delayed events in arrival order on the next poll. A stalled worker cannot publish a late answer. */
 export async function advanceSimulation(state: Session, now: number, listing: SimulatorListing) {
   let changed = false
   for (const draft of state.drafts) {
     if (!draft.proposal && expired(draft, now)) {
-      draft.proposal = chatFailure(draft.source, 'Local assistant timed out. Retry or use rules only.')
+      expireDraft(draft, now)
       changed = true
     }
   }

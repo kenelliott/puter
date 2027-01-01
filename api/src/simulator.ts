@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify'
 import type { Pool, PoolClient } from 'pg'
 import { simulatorCommand, type Product } from '../../shared/simulator.ts'
-import { advanceSimulation, applyCommand, conversationFor, emptySession, expired, recordCounter, type Session } from './simulation.ts'
+import { advanceSimulation, applyCommand, conversationFor, emptySession, expireDraft, expired, recordCounter, type Session } from './simulation.ts'
+import { logSimulation } from './simulator-diagnostics.ts'
 import type { SimulatorChat } from './simulator-chat.ts'
 import { simulatorItems, simulatorListing } from './simulator-inventory.ts'
 
@@ -79,6 +80,12 @@ export async function processSimulation(pool: Pool, chat: SimulatorChat) {
     if (!row) return
     const session = { ...emptySession(row.sku, row.version), ...row.state }
     const draft = session.drafts.find(d => !d.started && !d.proposal && d.engine === 'ollama')!
+    const now = Date.now()
+    if (expired(draft, now)) {
+      expireDraft(draft, now)
+      await save(db, session)
+      return { expired: true } as const
+    }
     draft.started = true
     // Claiming work does not change seller-visible terms or invalidate an in-progress manual reply.
     await db.query("UPDATE messenger_simulations SET state=jsonb_set(state, '{drafts}', $2::jsonb) WHERE sku=$1",
@@ -87,18 +94,27 @@ export async function processSimulation(pool: Pool, chat: SimulatorChat) {
     return { session, draft, listing }
   })
   if (!claim) return false
+  if ('expired' in claim) return true
   const { session, draft, listing } = claim
-  if (!listing || expired(draft, Date.now())) return true
+  logSimulation(draft.job, 'claimed', { queueMs: Math.max(0, Date.now() - draft.requested) })
+  if (!listing || expired(draft, Date.now())) {
+    logSimulation(draft.job, listing ? 'expired' : 'unavailable')
+    return true
+  }
   const result = await conversationFor(session, draft, chat, listing)
-  await transaction(pool, async db => {
+  const outcome = await transaction(pool, async db => {
     const latest = await load(db, session.sku)
     const current = latest?.drafts.find(d => d.job === draft.job)
-    if (!latest || !current || current.proposal || expired(current, Date.now())) return
+    if (!latest || !current || current.proposal) return 'stale' as const
+    if (expired(current, Date.now())) return 'expired' as const
     // A replacement approval removes the old job in the same transaction as the edit.
-    if (!await simulatorListing(db, session.sku)) return
+    if (!await simulatorListing(db, session.sku)) return 'unavailable' as const
     if (session.counters.includes(current.source)) recordCounter(latest, current.source)
     current.proposal = result
+    current.diagnostics = draft.diagnostics
     await save(db, latest)
+    return 'saved' as const
   })
+  logSimulation(draft.job, outcome, { elapsedMs: Math.max(0, Date.now() - draft.requested) })
   return true
 }

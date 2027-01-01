@@ -122,6 +122,13 @@
   white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; overflow-y: auto;
 }
 .sim-answer:focus-visible { outline: 3px solid #8fa8ff; outline-offset: 2px; }
+.sim-diagnostics { font-size: 12px; margin: 12px 0; color: var(--muted); }
+.sim-diagnostics summary { cursor: pointer; color: var(--blue); font-weight: 600; }
+.sim-diagnostics pre {
+  padding: 10px; max-height: 26vh; overflow: auto; border-radius: 8px; background: var(--surface);
+  color: #233654; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
+}
+.sim-diagnostics span { margin-left: 8px; }
 .sim-assistant .sim-review { color: #86440b; background: #fff4df; padding: 9px 12px; border-radius: 9px; }
 .sim-facts { background: var(--surface); border-radius: 12px; padding: 16px; margin-top: auto; }
 .sim-facts h3 { margin: 0; }
