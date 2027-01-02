@@ -112,6 +112,17 @@
 .sim-engine { display: flex; margin-top: 20px; padding: 4px; border-radius: 10px; background: #f0f3f9; }
 .sim-engine button { flex: 1; color: var(--muted); padding: 7px; }
 .sim-engine button[aria-pressed="true"] { background: white; color: var(--blue); box-shadow: 0 1px 4px #25335620; border-radius: 7px; }
+.sim-assistant .sim-checks {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  padding: 12px 0; font-size: 14px; color: inherit; font-weight: 600;
+}
+.sim-checks span { display: block; padding: 3px; width: 38px; border-radius: 20px; background: #748097; }
+.sim-checks span::before { content: ''; display: block; background: white; width: 16px; height: 16px; border-radius: 50%; }
+.sim-checks[aria-checked="true"] span { background: var(--blue); }
+.sim-checks[aria-checked="true"] span::before { transform: translateX(16px); }
+.sim-assistant div.sim-review { font-size: 13px; line-height: 1.5; }
+.sim-assistant div.sim-review p { color: inherit; margin: 4px 0; }
+.sim-answer.unchecked { background: #fff8ea; border: 1px solid #f0d4a0; }
 .sim-placeholder, .sim-reply { border-top: 1px solid var(--hairline); padding: 18px 0; margin: 12px 0; }
 .sim-placeholder { display: flex; gap: 10px; }
 .sim-reply label { display: block; margin: 12px 0 8px; }

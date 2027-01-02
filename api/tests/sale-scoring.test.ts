@@ -92,7 +92,8 @@ it('confines the tool-free request to local Qwen3 with public product details an
   expect(url).toBe('http://host.docker.internal:11434/api/chat')
   expect(options).toMatchObject({ method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' } })
   const body = JSON.parse(String(options!.body))
-  expect(body).toMatchObject({ model: 'qwen3:4b', think: false, stream: false, options: { num_thread: 2 } })
+  expect(body).toMatchObject({ model: 'qwen3:8b', think: false, stream: false,
+    options: { num_ctx: 8192, num_thread: 2, num_predict: 32 } })
   expect(body).not.toHaveProperty('tools')
   expect(JSON.parse(body.messages[1].content)).toEqual({
     target: { ...product, title: copy.title, description: copy.description }, soldTitle: sale.source,
@@ -110,6 +111,26 @@ it.each([() => new Response('Unavailable', { status: 503 }), () => Response.json
   await score([row(3, 'Another mixer')])
   expect(send).toHaveBeenCalledTimes(1)
   expect(rows.map(r => r.rating)).toEqual([{ method: 'Rules', score: 82 }, { method: 'Rules', score: 80 }])
+})
+
+it('allows a cold start on the first title and keeps all requests within the draft budget', async () => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => new AbortController().signal)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  try {
+    const finishTimes = [28_000, 40_000, 50_000]
+    const score = saleScorer(async () => {
+      clock.mockReturnValue(finishTimes.shift()!)
+      return 'strong'
+    }, product, copy)
+    const rows = [1, 2, 3, 4].map(i => row(i, 'Mixer ' + i))
+    await score(rows.slice(0, 1))
+    await score(rows.slice(1))
+    expect(timeout.mock.calls).toEqual([[30_000], [15_000], [10_000]])
+    expect(rows.map(r => r.rating?.method)).toEqual(['Qwen3', 'Qwen3', 'Qwen3', 'Rules'])
+  } finally {
+    clock.mockRestore()
+    timeout.mockRestore()
+  }
 })
 
 it('bounds a draft to 32 sequential inferences across pages and reuses repeated titles', async () => {

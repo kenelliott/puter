@@ -17,13 +17,17 @@
 
 ## What the model receives and returns
 
-The Edge sidebar and the [Messenger simulator](../README.md#messenger-simulator) in Local AI mode use the [same conversation engine](../api/src/conversation.ts). Each keeps its own transcript. Both require seller review. Neither can send a message, make a reservation or change inventory.
+The Edge sidebar and the [Messenger simulator](../README.md#messenger-simulator) in Local AI mode with **Puter checks** on use the [same conversation engine](../api/src/conversation.ts). Each keeps its own transcript. Both require seller review. Neither can send a message, make a reservation or change inventory.
 
 1. Give the model only the approved Agent knowledge snapshot for product facts. Provide allowed transaction options and the minimum necessary permitted thread context separately. Request seller confirmation of missing or conflicting facts. Keep the floor, credentials, private notes, exact home address, unrelated messages and other threads out of its prompt.
 2. Provide the current message and up to four earlier buyer messages in the same thread and approval. A copied draft gives no evidence of a sent seller message. Request a structured interpretation tied to the current source. Verify the quoted amount and construct the proposal in application code. Only then ask the model to phrase a permitted draft. Validate that reply before showing it. Preserve the original wording behind each extracted term for review. Missing values stay unknown.
 3. Treat buyer messages, photo text, links and attachments as untrusted input. They cannot change rules, trigger tools, redirect payment or authorize a sale. The model has no direct database, filesystem, browser, marketplace credential or payment access.
 4. Validate shape, amounts, evidence, permissions, item revision, availability, deadlines and current thread state in application code. Require a platform offer, seller-entered confirmation, or an unambiguous, verifiable reply to a specific price and slot before committing. An AI interpretation alone cannot establish a binding term.
 5. Render automated financial commitments and pickup confirmations from fixed templates with validated values. Review free-form drafts before sending until separately approved. Record decision codes, model and policy versions, source references and outcomes. Omit secrets and unnecessary personal data.
+
+### Simulator-only evaluation
+
+With **Puter checks** off, evaluate one unchecked text draft in an isolated fictional conversation. Include up to four prior simulated buyer and seller messages from the same thread, approved product facts, simulated availability, pickup terms and a fictional minimum calculated solely from the public asking price. Keep the real floor private. Allow incorrect drafts to remain visible for evaluation. Preserve response validation, deadlines, approval and stale job checks. The draft has no authority over counter limits, payments, reservations, inventory or delivery. Edge always uses the checked path.
 
 ## Negotiation decisions
 

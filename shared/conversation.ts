@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { localOllama } from './ollama.ts'
 
 // Both entry points accept the same evidence and show the same seller-reviewed proposal.
 export const buyerMessage = z.string().trim().min(1).max(1500)
@@ -12,8 +13,8 @@ export const decision = z.strictObject({
 })
 export type Decision = z.infer<typeof decision>
 
-// Fixed development destination. No request may supply settings or diagnostic fields.
 export const conversationRuntime = {
-  endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b',
-  contextTokens: 8192, requestTimeoutMs: 40_000, jobTimeoutMs: 45_000,
+  endpoint: localOllama.endpoint, model: localOllama.model,
+  contextTokens: localOllama.options.num_ctx,
+  requestTimeoutMs: 40_000, jobTimeoutMs: 45_000,
 } as const

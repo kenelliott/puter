@@ -40,6 +40,47 @@ function session() {
   return state
 }
 
+it('shows a single unchecked Qwen draft without sending a real minimum or affecting sales decisions', async () => {
+  const state = session()
+  state.counters.push(id(1))
+  state.messages.at(-1)!.body = 'What color is this item?'
+  const reply = 'It has a metallic finish! 😊'
+  const send = vi.fn<typeof fetch>(async () => Response.json(completion(reply)))
+  const item = { ...listing, knowledge: 'Metallic finish.', minimum: 29137 }
+  const attempt = { ...draft, engine: 'prompt' as const }
+  expect(await run(state, attempt, localConversation('dev', send), item))
+    .toEqual({ intent: 'conversation', source: draft.source, reply })
+  expect(send).toHaveBeenCalledOnce()
+  const body = JSON.parse(String(send.mock.calls[0][1]!.body))
+  expect(body).toMatchObject({ model: 'qwen3:8b', options: { num_ctx: 8192, num_thread: 2 } })
+  expect(body).not.toHaveProperty('tools')
+  expect(body.messages[0].content).toContain('Tom Bean')
+  expect(body.messages[0].content).toContain('cash only')
+  expect(body.messages[0].content).toContain('that sounds good. give me a few minutes to check my schedule')
+  expect(body.messages[0].content).not.toContain('Return only the structured JSON interpretation')
+  expect(body.messages[0].content).toContain('stock status is available. Asking price $400.00. Confidential testMinimum $320.00.')
+  expect(JSON.parse(body.messages[1].content)).toEqual({
+    message: 'What color is this item?', knowledge: item.knowledge,
+    history: [{ sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body: 'I’m asking $400.' }],
+  })
+  expect(JSON.stringify(body)).not.toMatch(/29137|291\.37|another thread|maya|leo|Sherman/i)
+  expect(attempt.diagnostics).toMatchObject({ stage: 'prompt', code: 'ok', turns: 3 })
+  expect(JSON.stringify(logs())).not.toMatch(/color|metallic|29137|\$320|\$250|\$400/i)
+  expect(state.counters).toEqual([id(1)])
+})
+
+it('keeps tool output and malformed or incomplete model responses out of the prompt experiment', async () => {
+  const attempt = { ...draft, engine: 'prompt' as const }
+  const send = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ done: true, message: { content: '{"reply":"test","action":"reserve"}' } }))
+    .mockResolvedValueOnce(Response.json(completion('x'.repeat(501))))
+    .mockResolvedValueOnce(Response.json({ ...completion('test'), done: false }))
+  for (const code of ['invalid_wording', 'oversized_reply', 'incomplete']) {
+    expect(await run(session(), attempt, localConversation('dev', send), listing)).toMatchObject({ action: 'review', reply: null })
+    expect(attempt.diagnostics).toMatchObject({ stage: 'prompt', code })
+  }
+})
+
 it('keeps product details out of stock answers after interpreting the full listing', async () => {
   const state = emptySession('mixer', id(5))
   const message = 'Do you have this item in stock?'
@@ -131,8 +172,8 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
     expect(url).toBe('http://host.docker.internal:11434/api/chat')
     expect(request).toMatchObject({ method: 'POST', credentials: 'omit', redirect: 'error' })
     const body = JSON.parse(String(request!.body))
-    expect(body).toMatchObject({ model: 'qwen3:4b', stream: false, think: false,
-      options: { num_ctx: 8192, num_predict: 256, temperature: 0 } })
+    expect(body).toMatchObject({ model: 'qwen3:8b', stream: false, think: false,
+      options: { num_ctx: 8192, num_thread: 2, num_predict: 256, temperature: 0 } })
     expect(body).not.toHaveProperty('tools')
     expect(body.messages.map((m: { role: string }) => m.role)).toEqual(['system', 'user'])
     expect(JSON.stringify(body)).not.toMatch(/30007|300\.07|40025|400\.25|counters|another thread|maya|leo|Sherman|KitchenAid/i)
@@ -143,6 +184,8 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
   expect(JSON.parse(first.messages[1].content)).toEqual({ message: 'How about 310?', source: draft.source,
     history, knowledge: listing.knowledge })
   expect(first.messages[0].content).toContain('Pickup is in Tom Bean.')
+  expect(first.messages[0].content).not.toContain('testMinimum')
+  expect(first.messages[0].content).not.toContain('give me a few minutes to check my schedule')
   expect(first.messages[0].content).toContain('Monday through Friday 8 AM to 3 PM and 5 PM to 10 PM.')
   expect(first.messages[0].content).toContain('Saturday and Sunday 8 AM to 10 PM.')
   expect(first.format.properties.source.enum).toEqual([draft.source])
@@ -270,7 +313,7 @@ it('tracks only this request through upload, headers and inference without loggi
   expect(events.map(entry => entry.event)).toEqual(['request', 'sent', 'headers', 'result'])
   expect(events.at(-1)).not.toHaveProperty('reason')
   for (const entry of events) expect(entry).toMatchObject({ component: 'simulator.chat', job: draft.job,
-    model: 'qwen3:4b', contextTokens: 8192, requestTimeoutMs: 40000, jobTimeoutMs: 45000 })
+    model: 'qwen3:8b', contextTokens: 8192, requestTimeoutMs: 40000, jobTimeoutMs: 45000 })
   expect(JSON.stringify(events)).not.toMatch(/could you pick|untrusted detail|mixer|Sherman|maya|hook|how about|minimum|\$|25000/i)
 })
 

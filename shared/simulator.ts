@@ -27,9 +27,14 @@ export const simulatorFacts = z.strictObject({
 export type SimulatorItem = z.infer<typeof simulatorItem>
 export type SimulatorFacts = z.infer<typeof simulatorFacts>
 export const buyer = z.enum(['maya', 'leo', 'nina'])
-const engine = z.enum(['rules', 'ollama'])
+// Prompt-only drafts are fictional text, never an Edge decision. Use a
+// reproducible test amount derived solely from the public ask in cents.
+export function testMinimum(askingCents: number) {
+  return Math.round(askingCents * 4 / 5)
+}
+const engine = z.enum(['rules', 'ollama', 'prompt'])
 const uuid = z.uuid()
-// Keep older free-form previews and seller edits readable. New model drafts use the Edge decision contract.
+// Keep older previews and long seller edits readable. New Qwen replies are bounded separately.
 export const simulatorReplyLimit = 65_536
 export const simulatorReply = z.string().max(simulatorReplyLimit).regex(/\S/).refine(value => !value.includes('\0'))
 const selection = { sku: product, revision: revision.optional() }
@@ -52,7 +57,7 @@ export const networkCode = z.enum([
 ])
 // Only the final stage's metrics appear in the report. Older attempts had no stage.
 export const simulatorDiagnostics = z.strictObject({
-  stage: z.enum(['interpretation', 'wording']).optional(),
+  stage: z.enum(['interpretation', 'wording', 'prompt']).optional(),
   code: z.enum([
     'ok', 'headers_timeout', 'body_timeout', 'network_error', 'http_error', 'body_error',
     'invalid_json', 'invalid_response', 'incomplete', 'empty_reply', 'invalid_reply', 'oversized_reply',

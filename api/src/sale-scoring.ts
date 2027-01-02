@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Analysis, Comparable } from '../../shared/listing.ts'
+import { localOllama } from '../../shared/ollama.ts'
 import { hasSpecification, type Product } from './market.ts'
 
 const judgment = z.strictObject({ fit: z.enum(['strong', 'comparable', 'unclear', 'different']) })
@@ -18,11 +19,11 @@ Output JSON fit only.`
 export function localJudge(mode: unknown, comps: boolean, send: typeof fetch): Judge | undefined {
   if (mode !== 'dev' || !comps) return
   return async (target, soldTitle, signal) => {
-    const response = await send('http://host.docker.internal:11434/api/chat', {
+    const response = await send(localOllama.endpoint, {
       method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'qwen3:4b', stream: false, think: false, keep_alive: '1m',
-        options: { temperature: 0, seed: 17, num_ctx: 2048, num_predict: 32, num_thread: 2 },
+        model: localOllama.model, stream: false, think: false, keep_alive: '1m',
+        options: { ...localOllama.options, temperature: 0, seed: 17, num_predict: 32 },
         format: z.toJSONSchema(judgment),
         messages: [{ role: 'system', content: instruction },
           { role: 'user', content: JSON.stringify({ target, soldTitle }) }],
@@ -60,7 +61,9 @@ export function saleScorer(judge: Judge, product: Product, copy: Analysis['draft
       if (!fit && remainingMs > 0 && decisions.size < 32) {
         const start = performance.now()
         try {
-          fit = await judge(target, row.source, AbortSignal.timeout(Math.min(15_000, remainingMs)))
+          // Loading the 8B model can take longer than a normal title judgment.
+          const limit = decisions.size === 0 ? 30_000 : 15_000
+          fit = await judge(target, row.source, AbortSignal.timeout(Math.min(limit, remainingMs)))
           decisions.set(row.source, fit)
         } catch {
           // One timeout, malformed response or offline model ends inference for this draft.

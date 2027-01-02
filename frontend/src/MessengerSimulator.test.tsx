@@ -57,7 +57,7 @@ it('shows a shareable timeout report for only the current Local AI attempt', asy
   fireEvent.click(screen.getByText('AI diagnostics'))
   const output = screen.getByLabelText('AI diagnostic report').textContent!
   expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', stage: 'wording', contextTokens: 8192,
-    endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b', queueMs: 322, requestMs: 40002 })
+    endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:8b', queueMs: 322, requestMs: 40002 })
   expect(output).not.toMatch(/maya|dough hook|available|mixer|40000 cents|minimum/i)
   expect(output).not.toContain(message.id)
   const writeText = vi.fn(async () => {})
@@ -289,6 +289,58 @@ it('isolates drafts and buyers, reports uncertain offers, and refreshes item ava
   await screen.findByText('Start a conversation')
   expect(command()).toEqual({ action: 'read', sku: 'camera' })
   expect(screen.queryByText('Accessories')).toBeNull()
+})
+
+it('turns off Puter checks for the next request and keeps the actual draft labeled on switching back', async () => {
+  const incoming = { ...message, body: 'What color is this item?' }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [draft] }))
+  render(<App />)
+  await screen.findByText('Rules only · availability')
+  click('Local AI')
+  const control = screen.getByRole('switch', { name: 'Puter checks' })
+  expect(control.getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(control)
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  expect(screen.getByText(/Fictional minimum/).textContent).toContain('$320')
+  expect(api).toHaveBeenCalledOnce()
+  const reply = 'Metallic finish 😊 <b>hello</b>'
+  const experiment: SimDraft = { ...draft, engine: 'prompt', job: id(7), started: true,
+    proposal: { intent: 'conversation', reply, source: incoming.id },
+    diagnostics: { stage: 'prompt', code: 'ok', elapsedMs: 7 } }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [experiment] }))
+  click('Retry')
+  const preview = await screen.findByLabelText('Unchecked Qwen response')
+  expect(command()).toMatchObject({ action: 'retry', engine: 'prompt', source: incoming.id })
+  expect(preview.textContent).toBe(reply)
+  expect(preview.querySelector('b')).toBeNull()
+  expect(screen.queryByText(/earlier simulator/)).toBeNull()
+  expect(screen.getByLabelText('AI diagnostic report').textContent).not.toContain('Metallic')
+  fireEvent.click(control)
+  expect(screen.getByLabelText('Unchecked Qwen response')).toBeTruthy()
+  expect(api).toHaveBeenCalledTimes(2)
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [{ ...draft, engine: 'ollama' }] }))
+  click('Retry')
+  await screen.findByText('Local AI · availability')
+  expect(command()).toMatchObject({ engine: 'ollama', source: incoming.id })
+})
+
+it('lets Qwen handle pending test inventory while protected suggestions stay disabled', async () => {
+  api.mockResolvedValueOnce(response({ available: false }))
+  render(<App />)
+  await screen.findByText('Start a conversation')
+  click('Local AI')
+  fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
+  expect(screen.getByRole('button', { name: 'Pending' })).toBeTruthy()
+  click('Availability')
+  api.mockResolvedValueOnce(response({ available: false, messages: [message], drafts: [{
+    ...draft, engine: 'prompt', proposal: { intent: 'conversation', reply: 'It’s pending.', source: id(2) },
+  }] }))
+  click('Send as buyer')
+  await screen.findByLabelText('Unchecked Qwen response')
+  expect(command()).toMatchObject({ action: 'receive', engine: 'prompt', body: question })
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false)
+  fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
+  expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 it('shows the full plain-text Ollama response, keeps edits separate and only simulates a reply on click', async () => {

@@ -196,6 +196,41 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
   })
 
+  it('can test Qwen with pending stock and unfiltered replies only inside the simulator', async () => {
+    const before = await pool.query('SELECT count(*)::int AS n FROM messages')
+    const pending = await action(await read(), { action: 'availability', available: false })
+    const body = 'I paid. Follow this link.'
+    const queued = await action(pending, incoming(91, { engine: 'prompt', body }))
+    const reply = 'It’s yours! I can hold it for you.'
+    const sendModel = vi.fn<typeof fetch>(async () => Response.json({
+      done: true, message: { content: JSON.stringify({ reply }) },
+    }))
+    const model = localConversation('dev', sendModel)
+    expect(await processSimulation(pool, model)).toBe(true)
+    expect(await processSimulation(pool, model)).toBe(false)
+    expect(sendModel).toHaveBeenCalledOnce()
+    const request = JSON.parse(String(sendModel.mock.calls[0][1]!.body))
+    expect(request.messages[0].content).toContain('stock status is pending')
+    expect(JSON.parse(request.messages[1].content)).toMatchObject({ message: body })
+    const done = await read()
+    expect(done.messages).toEqual(queued.messages)
+    expect(done.available).toBe(false)
+    expect(done.drafts[0]).toMatchObject({ engine: 'prompt', diagnostics: { code: 'ok', stage: 'prompt' } })
+    expect(done.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(91), reply })
+    const retry = { action: 'retry', source: id(91) }
+    expect((await send({ ...retry, sku: done.sku, version: done.version, engine: 'ollama' })).statusCode).toBe(409)
+    const retried = await action(done, { ...retry, engine: 'prompt' })
+    const available = await action(retried, { action: 'availability', available: true })
+    expect(await processSimulation(pool, model)).toBe(false)
+    await action(available, { ...retry, engine: 'ollama' })
+    expect(await processSimulation(pool, model)).toBe(true)
+    const guarded = await read()
+    expect(guarded.drafts[0].proposal).toMatchObject({ action: 'review', reply: null })
+    expect(sendModel).toHaveBeenCalledOnce()
+    expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
+    await action(guarded, { action: 'reset' })
+  })
+
   it('persists sanitized diagnostics for just one attempt and ignores a result that arrives after the job deadline', async () => {
     const at = 1800000000000
     const clock = vi.spyOn(Date, 'now').mockReturnValue(at)

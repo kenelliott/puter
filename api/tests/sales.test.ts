@@ -209,7 +209,7 @@ it('pins offline inference, sends bounded conversation data and fails closed on 
   const send = vi.fn<typeof fetch>(async (_, init) => {
     const { messages, model, tools, format } = JSON.parse(String(init!.body))
     expect(messages[0].content).toContain('Local sales assistant')
-    expect(model).toBe('qwen3:4b')
+    expect(model).toBe('qwen3:8b')
     expect(tools).toBeUndefined()
     expect(format.type).toBe('object')
     const input = JSON.parse(messages[1].content)

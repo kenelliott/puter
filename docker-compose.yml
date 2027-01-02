@@ -25,6 +25,7 @@ services:
     volumes: &backend-source
       - ./api/src:/workspace/api/src:ro
       - ./shared:/workspace/shared:ro
+      - ./agents/sales-assistant.md:/workspace/api/sales-assistant.md:ro
     environment:
       PUTER_TARGET: dev
     depends_on:

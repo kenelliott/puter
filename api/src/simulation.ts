@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { suggestReply } from './conversation.ts'
-import { simulatorRuntime, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
+import { simulatorRuntime, testMinimum, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
   type SimulatorCommand } from '../../shared/simulator.ts'
-import { evaluate, review, rulesOnly } from './sales.ts'
+import { evaluate, review, rulesOnly, unavailable } from './sales.ts'
 import type { ConversationModel } from './simulator-chat.ts'
-import { logSimulation, observeChat } from './simulator-diagnostics.ts'
+import { ChatError, logSimulation, observeChat } from './simulator-diagnostics.ts'
 import type { SimulatorListing } from './simulator-inventory.ts'
 
 // Listing context is deliberately separate from persistable transcript state.
@@ -38,10 +38,39 @@ function contextFor(state: Session, message: SimMessage, listing: SimulatorListi
     ask: price, minimum, counters: counterCount(state, message) }
 }
 
+// Only explicitly simulated seller bubbles count as history here. Never send a
+// draft, the actual floor, buyer identities or the rest of the inventory record.
+function experimentInput(state: Session, message: SimMessage, listing: SimulatorListing) {
+  const history = state.messages.filter(m => m.buyer === message.buyer && m.id !== message.id)
+    .slice(-4).map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
+  const usd = (cents: number) => '$' + (cents / 100).toFixed(2)
+  return {
+    history, message: message.body, knowledge: listing.knowledge, fulfillment: listing.fulfillment,
+    status: state.available ? 'available' as const : 'pending' as const,
+    askingPrice: usd(listing.price), testMinimum: usd(testMinimum(listing.price)),
+  }
+}
+
 export async function conversationFor(state: Session, draft: SimDraft, model: ConversationModel,
   listing: SimulatorListing, current: () => Promise<boolean>): Promise<Suggestion> {
   const trace = observeChat(draft)
   const message = unanswered(state, draft.source)!
+  if (draft.engine === 'prompt') {
+    // The queue still checks approval, expiry and job identity before saving.
+    // A free-form reply has no executable price, reservation or payment fields.
+    try {
+      if (!model.experiment) throw new ChatError('unexpected_error')
+      const reply = await model.experiment(experimentInput(state, message, listing), {
+        signal: AbortSignal.timeout(simulatorRuntime.requestTimeoutMs), observer: trace,
+      })
+      draft.diagnostics = trace.finish('ok', { replyChars: reply.length })
+      return { intent: 'conversation', source: message.id, reply }
+    } catch (error) {
+      const result = unavailable(message.id, error)
+      draft.diagnostics = trace.finish(result.failure.code, { networkCode: result.failure.networkCode })
+      return result.proposal
+    }
+  }
   const { outcome, proposal, code, ...details } = await suggestReply(contextFor(state, message, listing), model, current, trace)
   draft.diagnostics = trace.finish(code, details)
   if (outcome === 'counter') recordCounter(state, draft.source)
@@ -57,7 +86,7 @@ async function rulesFor(state: Session, message: SimMessage, draft: SimDraft, li
 async function suggest(state: Session, message: SimMessage, engine: Engine, now: number, listing: SimulatorListing) {
   // Keep only the newest suggestion for each buyer, even when a worker is still thinking.
   state.drafts = state.drafts.filter(d => unanswered(state, d.source) && d.source !== message.id)
-  if (!state.available) return
+  if (!state.available && engine !== 'prompt') return
   const draft: SimDraft = { job: randomUUID(), source: message.id, engine, requested: now, started: false, proposal: null }
   state.drafts.push(draft)
   if (engine === 'rules') await rulesFor(state, message, draft, listing)
@@ -123,7 +152,7 @@ export async function applyCommand(state: Session, command: SimulatorCommand, no
     const message = unanswered(state, command.source)
     if (!message) return 'conflict'
     if (command.action === 'retry') {
-      if (!state.available) return 'conflict'
+      if (!state.available && command.engine !== 'prompt') return 'conflict'
       await suggest(state, message, command.engine, now, listing)
     } else {
       // A seller click appends a local bubble only. There is no delivery or reservation adapter.

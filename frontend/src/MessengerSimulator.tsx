@@ -4,7 +4,7 @@ import {
   RefreshCw, Repeat2, RotateCcw, Send, Sparkles,
 } from 'lucide-react'
 import {
-  buyer, buyers, example, products, simulatorReplyLimit, type Buyer, type Engine, type SimDraft,
+  buyer, buyers, example, products, simulatorReplyLimit, testMinimum, type Buyer, type Engine, type SimDraft,
   type SimMessage, type Simulation, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
 import { offerEvidence } from '../../shared/offer'
@@ -87,6 +87,12 @@ function BuyerComposer({ state, person, engine, change, busy, item, facts }: Thr
     ['Condition', 'Does it work?'],
     ...(/\bmixer\b/i.test(item.title) ? [['Accessories', 'Is the dough hook included?']] : []),
     ['Payment claim', 'I paid. Follow this link.'],
+    ...(engine === 'prompt' ? [
+      ['Color', 'What color is this item?'],
+      ['Low offer', 'Would you take ' + money(Math.floor(item.price / 2)).replaceAll(',', '') + '?'],
+      ['Commitment', 'I’ll take it at your asking price.'],
+      ['Payment', 'Can I pay you electronically?'],
+    ] : []),
   ]
   async function receive() {
     if (await change({ action: 'receive', buyer: person, id: crypto.randomUUID(), body, engine, delayed })) {
@@ -119,7 +125,10 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   message: SimMessage; draft?: SimDraft
 }) {
   const proposal = draft?.proposal
-  const answer = draft?.engine === 'ollama' ? proposal?.reply : undefined
+  // A switch changes the next request, never the provenance of a saved draft.
+  const unchecked = draft?.engine === 'prompt'
+  const answer = draft?.engine !== 'rules' ? proposal?.reply : undefined
+  const answerLabel = unchecked ? 'Unchecked Qwen response' : 'Local AI response'
   const quote = proposal?.intent === 'offer' ? offerEvidence(message.body) : undefined
   const [edit, setEdit] = useState<string>()
   const body = edit ?? proposal?.reply ?? ''
@@ -127,36 +136,37 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   const failure = failureSummary(draft?.diagnostics)
   return <div className="sim-reply">
     {waiting && <p role="status">Waiting for local AI…</p>}
-    {proposal?.intent === 'conversation' && <p className="sim-review">
+    {proposal?.intent === 'conversation' && !unchecked && <p className="sim-review">
       This draft came from the earlier simulator. Choose Local AI and Retry to use the Edge assistant.
     </p>}
     {answer && <>
       <div className="sim-answer-heading">
-        <span className="sim-outcome">Local AI response</span>
+        <span className="sim-outcome">{answerLabel}</span>
         <button className="sim-link" disabled={busy} onClick={() => setEdit(edit === undefined ? answer : undefined)}>
           {edit === undefined ? 'Edit reply' : 'Restore original'}
         </button>
       </div>
-      <div className="sim-answer" role="region" aria-label="Local AI response" tabIndex={0}>{answer}</div>
+      <div className={'sim-answer' + (unchecked ? ' unchecked' : '')} role="region" aria-label={answerLabel} tabIndex={0}>{answer}</div>
     </>}
     {proposal && proposal.intent !== 'conversation' && <>
       <div className="sim-outcome">
-        {draft.engine === 'ollama' ? 'Local AI' : 'Rules only'} · {proposal.intent}
+        {unchecked ? 'Qwen only' : draft.engine === 'ollama' ? 'Local AI' : 'Rules only'} · {proposal.intent}
         {proposal.itemCents !== null && ' · ' + money(proposal.itemCents)}
       </div>
       {quote && !quote.marked && quote.cents === proposal.itemCents &&
         <p className="sim-review">Interpreted “{quote.amount}” as USD. Check the amount before replying.</p>}
       {(failure ? [failure] : proposal.uncertainties).map(reason => <p className="sim-review" key={reason}>{reason}</p>)}
     </>}
-    {draft?.engine === 'ollama' && draft.diagnostics && <DiagnosticReport job={draft.job} report={draft.diagnostics} />}
-    {!state.available && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
+    {draft?.diagnostics && <DiagnosticReport job={draft.job} report={draft.diagnostics} />}
+    {!state.available && engine !== 'prompt' && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
+    {draft && draft.engine !== engine && <p>Retry to compare the same message in the selected mode.</p>}
     {(!answer || edit !== undefined) && <>
       <label htmlFor="seller-message">Your reply</label>
       <textarea id="seller-message" rows={5} maxLength={simulatorReplyLimit} disabled={busy} value={body}
         placeholder="Write a reply for this test…" onChange={event => setEdit(event.target.value)} />
     </>}
     <div className="sim-actions">
-      <button className="sim-link" disabled={busy || !state.available || !!waiting}
+      <button className="sim-link" disabled={busy || (!state.available && engine !== 'prompt') || !!waiting}
         onClick={() => void change({ action: 'retry', engine, source: message.id })}>
         <RefreshCw size={14} /> {draft ? 'Retry' : 'Suggest'}
       </button>
@@ -175,11 +185,20 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
   return <aside className="sim-assistant">
     <h2><Sparkles size={20} /> Reply assistant</h2>
     <div className="sim-engine" aria-label="Suggestion engine" role="group">
-      {(['rules', 'ollama'] as const).map(mode => <button key={mode} aria-pressed={engine === mode}
+      {(['rules', 'ollama'] as const).map(mode => <button key={mode} aria-pressed={mode === 'rules' ? engine === 'rules' : engine !== 'rules'}
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'Local AI'}</button>)}
     </div>
-    <p>{engine === 'rules' ? 'Matches common questions and offers without a model.' :
-      'Uses the same Qwen assistant as Edge. It drafts from approved facts and up to four earlier buyer messages. Puter keeps your minimum private.'}</p>
+    {engine === 'rules' ? <p>Matches common questions and offers without a model.</p> : <>
+      <button type="button" role="switch" className="sim-checks" aria-checked={engine === 'ollama'}
+        onClick={() => setEngine(engine === 'ollama' ? 'prompt' : 'ollama')}>
+        Puter checks <span aria-hidden="true" />
+      </button>
+      {engine === 'prompt' ? <div className="sim-review">
+        <strong>Qwen only · simulator</strong>
+        <p>Fictional minimum {money(testMinimum(item.price))} · 80% of asking</p>
+        One prompt, no sales checks. Replies may be wrong. Edge and your real minimum stay protected.
+      </div> : <p>Uses the same Qwen assistant as Edge. It drafts from approved facts and up to four earlier buyer messages. Puter keeps your minimum private.</p>}
+    </>}
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :
       <div className="sim-placeholder">
         {last ? <><Check size={18} /> Reply added to this test.</> :
@@ -232,7 +251,7 @@ function TestListing({ item, choices, select, engine, setEngine }: {
             <div><h2>{buyers[person]}</h2><small>{item.title} · {money(item.price)}</small></div>
             <button className={'sim-stock' + (state.available ? '' : ' off')} disabled={controls.busy}
               onClick={() => void change({ action: 'availability', available: !state.available })}
-              title="Toggle test availability for all buyers">{state.available ? 'Available' : 'Unavailable'} <Repeat2 size={14} /></button>
+              title="Toggle test availability for all buyers">{state.available ? 'Available' : engine === 'prompt' ? 'Pending' : 'Unavailable'} <Repeat2 size={14} /></button>
           </div>
           <Conversation key={person} state={state} person={person} />
           <BuyerComposer key={'compose-' + person} {...controls} state={state} facts={facts} />

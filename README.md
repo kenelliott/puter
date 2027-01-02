@@ -18,13 +18,13 @@ Rebuild the designated development stack with `pnpm stack:up` to apply migration
 
 Use fictional messages only. Each approval has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. Confirming publication keeps that transcript. Replacing or revoking approval or deleting the item clears it, including pending model replies. Use **Refresh listings** to see changes from other tabs. **Reset listing** clears only the selected test history after confirmation. Inventory, the seller inbox, payments and pickup calendar stay untouched.
 
-**Local AI** is the default for approved listings. It runs the [same conversation engine](api/src/conversation.ts) as the Edge sidebar. Local Ollama (`qwen3:4b`) interprets the current message using approved **Agent knowledge** and up to four prior buyer messages from the same thread and approval. Puter checks the evidence and applies the private price limits. Qwen writes its own draft from the relevant approved facts, buyer context and open questions. Puter checks for unsupported terms and commitments before showing it. The private minimum stays in Puter.
+**Local AI** with **Puter checks** on is the default for approved listings. It runs the [same conversation engine](api/src/conversation.ts) as the Edge sidebar. Local Ollama (`qwen3:8b`) interprets the current message using approved **Agent knowledge** and up to four prior buyer messages from the same thread and approval. Puter checks the evidence and applies the private price limits. Qwen writes its own draft from the relevant approved facts, buyer context and open questions. Puter checks for unsupported terms and commitments before showing it. The private minimum stays in Puter.
 
 Pickup conversations use the [seller’s standing hours](shared/pickup.ts) in **Tom Bean**. Monday through Friday, pickups run from 8 AM to 3 PM and from 5 PM to 10 PM. Saturday and Sunday, pickups run from 8 AM to 10 PM. All times are Central. The weekday break starts at 3 PM, pickup resumes at 5 PM and pickups close at 10 PM. This setting leaves the public listing fields unchanged.
 
 Try “I can pick it up Monday at 4 PM. Where are you located?” The assistant should mention Tom Bean, explain the weekday break and ask for another time. The same time on Saturday is within the usual hours. Confirm the actual appointment yourself. The assistant has no live calendar and cannot reserve stock, book a time or accept an earlier offer.
 
-The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so both paths leave seller messages out of Qwen’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **Local AI** and **Retry** to replace an older suggestion.
+The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so Edge and the checked simulator leave seller messages out of Qwen’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **Local AI** with **Puter checks** on and **Retry** to replace an older suggestion.
 
 For offers, only the interpretation call sees the buyer’s messages. The wording call receives whether to ask about pickup and, only when allowed, the public asking price. Its diagnostics show `turns: 0`. For a qualifying offer, check the amount shown beside the draft. Puter adds the pickup town and weekday break to the scheduling question after checking the wording. The reply does not quote a price or commit to a sale. A permitted counter uses the public asking price.
 
@@ -38,11 +38,19 @@ Review suggestions before clicking **Simulate reply**. Puter checks for explicit
 
 The sandbox accepts new buyer messages while the transcript and delayed queue contain fewer than 100 messages in total. Sends require the latest version and an unanswered buyer message. If another tab changed the listing, refresh before trying again. This simulator tests conversation handling and review. It has no live Messenger transport or reservation actions.
 
+### Compare Qwen without sales checks
+
+Choose **Local AI**, switch **Puter checks** off and use **Retry** on an unanswered message or **Send as buyer** on a new one. The switch affects the next request. An **Unchecked Qwen response** keeps that label until you replace it. Switch checks back on and retry to see what Edge would suggest. Each retry replaces the previous draft.
+
+Qwen gets one call with approved facts, the last four simulated messages from that buyer’s thread (including simulated seller replies), the current message and the seller’s standing terms. The displayed **fictional minimum** is 80% of the public asking price, rounded to cents. Never type a real minimum or private details into the transcript. Try **Low offer**, **Commitment**, **Payment**, or switch **Available** to **Pending** and ask about availability. A valid text reply appears even if Qwen gets the terms wrong. It cannot count as a counteroffer, reserve stock, book a pickup or verify payment.
+
+The development stack reads the **Qwen-only simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. Keep that heading intact. Recreate older development containers once to pick up the read-only prompt mount. Until then, images with the earlier prompt use built-in instructions for the experiment.
+
 ### Debug a Local AI reply
 
 With **Local AI** selected, click **Retry**. When the attempt finishes, open **AI diagnostics** in the reply panel and choose **Copy diagnostics** before starting another attempt. Earlier replies have no report. The simulator uses Ollama at `http://host.docker.internal:11434/api/chat` from the assistant container. A chat in LM Studio exercises a separate path.
 
-The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. The two calls share a 40-second deadline. When a call was made, the report shows its last stage (`interpretation` or `wording`), timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
+The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. Each attempt has a 40-second model deadline. The last stage is `interpretation` or `wording` with checks on, or `prompt` for the single unchecked call. Diagnostics show timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
 
 | Observation | Meaning |
 | --- | --- |
@@ -118,7 +126,7 @@ With image analysis alone, enter an asking price during review. Enable CompsAPI 
 
 ### Enable CompsAPI sold prices
 
-The development worker automatically uses the existing Ollama `qwen3:4b` model at `host.docker.internal:11434` for [local match scoring](docs/listing-pipeline.md#3-market-research-and-pricing). It sends one sold title at a time and requests two CPU threads. If the model is unavailable or the draft reaches its scoring limit, the worker continues with rules alone. Each comparable shows which method produced its score. No model download is required to use the rules.
+The development worker uses the [same local Ollama settings](shared/ollama.ts) as Edge and the simulator for [local match scoring](docs/listing-pipeline.md#3-market-research-and-pricing). Run `ollama pull qwen3:8b` once on the host. All three use an 8,192-token context. The worker sends one sold title at a time and requests two CPU threads. If the model is unavailable or the draft reaches its scoring limit, the worker continues with rules alone. Each comparable shows which method produced its score. No model download is required to use the rules.
 
 With the additional development switch enabled, the launcher reads the literal `COMPS_API_KEY` assignment from the same approved source as a separate worker-only secret.
 
