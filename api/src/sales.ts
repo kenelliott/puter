@@ -6,9 +6,10 @@ import { planPickup, privateLocation, type PickupPlan } from './pickup.ts'
 import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
 
 export { model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v7'
+export const policy = 'facebook-pickup-v8'
 export type Context = {
   fulfillment?: 'pickup' | 'shipping' | 'both'
+  messageAt?: number
   source: string; message: string; knowledge: string
   ask: number; minimum: number; counters: number; history?: Turn[]
 }
@@ -149,6 +150,7 @@ export type SalesPlan = {
 /** Decide the allowed facts and terms before a model can suggest any seller wording. */
 export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPlan> {
   const { source, message } = ctx
+  const messageAt = ctx.messageAt ?? Date.now()
   const input = buyerContext(ctx)
   if (suspicious.test(message)) {
     return { outcome: 'review', proposal: review(source, 'Suspicious request or payment claim') }
@@ -174,7 +176,7 @@ export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPla
   if (reading.data.source !== source) return unavailable(source, new ChatError('source_mismatch'))
   const { intent } = reading.data
   const pickup = intent === 'pickup_area' || intent === 'pickup_time'
-    ? planPickup(message, intent === 'pickup_area', Date.now()) : undefined
+    ? planPickup(message, intent === 'pickup_area', messageAt, Date.now()) : undefined
   const proposal = permitted(ctx, reading.data, input.history, pickup)
   if (ctx.fulfillment === 'shipping' && proposal.reply && proposal.intent !== 'product') {
     return { outcome: 'review', proposal: review(source, 'Shipping only. Review the fulfillment terms.') }

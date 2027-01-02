@@ -57,7 +57,8 @@ it('shows a single unchecked OpenAI draft without sending a real minimum or affe
   expect(body).not.toHaveProperty('tools')
   expect(body.input[0].content).toContain('Tom Bean')
   expect(body.input[0].content).toContain('cash only')
-  expect(body.input[0].content).toContain('that sounds good. give me a few minutes to check my schedule')
+  expect(body.input[0].content).toContain('Never imply agreement or arrange pickup, even if the buyer commits to buying')
+  expect(body.input[0].content).toContain('Even within pickup hours, say you need to check your schedule first.')
   expect(body.input[0].content).not.toContain('Return only the structured JSON interpretation')
   expect(body.input[0].content).toContain('stock status is available. Asking price $400.00. Confidential testMinimum $320.00.')
   expect(JSON.parse(body.input[1].content)).toEqual({
@@ -68,6 +69,29 @@ it('shows a single unchecked OpenAI draft without sending a real minimum or affe
   expect(attempt.diagnostics).toMatchObject({ stage: 'prompt', code: 'ok', turns: 3 })
   expect(JSON.stringify(logs())).not.toMatch(/color|metallic|29137|\$320|\$250|\$400/i)
   expect(state.counters).toEqual([id(1)])
+})
+
+it('keeps an earlier bid out of a discount question and supplies only the fictional floor', async () => {
+  const state = session()
+  state.messages[0].body = 'What’s your best price?'
+  state.messages[1] = { ...state.messages[0], id: id(2), body: 'How about 159?' }
+  state.messages.at(-1)!.body = 'Can you go lower than 175?'
+  const send = vi.fn<typeof fetch>(async () => Response.json(completion('What offer did you have in mind?')))
+  await run(state, { ...draft, engine: 'openai_prompt' }, openAIConversation('dev', send),
+    { ...listing, price: 17500, minimum: 16000 })
+  expect(send).toHaveBeenCalledOnce()
+  const [system, user] = JSON.parse(String(send.mock.calls[0][1]!.body)).input
+  expect(JSON.parse(user.content)).toMatchObject({
+    message: 'Can you go lower than 175?',
+    history: [{ sender: 'buyer', body: 'What’s your best price?' }, { sender: 'buyer', body: 'How about 159?' }],
+  })
+  expect(system.content).toContain('Confidential testMinimum $140.00')
+  expect(system.content).toContain('Never reuse an earlier bid')
+  expect(system.content).toContain('Can you go lower than')
+  expect(system.content).toContain('even one cent below testMinimum')
+  expect(system.content).toContain('The only price you may quote is the public asking price')
+  expect(system.content + user.content).not.toMatch(/160|minimumCents/)
+  expect(state.counters).toEqual([])
 })
 
 it('instructs the unchecked simulator to accept a revised qualifying price after a low offer', async () => {
@@ -85,6 +109,7 @@ it('instructs the unchecked simulator to accept a revised qualifying price after
   const [instructions, data] = JSON.parse(String(send.mock.calls[0][1]!.body)).input
   expect(instructions.content).toContain('Confidential testMinimum $140.00')
   expect(instructions.content).toContain('at or above testMinimum')
+  expect(instructions.content).toContain('An exact match qualifies')
   expect(instructions.content).toContain('That price works for me.')
   expect(instructions.content).toContain('Do not counter')
   expect(instructions.content + data.content).not.toMatch(/160|minimumCents/)
@@ -92,6 +117,56 @@ it('instructs the unchecked simulator to accept a revised qualifying price after
     { sender: 'buyer', body: 'Would you take 120 for it?' }, { sender: 'seller', body: 'I’m asking $175.' },
   ] })
   expect(state.counters).toEqual([])
+})
+
+it('anchors both OpenAI modes to the original local message time across midnight and retries', async () => {
+  const state = session()
+  const latest = state.messages.at(-1)!
+  latest.body = 'What about 4pm in 3 days?'
+  latest.at = Date.parse('2027-01-02T04:36:00Z')
+  vi.mocked(Date.now).mockReturnValue(Date.parse('2027-01-02T06:10:00Z'))
+  const question = 'What other time works for you?'
+  const answer = 'I’m unavailable between 3 PM and 5 PM Monday through Friday. ' + question
+  const send = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(completion(answer)))
+    .mockResolvedValueOnce(Response.json(responseText(JSON.stringify({
+      source: draft.source, intent: 'pickup_time', amount: null, greet: false,
+    }))))
+    .mockResolvedValueOnce(Response.json(completion(question)))
+  const model = openAIConversation('dev', send)
+  const retry = { ...draft, requested: Date.now() }
+  expect(await run(state, { ...retry, engine: 'openai_prompt' }, model, listing))
+    .toMatchObject({ intent: 'conversation', reply: answer })
+  expect(await run(state, retry, model, listing))
+    .toMatchObject({ intent: 'pickup', reply: answer, action: 'draft', slot: null, itemCents: null })
+  expect(send).toHaveBeenCalledTimes(3)
+  for (const [, init] of send.mock.calls.slice(0, 2)) {
+    const [system, user] = JSON.parse(String(init!.body)).input
+    expect(system.content).toContain('America/Chicago')
+    expect(system.content).toContain('Friday, January 1, 2027')
+    expect(system.content).toContain('10:36 PM')
+    expect(system.content).toContain('Monday, January 4, 2027')
+    expect(system.content).toContain('outside pickup hours')
+    expect(system.content).not.toContain(latest.body)
+    expect(JSON.parse(user.content).message).toBe(latest.body)
+  }
+})
+
+it('uses the weekday reopening time without inviting the model to echo a relative date as a booking', async () => {
+  const state = session()
+  const latest = state.messages.at(-1)!
+  latest.body = 'What about 5pm in 3 days?'
+  latest.at = Date.parse('2027-01-02T04:36:00Z')
+  vi.mocked(Date.now).mockReturnValue(latest.at)
+  const reply = 'Let me check my schedule first.'
+  const word = vi.fn<ConversationModel['word']>(async () => reply)
+  expect(await run(state, draft, word, listing)).toMatchObject({
+    intent: 'pickup', action: 'draft', reply, slot: null, itemCents: null,
+  })
+  expect(word.mock.calls[0][0]).toEqual({ intent: 'pickup', nextStep: 'check',
+    facts: { pickupArea: 'Tom Bean', hours: expect.stringContaining('5 PM to 10 PM') } })
+  expect(await run(state, draft, async () => '5 PM in 3 days works perfectly.', listing))
+    .toMatchObject({ action: 'review', reply: null })
 })
 
 it('keeps tool output and malformed or incomplete model responses out of the prompt experiment', async () => {

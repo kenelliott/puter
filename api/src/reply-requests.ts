@@ -81,7 +81,9 @@ export async function processReply(pool: Pool, conversation: ConversationModel) 
       ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`, [model])
   if (!claim) return false
   const { id } = claim
+  // A retry may run after midnight. Resolve relative dates from the first paste of this message.
   const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,
+    floor(extract(epoch FROM m.sent_at)*1000)::double precision AS "messageAt",
     i.workflow #>> '{approval,agentDescription}' AS knowledge, i.workflow #>> '{review,fulfillment}' AS fulfillment,
     ARRAY(SELECT jsonb_build_object('sender', 'buyer', 'body', earlier.body)
       FROM (SELECT prior.body, prior.sent_at ${priorMessages} LIMIT 4) earlier

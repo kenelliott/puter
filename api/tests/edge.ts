@@ -8,7 +8,7 @@ import { buildApp } from '../src/app.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processReply } from '../src/reply-requests.ts'
 import { processSimulation } from '../src/simulator.ts'
-import { openAIConversation, type Wording } from '../src/simulator-chat.ts'
+import { openAIConversation, type ConversationModel, type Wording } from '../src/simulator-chat.ts'
 import { simulationResult } from '../../shared/simulator.ts'
 import { rulesOnly, type Propose } from '../src/sales.ts'
 
@@ -187,7 +187,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await send({ ...suggest, id: id(20), sku: otherSku, version: otherCard.version })).statusCode).toBe(409)
     await pool.query('DELETE FROM items WHERE sku=$1', [otherSku])
     const propose = vi.fn(rulesOnly)
-    expect(await processReply(pool, withWording(propose))).toBe(true)
+    const { rows: [message] } = await pool.query<{ sent_at: Date }>('SELECT sent_at FROM messages WHERE id=$1', [id(1)])
+    const interpret = vi.fn<ConversationModel['interpret']>(input => propose(input))
+    expect(await processReply(pool, { interpret, word: exampleReply })).toBe(true)
+    expect(interpret.mock.calls[0][1].messageAt).toBe(message.sent_at.getTime())
     expect(await processReply(pool, withWording(propose))).toBe(false)
     const reply = (await send(result)).json().proposal
     expect(reply).toMatchObject({ source: id(1), intent: 'availability', action: 'draft' })

@@ -2,6 +2,10 @@ import { pickup as schedule, weekdayBreak, weekendHours } from '../../shared/pic
 
 // A proposed time is evidence of a preference only, never a reservation.
 const day = /\b(?:today|tomorrow|tonight|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|weekends?|weekdays?)\b/i
+const dayCounts = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const count = '(\\d{1,3}|a|' + dayCounts.join('|') + ')'
+const relativeDay = new RegExp('\\b(?:in\\s+' + count + '\\s+days?|' + count +
+  '\\s+days?\\s+from\\s+(?:today|now)|day\\s+after\\s+tomorrow)\\b', 'i')
 const clock = /\b([01]?\d|2[0-3])(?::([0-5]\d))?(?:\s*([ap])\.?m\.?)?\b/i
 const pickup = /\b(?:pick\s*(?:it\s+|this\s+)?up|collect|swing by|come by|stop by)\b/i
 const money = /[$€£¥%]|\b(?:dollars?|usd|bucks|cash|offer|accept|price|pay|discount|cost|cents?)\b/i
@@ -9,11 +13,16 @@ export const asksArea = /\b(?:where|location|located|what area|which area|what p
 export const privateLocation = /\b(?:address|street|house number|zip\s*code|cross streets?|exact location|gps|directions)\b/i
 export const asksHours = /\b(?:when|what time|what days?|hours|schedule|how late|how early)\b/i
 
-/** Recognize one buyer-supplied day or clock time without inferring a date or AM/PM. */
+/** Recognize one buyer-supplied day or clock time without guessing AM/PM. */
 export function pickupPreference(message: string) {
-  const text = message.normalize('NFKC')
-  if (money.test(text)) return
-  const when = day.exec(text)?.[0]
+  const normalized = message.normalize('NFKC')
+  if (money.test(normalized)) return
+  // Remove just one complete date phrase before counting clock values. A
+  // second time, price or quantity must still fail the single-time check.
+  const relative = relativeDay.exec(normalized)
+  const text = relative ? normalized.replace(relativeDay, ' ') : normalized
+  if (relative && (relativeDay.test(text) || day.test(text))) return
+  const when = relative?.[0] ?? day.exec(text)?.[0]
   const match = clock.exec(text)
   if (!match) {
     if (!/\d/.test(text) && when && (pickup.test(text) || asksHours.test(text))) return { when, time: null, ambiguous: false }
@@ -35,23 +44,50 @@ export function pickupPreference(message: string) {
   return { when, time, ambiguous }
 }
 
-const localDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: schedule.timeZone })
+const central = new Intl.DateTimeFormat('en-US', {
+  timeZone: schedule.timeZone, year: 'numeric', month: 'numeric', day: 'numeric',
+  hour: 'numeric', minute: 'numeric', hourCycle: 'h23',
+})
+const timestamp = new Intl.DateTimeFormat('en-US', {
+  timeZone: schedule.timeZone, dateStyle: 'full', timeStyle: 'short',
+})
+const dateLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'full' })
+
+// Represent local calendar fields on a UTC grid for arithmetic only. Adding
+// 24 hours to an instant can skip or repeat a date when Central time changes.
+function localCalendar(at: number) {
+  const parts = Object.fromEntries(central.formatToParts(at).map(part => [part.type, Number(part.value)]))
+  return { date: new Date(Date.UTC(parts.year, parts.month - 1, parts.day)), minutes: parts.hour * 60 + parts.minute }
+}
+
+function relativeDate(when: string | undefined, messageAt: number) {
+  if (!when) return
+  const match = relativeDay.exec(when)
+  if (!match && !/^(?:today|tomorrow|tonight)$/i.test(when)) return
+  const value = (match?.[1] ?? match?.[2])?.toLowerCase()
+  let days = /^tomorrow$/i.test(when) ? 1 : 0
+  if (match) {
+    if (!value) days = 2 // day after tomorrow
+    else if (value === 'a') days = 1
+    else days = /^\d+$/.test(value) ? Number(value) : dayCounts.indexOf(value)
+  }
+  const { date } = localCalendar(messageAt)
+  date.setUTCDate(date.getUTCDate() + days)
+  return date
+}
+
 type PickupDay = 'weekday' | 'weekend' | 'unknown'
 
-function pickupDay(when: string | undefined, now: number): PickupDay {
+function pickupDay(when: string | undefined, date: Date | undefined): PickupDay {
+  if (date) return [0, 6].includes(date.getUTCDay()) ? 'weekend' : 'weekday'
   if (!when) return 'unknown'
-  if (/^(?:today|tomorrow|tonight)$/i.test(when)) {
-    // Advance the local weekday, not the UTC timestamp, across DST changes.
-    const today = localDay.format(now)
-    const weekend = /^tomorrow$/i.test(when) ? ['Fri', 'Sat'] : ['Sat', 'Sun']
-    return weekend.includes(today) ? 'weekend' : 'weekday'
-  }
   return /^(?:sat|sun|weekend)/i.test(when) ? 'weekend' : 'weekday'
 }
 
 type NextStep = 'location' | 'clarify' | 'askDay' | 'askTime' | 'reschedule' | 'check'
 export type PickupPlan = {
   preference: ReturnType<typeof pickupPreference>
+  date?: string
   location: boolean
   nextStep: NextStep
   notice: string
@@ -59,17 +95,20 @@ export type PickupPlan = {
 
 /** Resolve the buyer's request once per turn. Only trusted statements about
  * recurring hours may introduce new clock values into the seller's draft. */
-export function planPickup(message: string, areaRequested: boolean, now: number): PickupPlan {
+export function planPickup(message: string, areaRequested: boolean, messageAt: number, now = messageAt): PickupPlan {
   const preference = pickupPreference(message)
   const location = areaRequested || asksArea.test(message)
-  const plan = (nextStep: NextStep, notice = '') => ({ preference, location, nextStep, notice })
+  const date = relativeDate(preference?.when, messageAt)
+  const plan = (nextStep: NextStep, notice = '') => ({
+    preference, location, nextStep, notice, date: date && dateLabel.format(date),
+  })
   if (!preference && location && !asksHours.test(message)) return plan('location')
-  const kind = pickupDay(preference?.when ?? day.exec(message)?.[0], now)
+  const kind = pickupDay(preference?.when ?? day.exec(message)?.[0], date)
   const hours = kind === 'weekend' ? 'Weekend pickup hours are ' + weekendHours + '.'
     : 'Pickup hours are ' + weekendHours + ' daily. ' + weekdayBreak
   const match = preference?.time && clock.exec(preference.time)
   if (!match) return plan('askTime', hours)
-  const [, value, , period] = match
+  const [, value, minutes, period] = match
   // All boundaries are on the hour. The opening hour is included and the
   // closing hour is excluded, including the afternoon break on weekdays.
   const hour = period ? Number(value) % 12 + (period.toLowerCase() === 'p' ? 12 : 0) : Number(value)
@@ -85,7 +124,32 @@ export function planPickup(message: string, areaRequested: boolean, now: number)
   const inBreak = hour >= schedule.breakStart && hour < schedule.breakEnd
   if (kind === 'unknown') return plan('askDay', inBreak ? weekdayBreak : '')
   if (kind === 'weekday' && inBreak) return plan('reschedule', weekdayBreak)
+  if (date) {
+    const current = localCalendar(now)
+    if (date < current.date || (date.getTime() === current.date.getTime() && hour * 60 + Number(minutes ?? 0) < current.minutes)) {
+      return plan('reschedule', 'That pickup time has already passed.')
+    }
+  }
   return plan('check')
+}
+
+/** Only server timestamps and computed calendar facts enter model instructions.
+ * Buyer text stays in the user message. A retry keeps the original date anchor. */
+export function pickupTiming(message: string, messageAt: number, now: number, includeClock = false) {
+  const plan = planPickup(message, false, messageAt, now)
+  if (!includeClock && !plan.date) return ''
+  const format = (at: number) => timestamp.format(at).replace(/\s+/g, ' ')
+  const facts = [
+    'Resolve relative dates from the buyer message time in ' + schedule.timeZone + ', ' + format(messageAt) + '.',
+  ]
+  if (format(messageAt) !== format(now)) facts.push('It is now ' + format(now) + '.')
+  if (plan.date) facts.push('The requested pickup date is ' + plan.date + '.')
+  if (plan.nextStep === 'reschedule') {
+    facts.push('The requested time is outside pickup hours or has passed. ' + plan.notice)
+  } else if (plan.nextStep === 'check') {
+    facts.push('That time is within regular hours. The seller still needs to check their schedule.')
+  }
+  return facts.join(' ')
 }
 
 /** Allow the buyer's time in a question or an explicit availability check.

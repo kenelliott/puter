@@ -34,7 +34,7 @@ function contextFor(state: Session, message: SimMessage, listing: SimulatorListi
   // The simulated seller bubbles are visible to the tester. Edge cannot verify sent seller history.
   const history = state.messages.filter(m => m.buyer === message.buyer && m.sender === 'buyer' && m.id !== message.id)
     .slice(-4).map(({ sender, body }) => ({ sender, body }))
-  return { source: message.id, message: message.body, history, knowledge, fulfillment,
+  return { source: message.id, message: message.body, messageAt: message.at, history, knowledge, fulfillment,
     ask: price, minimum, counters: counterCount(state, message) }
 }
 
@@ -61,7 +61,7 @@ export async function conversationFor(state: Session, draft: SimDraft, model: Co
     try {
       if (!model.experiment) throw new ChatError('unexpected_error')
       const reply = await model.experiment(experimentInput(state, message, listing), {
-        signal: AbortSignal.timeout(simulatorRuntime.requestTimeoutMs), observer: trace,
+        signal: AbortSignal.timeout(simulatorRuntime.requestTimeoutMs), observer: trace, messageAt: message.at,
       })
       draft.diagnostics = trace.finish('ok', { replyChars: reply.length })
       return { intent: 'conversation', source: message.id, reply }

@@ -141,7 +141,7 @@ type Result = {
  * crosses into the model. The caller rechecks the job before wording and before storing it. */
 export async function suggestReply(ctx: Context, model: ConversationModel,
   current: () => Promise<boolean>, observer?: ChatObserver): Promise<Result> {
-  const request = { signal: AbortSignal.timeout(conversationRuntime.requestTimeoutMs), observer }
+  const request = { signal: AbortSignal.timeout(conversationRuntime.requestTimeoutMs), observer, messageAt: ctx.messageAt }
   const { source } = ctx
   const plan = await evaluate(ctx, input => model.interpret(input, request))
   const { proposal, outcome, failure } = plan
@@ -169,9 +169,9 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
     } else if (plan.pickup) {
       const { nextStep, preference } = plan.pickup
       const facts = { pickupArea: pickup.area, hours: pickupHours }
-      // The interpreter already saw the thread. Keep earlier offers out of
-      // scheduling questions, and never invite OpenAI to repeat a rejected time.
-      input = nextStep === 'reschedule'
+      // Once the time is resolved, the writer needs only the next step.
+      // Repeating "in three days" on a later reply could change the date.
+      input = nextStep === 'reschedule' || nextStep === 'check'
         ? { intent: 'pickup', nextStep, facts }
         : { intent: 'pickup', message, history: history.filter(turn => !offerEvidence(turn.body)), nextStep, facts, preference }
     } else {

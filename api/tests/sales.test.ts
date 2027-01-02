@@ -118,6 +118,35 @@ it('uses Central time for today and tomorrow, including a daylight saving weeken
   expect((await decide('Can I pick up on Sunday at 3?')).reply).toContain('AM or PM')
 })
 
+it('counts pickup dates from the buyer message in Tom Bean, including weekends and DST', async () => {
+  const friday = Date.parse('2027-01-02T04:36:00Z') // Friday, January 1 at 10:36 PM Central
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2027-01-02T06:05:00Z'))
+  try {
+    const message = 'What about 4pm in 3 days?'
+    for (const text of [message, 'In three days at 3 pm?', '4:59 PM 3 days from today?', 'In 3 days at 16:00?']) {
+      expect(await decide(text, { messageAt: friday }), text).toMatchObject({
+        intent: 'pickup', action: 'draft', slot: null, itemCents: null,
+        reply: expect.stringMatching(/unavailable between 3 PM and 5 PM.*other time/),
+      })
+    }
+    for (const text of ['4 PM in 1 day?', '4 PM in a day?', '4pm in 2 days?', '4 PM the day after tomorrow?', '5pm in 3 days?']) {
+      expect((await decide(text, { messageAt: friday })).reply, text).toContain('check my schedule')
+    }
+    // A retry at midnight cannot turn yesterday's request into a new appointment.
+    expect((await decide('8 PM today?', { messageAt: friday })).reply).toContain('already passed')
+    now.mockReturnValue(friday)
+    expect((await decide('9 PM tonight?')).reply).toContain('already passed')
+    // Friday 11:30 PM plus two local days is Sunday even across the spring clock change.
+    now.mockReturnValue(Date.parse('2027-03-13T05:30:00Z'))
+    expect((await decide('4pm in 2 days?')).reply).toContain('check my schedule')
+    // Sunday 12:30 AM plus one local day is Monday across the fall clock change.
+    now.mockReturnValue(Date.parse('2027-11-07T05:30:00Z'))
+    expect((await decide('4 pm in one day?')).reply).toContain('unavailable')
+  } finally {
+    now.mockRestore()
+  }
+})
+
 it('keeps day and clock preferences separate from prices, quantities and other terms', async () => {
   for (const message of ['I can pick up tomorrow', 'Can I come by around 3?', 'I can collect it at 13:30.',
     '3 PM?', 'How about tomorrow at 11:45 am?']) {
@@ -126,7 +155,8 @@ it('keeps day and clock preferences separate from prices, quantities and other t
   }
   const interpret: Propose = async ({ source }) => ({ source, intent: 'pickup_time', amount: null, greet: false })
   for (const message of ['Pickup at 25:00', 'Pickup at 13 pm', 'Pickup at 3:80', 'Pickup at 3 or 4',
-    'Pickup at 3.50', 'How about 3?', 'Pickup at 3 items', 'I can do 3% today', 'Pickup at 3% off']) {
+    'Pickup at 3.50', 'How about 3?', 'Pickup at 3 items', 'I can do 3% today', 'Pickup at 3% off',
+    '4pm in 3 days for $130?', '4 pm or 5 pm in 3 days?', '4 pm in 3 days or in 4 days?', '4 pm in 3 days for 2 items?']) {
     expect((await evaluate({ ...context, message }, interpret)).proposal, message)
       .toMatchObject({ action: 'review', reply: null })
   }
