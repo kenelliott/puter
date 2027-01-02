@@ -1,14 +1,15 @@
 import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
 import type { Decision } from '../../shared/conversation.ts'
 import { ChatError } from './simulator-diagnostics.ts'
-import { asksArea, pickupPreference, privateLocation } from './pickup.ts'
+import { pickupLocation, weekdayBreak } from '../../shared/pickup.ts'
+import { planPickup, privateLocation, type PickupPlan } from './pickup.ts'
 import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
 
 export { model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v5'
+export const policy = 'facebook-pickup-v6'
 export type Context = {
   fulfillment?: 'pickup' | 'shipping' | 'both'
-  source: string; message: string; knowledge: string; area: string
+  source: string; message: string; knowledge: string
   ask: number; minimum: number; counters: number; history?: Turn[]
 }
 
@@ -39,6 +40,10 @@ function product(knowledge: string, intent: Interpretation['intent']) {
 
 const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
 
+// Start scheduling only after a qualifying offer. No seller minimum or
+// previous buyer amount is needed to describe standing pickup terms.
+export const pickupIntroduction = pickupLocation + ' ' + weekdayBreak
+
 function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Decision): Decision {
   const { source, ask, minimum } = ctx
   const quote = offerEvidence(ctx.message)
@@ -50,34 +55,31 @@ function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Dec
   const price = cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' : ''
   return { ...base, intent: 'offer', itemCents: cents, currency: 'USD', fulfillment: pickup ? 'pickup' : null,
     uncertainties: [pickup ?? 'Pickup time missing'],
-    reply: price + 'What specific date and time could you pick it up? I’ll check availability.' }
+    reply: (price || pickupIntroduction + ' ') + 'What specific date and time could you pick it up? I’ll check availability.' }
 }
 
-// The offline draft stays local. Qwen gets the approved area and the buyer's
-// preference separately so it can answer both parts without promising a slot.
-function pickupDraft(ctx: Context, reading: Interpretation, base: Decision): Decision {
-  const { source, message, area } = ctx
-  const preference = pickupPreference(message)
-  if (!preference && /[\d$€£¥]/.test(message)) return review(source, 'Check the pickup time and terms.')
-  const location = reading.intent === 'pickup_area' || asksArea.test(message)
-  if (location && !area && !preference) return review(source, 'Confirm a general pickup area')
-  const lines: string[] = []
+function pickupDraft(ctx: Context, pickup: PickupPlan, base: Decision): Decision {
+  const { preference, location, nextStep, notice } = pickup
+  if (!preference && /[\d$€£¥]/.test(ctx.message)) return review(ctx.source, 'Check the pickup time and terms.')
+  const questions = {
+    location: '',
+    clarify: 'Did you mean ' + preference?.time + ' AM or PM?',
+    askDay: 'Which day did you have in mind?',
+    askTime: 'What time were you thinking?',
+    reschedule: 'What other time would work for you?',
+    check: 'Let me check my schedule.',
+  }
+  const reply = [location && pickupLocation, notice, questions[nextStep]].filter(Boolean).join(' ')
   const uncertainties: string[] = []
-  if (location && area) lines.push('Pickup is in the ' + area + ' area.')
-  if (location && !area) {
-    uncertainties.push('General pickup area missing')
-    lines.push('Let me check the pickup location.')
-  }
-  if (preference || !location) {
+  if (nextStep === 'reschedule') uncertainties.push('Outside pickup hours. Ask for another time.')
+  else if (nextStep !== 'location') {
     uncertainties.push(preference?.ambiguous ? 'Pickup time unconfirmed. Clarify AM or PM.' : 'Pickup time unconfirmed.')
-    if (preference?.ambiguous) lines.push('Did you mean ' + preference.time + ' AM or PM?')
-    lines.push('Let me check my schedule.')
   }
-  return { ...base, intent: 'pickup', fulfillment: 'pickup', uncertainties, reply: lines.join(' ') }
+  return { ...base, intent: 'pickup', fulfillment: 'pickup', uncertainties, reply }
 }
 
 /** Select a safe action and provide the deterministic Rules only reply. */
-function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Decision {
+function permitted(ctx: Context, reading: Interpretation, history: Turn[], pickup?: PickupPlan): Decision {
   const { source, message, knowledge, ask } = ctx
   const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
   if (reading.intent === 'review') {
@@ -87,7 +89,9 @@ function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Deci
   if (reading.amount !== null || extraTerms.test(message)) {
     return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
   }
-  if (reading.intent === 'pickup_area' || reading.intent === 'pickup_time') return pickupDraft(ctx, reading, base)
+  if (reading.intent === 'pickup_area' || reading.intent === 'pickup_time') {
+    return pickup ? pickupDraft(ctx, pickup, base) : review(source, 'Check the pickup time.')
+  }
   // A misclassification must not silently discard an offer. A product question
   // can mention a measurement that appears in the approved facts.
   if (/[$€£¥]/.test(message) || (/\d/.test(message) &&
@@ -134,6 +138,7 @@ export function buyerContext(ctx: Context): Input {
 export type SalesPlan = {
   outcome: Decision['action'] | 'counter' | 'unavailable'
   proposal: Decision
+  pickup?: PickupPlan
   reason?: 'offer_above_ask'
   counterLimit?: 1 | 2
   failure?: ChatError
@@ -165,13 +170,16 @@ export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPla
   const reading = interpretation.safeParse(response)
   if (!reading.success) return unavailable(source, new ChatError('invalid_interpretation'))
   if (reading.data.source !== source) return unavailable(source, new ChatError('source_mismatch'))
-  const proposal = permitted(ctx, reading.data, input.history)
+  const { intent } = reading.data
+  const pickup = intent === 'pickup_area' || intent === 'pickup_time'
+    ? planPickup(message, intent === 'pickup_area', Date.now()) : undefined
+  const proposal = permitted(ctx, reading.data, input.history, pickup)
   if (ctx.fulfillment === 'shipping' && proposal.reply && proposal.intent !== 'product') {
     return { outcome: 'review', proposal: review(source, 'Shipping only. Review the fulfillment terms.') }
   }
   if (proposal.reply && reading.data.greet) proposal.reply = 'Hi! ' + proposal.reply
   const counter = proposal.itemCents !== null && proposal.itemCents < ctx.minimum
-  return { outcome: counter ? 'counter' : proposal.action, proposal }
+  return { outcome: counter ? 'counter' : proposal.action, proposal, pickup }
 }
 
 export function unavailable(source: string, error: unknown) {

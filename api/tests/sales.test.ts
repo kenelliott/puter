@@ -38,8 +38,9 @@ it('uses only approved testing and inclusion evidence and leaves the pickup loca
   expect((await decide('Does it work?', { knowledge: 'Tested and working. Broken.' })).uncertainties).toHaveLength(1)
   expect((await decide('Dough hook included?')).action).toBe('review')
   expect((await decide('Is the dough hook included?', { knowledge: 'Dough hook included. Hook missing.' })).uncertainties).toHaveLength(1)
-  expect((await decide('Where do I pick it up?')).reply).toBe('Pickup is in the Lakeview area.')
-  expect((await decide('Where do I pick it up?', { area: '' })).action).toBe('review')
+  for (const area of ['Lakeview', '']) {
+    expect((await decide('Where do I pick it up?', { area })).reply).toBe('Pickup is in Tom Bean.')
+  }
 })
 
 it('separates a proposed pickup time from an offer without promising a slot', async () => {
@@ -49,7 +50,7 @@ it('separates a proposed pickup time from an offer without promising a slot', as
   for (const interpret of [propose, rulesOnly]) {
     const result = await evaluate({ ...context, message, history }, interpret)
     expect(result).toMatchObject({ outcome: 'draft', proposal: { action: 'draft', intent: 'pickup',
-      itemCents: null, currency: null, slot: null, fulfillment: 'pickup', reply: expect.stringContaining('Lakeview') } })
+      itemCents: null, currency: null, slot: null, fulfillment: 'pickup', reply: expect.stringContaining('Tom Bean') } })
     expect(result.proposal.uncertainties.join(' ')).toMatch(/time/i)
   }
   for (const body of ['Will you accept 170? Where are you located?', 'I can pick up at 3 for $120. Where?',
@@ -59,6 +60,48 @@ it('separates a proposed pickup time from an offer without promising a slot', as
       .toMatchObject({ action: 'review', reply: null })
   }
   expect((await evaluate({ ...context, message, fulfillment: 'shipping' }, propose)).proposal.action).toBe('review')
+})
+
+it('negotiates around the weekday break without promising an appointment', async () => {
+  for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']) {
+    for (const time of ['3', '3 PM', '4:59 pm', '15:30']) {
+      const result = await decide('Can I pick it up ' + day + ' at ' + time + '? Where are you?')
+      expect(result).toMatchObject({ intent: 'pickup', action: 'draft', slot: null, itemCents: null })
+      expect(result.reply).toContain('Tom Bean')
+      expect(result.reply).toContain('I’m unavailable between 3 PM and 5 PM Monday through Friday.')
+      expect(result.reply).toMatch(/\?$/)
+    }
+  }
+  for (const when of ['Friday at 8 am', 'Monday at 2:59 PM', 'Tuesday at 5 pm', 'Thursday at 9:59 pm',
+    'Sunday at 3 PM', 'Saturday at 4 PM', 'Saturday at 8 AM', 'Sunday at 21:59', 'Saturday at 12 PM']) {
+    const result = await decide('Can I come by ' + when + '?')
+    expect(result, when).toMatchObject({ intent: 'pickup', action: 'draft', slot: null,
+      reply: expect.stringContaining('check my schedule') })
+    expect(result.reply).not.toMatch(/unavailable|confirmed/i)
+  }
+  for (const when of ['Sunday at 7:59 am', 'Monday at 10 PM', 'Saturday at 10:01 PM', 'Friday at 12 AM']) {
+    const result = await decide('Can I pick it up ' + when + '?')
+    expect(result.reply, when).toMatch(/8 AM.*10 PM.*\?$/)
+    expect(result.slot).toBeNull()
+  }
+})
+
+it('uses Central time for today and tomorrow, including a daylight saving weekend', async () => {
+  const now = vi.spyOn(Date, 'now')
+  try {
+    now.mockReturnValue(Date.parse('2027-01-02T02:00:00Z')) // Friday in Tom Bean
+    expect((await decide('Pickup today at 4 pm?')).reply).toContain('unavailable')
+    expect((await decide('Pickup tomorrow at 4 pm?')).reply).toContain('check my schedule')
+    now.mockReturnValue(Date.parse('2027-03-14T06:15:00Z')) // Sunday before the spring clock change
+    expect((await decide('Pickup today at 4 pm?')).reply).toContain('check my schedule')
+    expect((await decide('Pickup tomorrow at 4 pm?')).reply).toContain('unavailable')
+  } finally {
+    now.mockRestore()
+  }
+  expect((await decide('What are your pickup hours?')).reply).toMatch(/8 AM.*10 PM.*unavailable.*\?$/)
+  expect((await decide('Could I pick it up at 4 PM?')).reply).toMatch(/unavailable.*day/i)
+  expect((await decide('When can I pick it up Saturday?')).reply).toMatch(/8 AM to 10 PM/)
+  expect((await decide('Can I pick up on Sunday at 3?')).reply).toContain('AM or PM')
 })
 
 it('keeps day and clock preferences separate from prices, quantities and other terms', async () => {

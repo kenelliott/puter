@@ -1,11 +1,13 @@
-// A buyer can propose a time while asking something else. This is evidence of a
-// preference only. There is no calendar or seller confirmation in this engine.
-const day = /\b(?:today|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i
+import { pickup as schedule, weekdayBreak, weekendHours } from '../../shared/pickup.ts'
+
+// A proposed time is evidence of a preference only, never a reservation.
+const day = /\b(?:today|tomorrow|tonight|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|weekends?|weekdays?)\b/i
 const clock = /\b([01]?\d|2[0-3])(?::([0-5]\d))?(?:\s*([ap])\.?m\.?)?\b/i
 const pickup = /\b(?:pick\s*(?:it\s+|this\s+)?up|collect|swing by|come by|stop by)\b/i
 const money = /[$€£¥%]|\b(?:dollars?|usd|bucks|cash|offer|accept|price|pay|discount|cost|cents?)\b/i
 export const asksArea = /\b(?:where|location|located|what area|which area|what part of town)\b/i
 export const privateLocation = /\b(?:address|street|house number|zip\s*code|cross streets?|exact location|gps|directions)\b/i
+export const asksHours = /\b(?:when|what time|what days?|hours|schedule|how late|how early)\b/i
 
 /** Recognize one buyer-supplied day or clock time without inferring a date or AM/PM. */
 export function pickupPreference(message: string) {
@@ -14,7 +16,7 @@ export function pickupPreference(message: string) {
   const when = day.exec(text)?.[0]
   const match = clock.exec(text)
   if (!match) {
-    if (!/\d/.test(text) && when && pickup.test(text)) return { when, time: null, ambiguous: false }
+    if (!/\d/.test(text) && when && (pickup.test(text) || asksHours.test(text))) return { when, time: null, ambiguous: false }
     return
   }
   const [time, hour, minutes, period] = match
@@ -31,6 +33,59 @@ export function pickupPreference(message: string) {
   }
   const ambiguous = !period && Number(hour) > 0 && Number(hour) <= 12
   return { when, time, ambiguous }
+}
+
+const localDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: schedule.timeZone })
+type PickupDay = 'weekday' | 'weekend' | 'unknown'
+
+function pickupDay(when: string | undefined, now: number): PickupDay {
+  if (!when) return 'unknown'
+  if (/^(?:today|tomorrow|tonight)$/i.test(when)) {
+    // Advance the local weekday, not the UTC timestamp, across DST changes.
+    const today = localDay.format(now)
+    const weekend = /^tomorrow$/i.test(when) ? ['Fri', 'Sat'] : ['Sat', 'Sun']
+    return weekend.includes(today) ? 'weekend' : 'weekday'
+  }
+  return /^(?:sat|sun|weekend)/i.test(when) ? 'weekend' : 'weekday'
+}
+
+type NextStep = 'location' | 'clarify' | 'askDay' | 'askTime' | 'reschedule' | 'check'
+export type PickupPlan = {
+  preference: ReturnType<typeof pickupPreference>
+  location: boolean
+  nextStep: NextStep
+  notice: string
+}
+
+/** Resolve the buyer's request once per turn. Only trusted statements about
+ * recurring hours may introduce new clock values into the seller's draft. */
+export function planPickup(message: string, areaRequested: boolean, now: number): PickupPlan {
+  const preference = pickupPreference(message)
+  const location = areaRequested || asksArea.test(message)
+  const plan = (nextStep: NextStep, notice = '') => ({ preference, location, nextStep, notice })
+  if (!preference && location && !asksHours.test(message)) return plan('location')
+  const kind = pickupDay(preference?.when ?? day.exec(message)?.[0], now)
+  const hours = kind === 'weekend' ? 'Weekend pickup hours are ' + weekendHours + '.'
+    : 'Pickup hours are ' + weekendHours + ' daily. ' + weekdayBreak
+  const match = preference?.time && clock.exec(preference.time)
+  if (!match) return plan('askTime', hours)
+  const [, value, , period] = match
+  // All boundaries are on the hour. The opening hour is included and the
+  // closing hour is excluded, including the afternoon break on weekdays.
+  const hour = period ? Number(value) % 12 + (period.toLowerCase() === 'p' ? 12 : 0) : Number(value)
+  if (preference.ambiguous) {
+    const afternoon = hour % 12 + 12
+    const inBreak = afternoon >= schedule.breakStart && afternoon < schedule.breakEnd
+    // For "Monday at 3", neither 3 AM nor 3 PM is possible. Ask for a
+    // different time without deciding which one the buyer meant.
+    if (kind === 'weekday' && inBreak && hour < schedule.opens) return plan('reschedule', weekdayBreak)
+    return plan('clarify', inBreak && kind === 'unknown' ? weekdayBreak : '')
+  }
+  if (hour < schedule.opens || hour >= schedule.closes) return plan('reschedule', hours)
+  const inBreak = hour >= schedule.breakStart && hour < schedule.breakEnd
+  if (kind === 'unknown') return plan('askDay', inBreak ? weekdayBreak : '')
+  if (kind === 'weekday' && inBreak) return plan('reschedule', weekdayBreak)
+  return plan('check')
 }
 
 /** Allow the buyer's time in a question or an explicit availability check.

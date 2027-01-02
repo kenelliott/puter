@@ -7,6 +7,7 @@ import { simulatorRuntime, type SimDraft } from '../../shared/simulator.ts'
 
 const id = (n: number) => '46000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const at = 1800000000000
+const pickupTerms = ' Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.'
 const listing = { title: 'KitchenAid stand mixer', area: 'Sherman', fulfillment: 'pickup' as const,
   knowledge: 'Dough hook included. Motor has not been tested.', price: 40000, minimum: 30000 }
 let draft: SimDraft
@@ -86,7 +87,7 @@ it('interprets an unmarked offer in context without inviting Qwen to echo a buye
     return Response.json(completion(request.messages[1].content.includes('170') ? 'Would $170 work? ' + pickup : pickup))
   })
   const result = await run(state, draft, localConversation('dev', send), item)
-  expect(result).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 17000, currency: 'USD', reply: pickup })
+  expect(result).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 17000, currency: 'USD', reply: pickup + pickupTerms })
   expect(send).toHaveBeenCalledTimes(2)
   const [reading, writing] = send.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))
   expect(JSON.parse(reading.messages[1].content)).toMatchObject({ message: 'Will you accept 170 for this',
@@ -109,7 +110,7 @@ it('uses the plain reply schema for pickup after the pattern produced malformed 
   })
   const chat = { interpret: rulesOnly, word: localConversation('dev', send).word }
   expect(await run(session(), draft, chat, listing)).toMatchObject({
-    action: 'draft', intent: 'offer', itemCents: 31000, reply: pickup,
+    action: 'draft', intent: 'offer', itemCents: 31000, reply: pickup + pickupTerms,
   })
   expect(send).toHaveBeenCalledOnce()
   expect(draft.diagnostics).toMatchObject({ stage: 'wording', turns: 0, code: 'ok' })
@@ -123,7 +124,7 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
     .mockResolvedValueOnce(Response.json(completion(content)))
   const state = session()
   const result = await run(state, draft, localConversation('dev', send), { ...listing, price: 40025, minimum: 30007 })
-  expect(result).toEqual({ intent: 'offer', source: draft.source, reply: content, action: 'draft', itemCents: 31000,
+  expect(result).toEqual({ intent: 'offer', source: draft.source, reply: content + pickupTerms, action: 'draft', itemCents: 31000,
     currency: 'USD', uncertainties: ['Pickup time missing'], slot: null, fulfillment: null })
   expect(send).toHaveBeenCalledTimes(2)
   const [first, second] = send.mock.calls.map(([url, request]) => {
@@ -141,6 +142,9 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
   const history = [{ sender: 'buyer', body: 'Would you take $250?' }]
   expect(JSON.parse(first.messages[1].content)).toEqual({ message: 'How about 310?', source: draft.source,
     history, knowledge: listing.knowledge })
+  expect(first.messages[0].content).toContain('Pickup is in Tom Bean.')
+  expect(first.messages[0].content).toContain('Monday through Friday 8 AM to 3 PM and 5 PM to 10 PM.')
+  expect(first.messages[0].content).toContain('Saturday and Sunday 8 AM to 10 PM.')
   expect(first.format.properties.source.enum).toEqual([draft.source])
   expect(first.format.properties).not.toHaveProperty('reply')
   expect(second.format).toMatchObject({ type: 'object', required: ['reply'], additionalProperties: false })
@@ -407,35 +411,37 @@ it('lets Qwen draft from the buyer thread and approved area without copying a ca
   const state = session()
   state.messages[0].body = 'Will you accept 170?'
   state.messages[1].body = 'When could you pick it up?'
-  const message = 'Great! I can pick it up today at 3. Where you located?'
+  const message = 'Great! I can pick it up Sunday at 3. Where you located?'
   state.messages.at(-1)!.body = message
-  const reply = 'I’m in Sherman. Did you mean 3 PM today? Let me check my schedule.'
+  const reply = 'I’m in Tom Bean. Did you mean 3 PM Sunday? Let me check my schedule.'
   const word = vi.fn<ConversationModel['word']>(async () => reply)
-  expect(await run(state, draft, word, listing)).toMatchObject({ action: 'draft', intent: 'pickup',
+  const interpret = vi.fn(rulesOnly)
+  expect(await run(state, draft, { interpret, word }, listing)).toMatchObject({ action: 'draft', intent: 'pickup',
     itemCents: null, slot: null, reply, uncertainties: [expect.stringMatching(/time/i)] })
-  expect(word.mock.calls[0][0]).toMatchObject({ message, history: [{ sender: 'buyer', body: 'Will you accept 170?' }],
-    facts: { pickupArea: 'Sherman' } })
-  expect(JSON.stringify(word.mock.calls[0][0])).not.toMatch(/guidance|minimum|30000|40000|another thread|maya/i)
+  expect(interpret.mock.calls[0][0].history).toEqual([{ sender: 'buyer', body: 'Will you accept 170?' }])
+  expect(word.mock.calls[0][0]).toMatchObject({ message, history: [],
+    facts: { pickupArea: 'Tom Bean', hours: expect.stringMatching(/8 AM.*3 PM.*5 PM.*10 PM/) } })
+  expect(JSON.stringify(word.mock.calls[0][0])).not.toMatch(/guidance|minimum|170|30000|40000|another thread|maya/i)
   expect(state.counters).toEqual([])
-  for (const unsafe of ['Sherman. See you at 3!', '3 works for me. I’m in Sherman.',
-    'Sherman. I can meet you today at 3.', 'Pickup is confirmed in Sherman.', 'I’m in Lakeview. Did you mean 3?',
-    'Sherman, 123 Main Street.', 'I’m in Sherman. Would 4 PM work?', 'Sherman. I’ll take $170.',
-    'I’m in Sherman. It’s yours!', 'I’m in Sherman. I can hold it for you.',
-    'I’m in Sherman. I’ll save this for you. Did you mean 3 PM?', 'I’m in Sherman. How about 3 tomorrow?',
-    'I’m in Sherman. Can you do 3 dollars?', 'I’m in Sherman. Could I get 3 for it?']) {
+  for (const unsafe of ['Tom Bean. See you at 3!', '3 works for me. I’m in Tom Bean.',
+    'Tom Bean. I can meet you today at 3.', 'Pickup is confirmed in Tom Bean.', 'I’m in Lakeview. Did you mean 3?',
+    'Tom Bean, 123 Main Street.', 'I’m in Tom Bean. Would 4 PM work?', 'Tom Bean. I’ll take $170.',
+    'I’m in Tom Bean. It’s yours!', 'I’m in Tom Bean. I can hold it for you.',
+    'I’m in Tom Bean. I’ll save this for you. Did you mean 3 PM?', 'I’m in Tom Bean. How about 3 tomorrow?',
+    'I’m in Tom Bean. Can you do 3 dollars?', 'I’m in Tom Bean. Could I get 3 for it?']) {
     expect(await run(state, draft, async () => unsafe, listing), unsafe).toMatchObject({ action: 'review', reply: null })
   }
 })
 
-it('clarifies time without a confirmed slot, including when the seller has no public pickup area', async () => {
+it('clarifies time without confirming a slot and uses Tom Bean when the listing area is blank', async () => {
   const state = session()
   state.messages.at(-1)!.body = 'Could I come by after lunch?'
   const interpret: ConversationModel['interpret'] = async ({ source }) =>
     ({ source, intent: 'pickup_time', amount: null, greet: false })
   const afterLunch = 'Let me check my schedule. What time were you thinking?'
   expect(await run(state, draft, { interpret, word: async () => afterLunch }, listing))
-    .toMatchObject({ action: 'draft', reply: afterLunch, slot: null, itemCents: null })
-  state.messages.at(-1)!.body = 'Could I pick it up at 3:15 PM?'
+    .toMatchObject({ action: 'draft', reply: expect.stringContaining(afterLunch), slot: null, itemCents: null })
+  state.messages.at(-1)!.body = 'Could I pick it up Saturday at 3:15 PM?'
   const check = (reply: string) => run(state, draft, async () => reply, listing)
   const valid = 'Let me check whether 3:15 pm works.'
   expect(await check(valid)).toMatchObject({ action: 'draft', reply: valid, itemCents: null, slot: null })
@@ -444,10 +450,43 @@ it('clarifies time without a confirmed slot, including when the seller has no pu
   }
   state.messages.at(-1)!.body = 'I can pick it up tomorrow. Where are you?'
   const item = { ...listing, area: '' }
-  const reply = 'Let me check the pickup location and my schedule for tomorrow.'
-  expect(await run(state, draft, async () => reply, item)).toMatchObject({ action: 'draft', reply,
-    uncertainties: ['General pickup area missing', 'Pickup time unconfirmed.'] })
+  const reply = 'Pickup is in Tom Bean. What time would suit you?'
+  expect(await run(state, draft, async () => reply, item)).toMatchObject({ action: 'draft', reply: expect.stringContaining(reply),
+    uncertainties: ['Pickup time unconfirmed.'] })
   expect(await run(state, draft, async () => 'I’m in Lakeview. What time?', item)).toMatchObject({ action: 'review' })
+})
+
+it('pairs the seller’s weekday break with a natural alternative, never a conflicting time or hold', async () => {
+  const state = session()
+  state.messages.at(-1)!.body = 'Can I pick it up on Monday at 4 PM? Where are you located?'
+  const suggestion = 'Would a morning or evening pickup work better for you?'
+  const word = vi.fn<ConversationModel['word']>(async () => suggestion)
+  expect(await run(state, draft, word, listing)).toMatchObject({
+    action: 'draft', intent: 'pickup', itemCents: null, slot: null,
+    reply: 'Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday. ' + suggestion,
+  })
+  expect(word.mock.calls[0][0]).toEqual({ intent: 'pickup', nextStep: 'reschedule',
+    facts: { pickupArea: 'Tom Bean', hours: expect.stringContaining('Saturday and Sunday 8 AM to 10 PM') } })
+  expect(JSON.stringify(word.mock.calls[0][0])).not.toMatch(/Sherman|30000|minimum|4 PM|250/)
+  for (const answer of ['How about Monday at 4 PM?', 'I can meet you then.', 'Would $350 work?', 'I can hold it. When can you come?']) {
+    expect(await run(state, draft, async () => answer, listing), answer).toMatchObject({ action: 'review', reply: null })
+  }
+  state.messages.at(-1)!.body = 'Can I pick it up on Saturday at 4 PM?'
+  const check = 'Let me check my schedule for Saturday at 4 PM.'
+  expect(await run(state, draft, async () => check, listing)).toMatchObject({ action: 'draft', reply: check, slot: null })
+  expect(JSON.stringify(logs())).not.toMatch(/Tom Bean|Monday|Saturday|Sherman/)
+})
+
+it('states the approved hours before a friendly question and rejects invented hours', async () => {
+  const state = session()
+  state.messages.at(-1)!.body = 'What are your pickup hours?'
+  const reply = 'What day and time would suit you? 😊'
+  const result = await run(state, draft, async () => reply, listing)
+  expect(result).toMatchObject({ action: 'draft', intent: 'pickup', slot: null, itemCents: null,
+    reply: 'Pickup hours are 8 AM to 10 PM daily. I’m unavailable between 3 PM and 5 PM Monday through Friday. ' + reply })
+  for (const invented of ['Is 11 PM OK?', 'Can you come by on Monday at 4 PM?', 'See you there! 😊']) {
+    expect(await run(state, draft, async () => invented, listing)).toMatchObject({ action: 'review', reply: null })
+  }
 })
 
 it('grounds general questions in the approved specifications and fulfillment options', async () => {
@@ -515,7 +554,7 @@ it.each([
   ['In stock?', 'It’s in stock.', '😊'],
   ['In stock?', 'Yes, it’s in stock!', 'Yes, it’s in stock for pickup whenever you’re ready.'],
   ['In stock?', 'Yes, I still have it.', 'Yes, it’s in stock. The dough hook is included.'],
-  ['Where is pickup?', 'Hello! Pickup is in the Sherman area.', 'Pickup is in the Lakeview area.'],
+  ['Where is pickup?', 'Hello! Pickup is in Tom Bean.', 'Pickup is in the Lakeview area.'],
   ['Is the dough hook included?', 'The dough hook is included.', 'The hook and bowl are included.'],
   ['Does it work?', 'Let me check whether it works.', 'It was tested and working.'],
 ])('keeps approved details for %s', async (message, allowed, changed) => {

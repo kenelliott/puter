@@ -135,7 +135,7 @@ it('distinguishes queue, response and validation failures while preserving origi
   }
 })
 
-it('selects approved inventory first and uses only its approved facts, cover and asking price', async () => {
+it('shows the seller pickup town alongside the approved facts, cover and asking price', async () => {
   catalog.mockReturnValueOnce(Response.json({ items: [listing] }))
   const simulation = { ...(await response().json()).simulation, sku: listing.sku }
   api.mockResolvedValueOnce(Response.json({ simulation, duplicate: false, facts }))
@@ -144,7 +144,8 @@ it('selects approved inventory first and uses only its approved facts, cover and
   expect(command()).toEqual({ action: 'read', sku: listing.sku, revision: 4 })
   expect(screen.getByRole('button', { name: /Five quart mixer/ }).querySelector('img')?.getAttribute('src'))
     .toBe('/api/captures/CAP-ONE/photos/' + listing.digest)
-  expect(screen.getByText(/Pickup in Sherman/).textContent).toContain('$240.55')
+  expect(screen.getByText(/Pickup in Tom Bean/).textContent).toContain('$240.55')
+  expect(screen.queryByText(/Pickup in Sherman/)).toBeNull()
   expect(screen.queryByText(/Motor has not been tested/)).toBeNull()
   click('Local AI')
   click('Offer')
@@ -171,6 +172,7 @@ it('keeps examples separate and never substitutes public copy when Agent knowled
   await screen.findByText(/No Agent knowledge/)
   expect(screen.getByText(/Shipping only/)).toBeTruthy()
   expect(screen.queryByText('Pickup')).toBeNull()
+  expect(screen.queryByText(/Tom Bean|Weekdays/)).toBeNull()
   api.mockResolvedValueOnce(response())
   click('Examples')
   await screen.findByText(/Motor has not been tested/)
@@ -191,7 +193,9 @@ it('opens a linked approval directly and keeps transcripts and Agent knowledge s
   expect(command()).toEqual({ action: 'read', sku: second.sku, revision: 6 })
   expect(screen.getByRole('button', { name: 'Local AI' }).getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByText(/same Qwen assistant as Edge/).textContent).toContain('keeps your minimum private')
-  expect(screen.getByText(/Pickup area unspecified or shipping/)).toBeTruthy()
+  expect(screen.getByText(/Pickup in Tom Bean or shipping/)).toBeTruthy()
+  expect(screen.getByText(/Weekdays.*8 AM to 3 PM.*5 PM to 10 PM/)).toBeTruthy()
+  expect(screen.getByText(/Weekends.*8 AM to 10 PM/)).toBeTruthy()
   expect(screen.getByRole('log').textContent).toContain(question)
   click('Offer')
   expect(field('Message as Maya Chen').value).toBe('Would you take $1200?')
@@ -318,7 +322,7 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
 
 it('shows a pickup question as an editable draft with an unconfirmed time and no offer', async () => {
   const incoming = { ...message, body: 'Great! I can pick it up today at 3. Where you located?' }
-  const reply = 'I’m in Sherman. Did you mean 3 PM today? Let me check my schedule.'
+  const reply = 'I’m in Tom Bean. Did you mean 3 PM today? Let me check my schedule.'
   const pickup: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'pickup',
     fulfillment: 'pickup', reply, uncertainties: ['Pickup time unconfirmed. Clarify AM or PM.'] } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [pickup] }))

@@ -86,7 +86,7 @@ export async function processReply(pool: Pool, conversation: ConversationModel) 
     ARRAY(SELECT jsonb_build_object('sender', 'buyer', 'body', earlier.body)
       FROM (SELECT prior.body, prior.sent_at ${priorMessages} LIMIT 4) earlier
       ORDER BY earlier.sent_at) AS history,
-    i.workflow #>> '{approval,facebook,area}' AS area,i.asking_cents AS ask,i.minimum_cents AS minimum,
+    i.asking_cents AS ask,i.minimum_cents AS minimum,
     (SELECT count(DISTINCT old.message_id)::integer FROM reply_requests old
       JOIN messages prior ON prior.id=old.message_id JOIN conversations other ON other.id=prior.conversation_id
       WHERE other.item_sku=i.sku AND other.buyer=c.buyer AND other.channel='Facebook'

@@ -30,11 +30,11 @@ export function recordCounter(state: Session, source: string) {
 }
 
 function contextFor(state: Session, message: SimMessage, listing: SimulatorListing) {
-  const { knowledge, area, price, minimum, fulfillment } = listing
+  const { knowledge, price, minimum, fulfillment } = listing
   // The simulated seller bubbles are visible to the tester. Edge cannot verify sent seller history.
   const history = state.messages.filter(m => m.buyer === message.buyer && m.sender === 'buyer' && m.id !== message.id)
     .slice(-4).map(({ sender, body }) => ({ sender, body }))
-  return { source: message.id, message: message.body, history, knowledge, area, fulfillment,
+  return { source: message.id, message: message.body, history, knowledge, fulfillment,
     ask: price, minimum, counters: counterCount(state, message) }
 }
 

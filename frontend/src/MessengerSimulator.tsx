@@ -8,6 +8,7 @@ import {
   type SimMessage, type Simulation, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
 import { offerEvidence } from '../../shared/offer'
+import { pickup, weekdayHours, weekendHours } from '../../shared/pickup'
 import { money } from './listings'
 import { photoPath } from '../../shared/listing'
 import { failureSummary, useSimulator, useSimulatorCatalog } from './useSimulator'
@@ -187,8 +188,13 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
     <div className="sim-facts">
       <h3>{item.revision ? 'Agent knowledge' : 'Example facts'}</h3>
       <p className="sim-knowledge">{facts.knowledge || 'No Agent knowledge was approved for this listing.'}</p>
-      <p>{facts.fulfillment === 'shipping' ? 'Shipping only' : facts.area ? 'Pickup in ' + facts.area : 'Pickup area unspecified'}
+      <p>{facts.fulfillment === 'shipping' ? 'Shipping only' : 'Pickup in ' + pickup.area}
         {facts.fulfillment === 'both' && ' or shipping'} · {money(item.price)}</p>
+      {facts.fulfillment !== 'shipping' && <>
+        <p>Weekdays · {weekdayHours}</p>
+        <p>Weekends · {weekendHours}</p>
+        <p>Central time. Confirm each pickup before agreeing.</p>
+      </>}
     </div>
   </aside>
 }

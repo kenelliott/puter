@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { offerEvidence } from '../../shared/offer.ts'
 import { conversationRuntime } from '../../shared/conversation.ts'
-import { asksArea, pickupPreference } from './pickup.ts'
+import { asksArea, asksHours, pickupPreference } from './pickup.ts'
 
 export const model = conversationRuntime.model
 export const interpretation = z.strictObject({
@@ -28,7 +28,9 @@ export async function rulesOnly({ source, message }: Input): Promise<Interpretat
   if (/^(?:does it work[?.!]* ?)?is (?:the )?dough hook included[?.!]*$/.test(text)) {
     return result(text.includes('work') ? 'working_and_hook' : 'hook')
   }
-  if (pickupPreference(text)) return result(asksArea.test(text) ? 'pickup_area' : 'pickup_time')
+  if (pickupPreference(text) || (asksHours.test(text) && /\b(?:pick\s*(?:it\s+)?up|collect|come by)\b/.test(text))) {
+    return result(asksArea.test(text) ? 'pickup_area' : 'pickup_time')
+  }
   if (/^where (?:do i pick (?:it|this) up|is pickup|(?:are )?you located)[?.!]*$/.test(text)) return result('pickup_area')
   if (/^what'?s your lowest[?.!]*$/.test(text)) return result('asking_price')
   const quote = offerEvidence(message)

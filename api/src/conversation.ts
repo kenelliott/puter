@@ -1,8 +1,9 @@
 import { conversationRuntime, decision, replyLimit, type Decision } from '../../shared/conversation.ts'
-import { extraTerms } from '../../shared/offer.ts'
+import { pickup, pickupHours, pickupLocation } from '../../shared/pickup.ts'
+import { extraTerms, offerEvidence } from '../../shared/offer.ts'
 import type { SimulatorDiagnostics } from '../../shared/simulator.ts'
-import { buyerContext, evaluate, review, unavailable, withoutMeasurements, type Context, type SalesPlan } from './sales.ts'
-import { asksArea, checkTimeReference, pickupPreference, privateLocation } from './pickup.ts'
+import { buyerContext, evaluate, pickupIntroduction, review, unavailable, withoutMeasurements, type Context, type SalesPlan } from './sales.ts'
+import { checkTimeReference, privateLocation, type PickupPlan } from './pickup.ts'
 import type { ConversationModel, Wording } from './simulator-chat.ts'
 import { ChatError, type ChatObserver, type PreviewReason } from './simulator-diagnostics.ts'
 
@@ -41,17 +42,22 @@ const otherTerms = /\b(?:paid|pay\w*|cash|refund|deposit|receipt|ship\w*|deliver
 const acceptance = /\b(?:yes|yep|sure|sounds (?:good|great|fine)|works for me|that works|i(?:'ll| will| can) take|we can do|you can have)\b/i
 const scheduling = /\b(?:(?:i|we)(?:'ll| can| will) (?:meet|be there|do that)|meet (?:me|you)|you can (?:come|pick|stop)|works (?:great|perfectly)|is (?:fine|perfect)|good to go)\b/i
 
-function pickupReview(text: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
-  const area = ctx.area?.normalize('NFKC').replaceAll('’', "'").trim().toLowerCase()
+function pickupReview(text: string, plan: PickupPlan): PreviewReason | undefined {
+  const area = pickup.area.toLowerCase()
   const normalized = text.toLowerCase()
-  const needsClarification = proposal.uncertainties.length > 0
-  if (area && (!needsClarification || asksArea.test(ctx.message)) && !normalized.includes(area)) return 'missing_detail'
+  if (plan.nextStep === 'location' && !normalized.includes(area)) return 'missing_detail'
   // Mask the approved place before checking for another meeting point.
-  const rest = area ? normalized.replaceAll(area, '[area]').replaceAll('the [area]', '[area]') : normalized
+  const rest = normalized.replaceAll(area, '[area]').replaceAll('the [area]', '[area]')
   const newLocation = /\b(?:near|beside|behind|opposite|corner of|across from|(?:based|located|pickup is|i'm|i am) (?:at|in))\s+[a-z]/i
   if (newLocation.test(rest) ||
       /\b(?:works for me|that works|sounds good|(?:i|we)(?:'m|'re| am| are|'ll be| will be) available)\b/i.test(text)) return 'unsafe_wording'
-  if (needsClarification && !/[?]|\b(?:check|verify|let you know|make sure)\b/i.test(text)) return 'missing_detail'
+  if (plan.nextStep === 'location') return
+  if (plan.nextStep === 'check') {
+    if (!/\b(?:check|verify|let you know|make sure)\b/i.test(text)) return 'missing_detail'
+    return
+  }
+  if (!text.includes('?')) return 'missing_detail'
+  if (plan.nextStep === 'clarify' && !/\b(?:am|pm)\b/i.test(text)) return 'missing_detail'
 }
 
 // Check accessory names against affirmative inclusion statements. This works for
@@ -81,13 +87,12 @@ function productReview(text: string, ctx: Context, proposal: Decision): PreviewR
 
 // Validate terms, not the phrasing of a seller's draft. A buyer's time is only
 // evidence for clarification, never permission to reserve an item or a slot.
-function wordingReviewReason(reply: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
+function wordingReviewReason(reply: string, ctx: Context, proposal: Decision, plan?: PickupPlan): PreviewReason | undefined {
   const text = reply.normalize('NFKC').trim().replace(/(\d),(?=\d{3}\b)/g, '$1').replaceAll('’', "'").replace(/\s+/g, ' ')
   let checked = text
-  // A trailing smile is tone. Keep currency, handshake and other symbols subject
-  // to the normal checks, and require an explicit stock answer in the text.
-  if (proposal.intent === 'availability') checked = text.replace(/[☺🙂😊😀😃😄😁]\uFE0F?$/u, '')
-  if (proposal.intent === 'pickup') checked = checkTimeReference(text, ctx.message) ?? text
+  // A trailing smile is tone. Currency, handshake and other symbols remain subject to the usual checks.
+  if (proposal.intent === 'availability' || plan) checked = text.replace(/[☺🙂😊😀😃😄😁]\uFE0F?$/u, '')
+  if (plan && plan.nextStep !== 'reschedule') checked = checkTimeReference(checked, ctx.message) ?? checked
   if (proposal.intent === 'product') checked = withoutMeasurements(text, ctx.knowledge)
   const priceIssue = priceReviewReason(checked, ctx, proposal)
   if (priceIssue) return priceIssue
@@ -96,7 +101,7 @@ function wordingReviewReason(reply: string, ctx: Context, proposal: Decision): P
       commitment.test(prose) || otherTerms.test(prose) || scheduling.test(prose) ||
       /\b(?:today|tomorrow|tonight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(prose) ||
       (proposal.intent === 'offer' && acceptance.test(prose))) return 'unsafe_wording'
-  if (proposal.intent === 'pickup') return pickupReview(text, ctx, proposal)
+  if (plan) return pickupReview(text, plan)
   if (proposal.intent === 'product') return productReview(prose, ctx, proposal)
   if (/\b(?:includes?|included|comes with|tested|warranty|guaranteed|condition|brand new|located|pickup is (?:at|in)|pick it up (?:at|in)|meet)\b/i.test(prose)) return 'unsafe_wording'
   if (proposal.intent === 'availability') {
@@ -107,6 +112,16 @@ function wordingReviewReason(reply: string, ctx: Context, proposal: Decision): P
   if (proposal.itemCents !== null && !(/\b(?:pick(?:\s+it)?\s*up|collect)\b/i.test(text) && text.includes('?'))) {
     return 'missing_detail'
   }
+}
+
+// Keep the approved clock ranges outside the model's free text. Introducing
+// those numbers never creates an exception to price or commitment validation.
+function composeReply(reply: string, plan: SalesPlan) {
+  if (plan.proposal.itemCents !== null && plan.outcome === 'draft') return reply + ' ' + pickupIntroduction
+  if (!plan.pickup) return reply
+  const { location, notice } = plan.pickup
+  const needsTown = location && !reply.toLowerCase().includes(pickup.area.toLowerCase())
+  return [needsTown && pickupLocation, notice, reply].filter(Boolean).join(' ')
 }
 
 type Result = {
@@ -149,9 +164,14 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
     const { message, history, knowledge } = buyerContext(ctx)
     if (proposal.intent === 'availability') {
       input = { intent: 'availability', message, history, facts: { itemAvailable: true } }
-    } else if (proposal.intent === 'pickup') {
-      input = { intent: 'pickup', message, history, uncertainties: proposal.uncertainties,
-        facts: { pickupArea: ctx.area || undefined }, preference: pickupPreference(message) }
+    } else if (plan.pickup) {
+      const { nextStep, preference } = plan.pickup
+      const facts = { pickupArea: pickup.area, hours: pickupHours }
+      // The interpreter already saw the thread. Keep earlier offers out of
+      // scheduling questions, and never invite Qwen to repeat a rejected time.
+      input = nextStep === 'reschedule'
+        ? { intent: 'pickup', nextStep, facts }
+        : { intent: 'pickup', message, history: history.filter(turn => !offerEvidence(turn.body)), nextStep, facts, preference }
     } else {
       input = { intent: 'product', message, history, uncertainties: proposal.uncertainties,
         facts: { itemAvailable: true, knowledge, fulfillment: ctx.fulfillment ?? 'pickup' } }
@@ -162,7 +182,7 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
     if (!reply.trim()) throw new ChatError('empty_reply')
     if (reply.length > replyLimit) throw new ChatError('oversized_reply')
     if (reply.includes('\0')) throw new ChatError('invalid_reply')
-    const reason = wordingReviewReason(reply, ctx, proposal)
+    const reason = wordingReviewReason(reply, ctx, proposal, plan.pickup)
     if (reason) {
       const wording = reason === 'unsafe_wording' || reason === 'missing_detail'
       let explanation = 'Check the price or private terms.'
@@ -176,7 +196,9 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
       return { outcome: 'review', proposal: review(source, explanation + ' Retry or write a reply.'),
         code: wording ? 'wording_review' : 'price_review', reason, replyChars: reply.length }
     }
-    return { outcome, proposal: decision.parse({ ...proposal, reply }), code: 'ok', replyChars: reply.length }
+    const draft = composeReply(reply, plan)
+    if (draft.length > replyLimit) throw new ChatError('oversized_reply')
+    return { outcome, proposal: decision.parse({ ...proposal, reply: draft }), code: 'ok', replyChars: reply.length }
   } catch (error) {
     const failed = unavailable(source, error)
     return { outcome: failed.outcome, proposal: failed.proposal,

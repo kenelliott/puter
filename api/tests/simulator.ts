@@ -295,7 +295,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     const result = await read()
     expect(result.messages).toEqual(last.messages)
     expect(result.drafts.find(d => d.source === id(33))?.proposal).toEqual({
-      intent: 'offer', action: 'draft', source: id(33), reply: text, itemCents: 30000,
+      intent: 'offer', action: 'draft', source: id(33), reply: text + ' Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.', itemCents: 30000,
       currency: 'USD', slot: null, fulfillment: null, uncertainties: ['Pickup time missing'],
     })
     const rules = await action(result, { action: 'retry', source: id(33), engine: 'rules' })
@@ -317,7 +317,8 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect(await processSimulation(pool, withReply(chat))).toBe(true)
     const ready = await read()
     expect(ready.messages).toEqual(state.messages)
-    expect(ready.drafts[0].proposal).toEqual({ source: id(40), intent: 'offer', reply: preview, action: 'draft',
+    expect(ready.drafts[0].proposal).toEqual({ source: id(40), intent: 'offer',
+      reply: preview + ' Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.', action: 'draft',
       itemCents: 31000, currency: 'USD', slot: null, fulfillment: null, uncertainties: ['Pickup time missing'] })
     expect(ready.available).toBe(true)
     expect(chat).toHaveBeenCalledOnce()
