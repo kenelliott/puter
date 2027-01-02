@@ -73,12 +73,8 @@ export async function observeUpload(observer: ChatObserver | undefined, send: ()
 
 const elapsed = (start: number) => Math.max(0, Date.now() - start)
 const count = z.int().nonnegative().optional().catch(undefined)
-const timing = count.transform(value => value === undefined ? undefined : Math.round(value / 1_000_000))
-// Ollama reports nanoseconds. Missing or malformed optional metrics must not spoil a valid reply.
-const usage = z.object({
-  load_duration: timing, prompt_eval_duration: timing, eval_duration: timing,
-  prompt_eval_count: count, eval_count: count,
-})
+// Keep token counts only. Provider response bodies and error details may contain buyer text.
+const usage = z.object({ usage: z.object({ input_tokens: count, output_tokens: count }) })
 
 /** One observer per attempt. The adapter gets no reference to the conversation or job state. */
 export function observeChat({ job, requested }: SimDraft) {
@@ -104,11 +100,8 @@ export function observeChat({ job, requested }: SimDraft) {
     usage(value: unknown) {
       const metrics = usage.safeParse(value)
       if (!metrics.success) return
-      stats.loadMs = metrics.data.load_duration
-      stats.promptMs = metrics.data.prompt_eval_duration
-      stats.generationMs = metrics.data.eval_duration
-      stats.promptTokens = metrics.data.prompt_eval_count
-      stats.generatedTokens = metrics.data.eval_count
+      stats.promptTokens = metrics.data.usage.input_tokens
+      stats.generatedTokens = metrics.data.usage.output_tokens
     },
     finish(code: Outcome, details: ResultDetails = {}): SimulatorDiagnostics {
       const { replyChars, networkCode, ...logOnly } = details

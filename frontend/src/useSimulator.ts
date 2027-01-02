@@ -12,28 +12,29 @@ type WithoutVersion<T> = T extends Change ? Omit<T, 'sku' | 'version' | 'revisio
 export function failureSummary(report?: SimulatorDiagnostics) {
   if (!report) return
   switch (report.code) {
-    case 'headers_timeout': return 'The Ollama request timed out before response headers arrived.'
-    case 'body_timeout': return 'Ollama started responding but timed out before the reply finished.'
+    case 'provider_disabled': return 'OpenAI is disabled. Choose Rules only or write a reply.'
+    case 'headers_timeout': return 'The OpenAI request timed out before response headers arrived.'
+    case 'body_timeout': return 'OpenAI started responding but timed out before the reply finished.'
     case 'queue_timeout': return `The assistant did not pick up this request within ${simulatorRuntime.jobTimeoutMs / 1000} seconds.`
     case 'worker_timeout': return `The assistant picked up this request but missed the ${simulatorRuntime.jobTimeoutMs / 1000}-second deadline.`
-    case 'network_error': return 'Could not reach Ollama from the assistant container' +
+    case 'network_error': return 'Could not reach OpenAI from the worker' +
       (report.networkCode ? ' (' + report.networkCode + ').' : '.')
     case 'http_error':
-      if (!report.status) return 'Ollama returned no HTTP status.'
-      return 'Ollama returned HTTP ' + report.status +
+      if (!report.status) return 'OpenAI returned no HTTP status.'
+      return 'OpenAI returned HTTP ' + report.status +
         (report.status === 404 ? '. Check the endpoint and model name.' : '. Check AI diagnostics.')
-    case 'body_error': return 'The connection failed while reading the Ollama reply.'
-    case 'invalid_json': return 'The Ollama endpoint returned invalid JSON.'
-    case 'invalid_response': return 'Puter could not verify the Ollama chat format. Retry or write a reply.'
-    case 'invalid_model_json': return 'Ollama responded, but Qwen returned invalid JSON. Retry or write a reply.'
-    case 'invalid_interpretation': return 'Qwen’s interpretation was missing required fields or included unexpected data.'
-    case 'source_mismatch': return 'Qwen’s interpretation referred to a different buyer message. Retry the latest message.'
-    case 'invalid_wording': return 'Qwen did not return a single reply field. Retry or write a reply.'
-    case 'reasoning_tags': return 'Puter withheld a Qwen response containing reasoning tags. Retry or write a reply.'
-    case 'incomplete': return 'Ollama marked the reply as incomplete.'
-    case 'empty_reply': return 'Ollama returned an empty reply.'
+    case 'body_error': return 'The connection failed while reading the OpenAI reply.'
+    case 'invalid_json': return 'The OpenAI endpoint returned invalid JSON.'
+    case 'invalid_response': return 'Puter could not verify the OpenAI response format. Retry or write a reply.'
+    case 'invalid_model_json': return 'OpenAI returned invalid JSON. Retry or write a reply.'
+    case 'invalid_interpretation': return 'OpenAI’s interpretation was missing required fields or included unexpected data.'
+    case 'source_mismatch': return 'OpenAI’s interpretation referred to a different buyer message. Retry the latest message.'
+    case 'invalid_wording': return 'OpenAI did not return a single reply field. Retry or write a reply.'
+    case 'reasoning_tags': return 'Puter withheld an OpenAI response containing reasoning tags. Retry or write a reply.'
+    case 'incomplete': return 'OpenAI marked the reply as incomplete.'
+    case 'empty_reply': return 'OpenAI returned an empty reply.'
     case 'invalid_reply': return 'The reply contains unsupported characters.'
-    case 'oversized_reply': return `The Ollama reply exceeded the ${replyLimit}-character length limit.`
+    case 'oversized_reply': return `The OpenAI reply exceeded the ${replyLimit}-character length limit.`
     case 'unexpected_error': return 'The assistant encountered an unexpected error while preparing the reply.'
   }
 }
@@ -126,9 +127,11 @@ export function useSimulator(sku: string, revision?: number) {
     }
   }, [refresh])
 
-  // Poll only while there is a delayed delivery or a local assistant job.
+  // Saved local jobs cannot resume on OpenAI. Only poll for active work.
   useEffect(() => {
-    if (!state || busy || error || !(state.pending.length || state.drafts.some(d => !d.proposal))) return
+    if (!state || busy || error) return
+    const waiting = state.drafts.some(d => !d.proposal && (d.engine === 'openai' || d.engine === 'openai_prompt'))
+    if (!state.pending.length && !waiting) return
     const timer = window.setTimeout(() => void refresh(), 1000)
     return () => window.clearTimeout(timer)
   }, [state, busy, error, refresh])

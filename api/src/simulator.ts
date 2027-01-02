@@ -71,16 +71,16 @@ export function registerSimulator(app: FastifyInstance, pool: Pool) {
   })
 }
 
-/** Only the isolated assistant worker can process Ollama requests. Stale work is discarded. */
+/** Only the credentialed worker can process new OpenAI requests. Stale work is discarded. */
 export async function processSimulation(pool: Pool, model: ConversationModel) {
   const claim = await transaction(pool, async db => {
     const { rows: [row] } = await db.query<Row>(`SELECT sku, version, state FROM messenger_simulations
-      WHERE state @> '{"drafts":[{"started":false,"proposal":null,"engine":"ollama"}]}'
-         OR state @> '{"drafts":[{"started":false,"proposal":null,"engine":"prompt"}]}'
+      WHERE state @> '{"drafts":[{"started":false,"proposal":null,"engine":"openai"}]}'
+         OR state @> '{"drafts":[{"started":false,"proposal":null,"engine":"openai_prompt"}]}'
       ORDER BY sku LIMIT 1 FOR UPDATE SKIP LOCKED`)
     if (!row) return
     const session = { ...emptySession(row.sku, row.version), ...row.state }
-    const draft = session.drafts.find(d => !d.started && !d.proposal && d.engine !== 'rules')!
+    const draft = session.drafts.find(d => !d.started && !d.proposal && (d.engine === 'openai' || d.engine === 'openai_prompt'))!
     const now = Date.now()
     if (expired(draft, now)) {
       expireDraft(draft, now)
@@ -114,7 +114,7 @@ export async function processSimulation(pool: Pool, model: ConversationModel) {
     if (expired(current, Date.now())) return 'expired' as const
     // A replacement approval removes the old job in the same transaction as the edit.
     if (!await simulatorListing(db, session.sku)) return 'unavailable' as const
-    if (draft.engine === 'ollama' && session.counters.includes(current.source)) recordCounter(latest, current.source)
+    if (draft.engine === 'openai' && session.counters.includes(current.source)) recordCounter(latest, current.source)
     current.proposal = result
     current.diagnostics = draft.diagnostics
     await save(db, latest)

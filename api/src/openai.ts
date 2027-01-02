@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { openAI } from '../../shared/openai.ts'
 import { draftAiLimitCents, type Analysis, type VisionRun } from '../../shared/listing.ts'
 import { specificationSearch, type ModelLookup } from './specifications.ts'
 import { readAnalysis, type visionRequest } from './vision.ts'
@@ -33,7 +34,7 @@ export function devAnalysisEnabled(target: unknown, value: unknown) {
 export function authenticatedTransport(token: string | undefined, send: Transport): Transport {
   if (!token || /\s/.test(token)) throw new Error('Missing OpenAI authorization')
   return (url, init) => {
-    if (!['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/responses/input_tokens'].includes(url)) {
+    if (![openAI.endpoint, openAI.endpoint + '/input_tokens'].includes(url)) {
       throw new Error('Unexpected destination')
     }
     const headers = new Headers(init.headers)
@@ -47,7 +48,7 @@ export function devProvider(target: unknown, toggle: unknown, secret: () => stri
   if (!devAnalysisEnabled(target, toggle)) return undefined
   return {
     // Leave 30 seconds of the two-minute worker claim for local processing and the result commit.
-    settings: visionSettings.parse({ model: 'gpt-4.1-mini-2025-04-14', limitCents: draftAiLimitCents, timeoutMs: 90000 }),
+    settings: visionSettings.parse({ model: openAI.model, limitCents: draftAiLimitCents, timeoutMs: 90000 }),
     send: authenticatedTransport(secret(), send),
   }
 }
@@ -79,7 +80,7 @@ const providerFailure = z.object({ error: z.object({ code: z.string().nullish(),
 
 async function post(send: Transport, path: '' | '/input_tokens', body: object, signal: AbortSignal, run: VisionRun) {
   signal.throwIfAborted()
-  const response = await send('https://api.openai.com/v1/responses' + path, {
+  const response = await send(openAI.endpoint + path, {
     method: 'POST', redirect: 'error', signal,
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
@@ -104,7 +105,7 @@ async function post(send: Transport, path: '' | '/input_tokens', body: object, s
  */
 export async function generateProposal<T>(
   provider: Provider, request: ProposalRequest | ModelLookup, spentCents: number,
-  reserve: (run: VisionRun) => Promise<boolean>, parse: (result: unknown) => T,
+  reserve: (run: VisionRun) => Promise<boolean>, parse: (result: unknown) => T, deadline?: AbortSignal,
 ): Promise<{ run: VisionRun; proposal: T | null }> {
   const settings = visionSettings.parse(provider.settings)
   const { model, limitCents, maxOutputTokens, timeoutMs } = settings
@@ -122,6 +123,7 @@ export async function generateProposal<T>(
     ? 1 + estimate(model, tokens + 8000, output) : estimate(model, tokens, output)
   const run: VisionRun = {
     ...(search && { purpose: 'specifications' as const }),
+    ...('name' in text.format && text.format.name === 'sale_relevance' && { purpose: 'scoring' as const }),
     ...('name' in text.format && text.format.name === 'product_label' && { purpose: 'label' as const }),
     model, promptVersion: createHash('sha256').update(JSON.stringify({ instructions, text })).digest('hex').slice(0, 16),
     inputTokens: 0, outputTokens: 0, costCents: 0, heldCents: 0, outcome: 'budget',
@@ -129,7 +131,8 @@ export async function generateProposal<T>(
   const failed = { run, proposal: null }
   if (search && model !== 'gpt-4.1-mini-2025-04-14') return failed
   if (spentCents >= limitCents) return failed
-  const signal = AbortSignal.timeout(timeoutMs)
+  const timer = AbortSignal.timeout(timeoutMs)
+  const signal = deadline ? AbortSignal.any([deadline, timer]) : timer
   try {
     const count = inputCount.parse(await post(provider.send, '/input_tokens', payload, signal, run))
     const ceiling = cost(count.input_tokens, maxOutputTokens)

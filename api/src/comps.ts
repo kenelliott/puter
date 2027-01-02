@@ -142,8 +142,8 @@ async function collect(product: Product, today: string, marketSearch: Search,
       research = distinctSales(research)
       if (score) {
         await score(research)
-        // If the local model timed out or exhausted its budget, keep only unambiguous rule matches.
-        research = research.filter(row => row.rating?.method === 'Qwen3' || saleSubject(product.category, row.source))
+        // If the scorer timed out or exhausted its budget, keep only unambiguous rule matches.
+        research = research.filter(row => row.rating?.method === 'OpenAI' || saleSubject(product.category, row.source))
       }
       marketSearch.status = 'complete'
       if (saleBreakdown(research).used.length >= minimumLiveSales) {

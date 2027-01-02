@@ -1,18 +1,15 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { connect, target } from './database.ts'
-import { localConversation } from './simulator-chat.ts'
+import type { Pool } from 'pg'
+import type { Provider } from './openai.ts'
+import { openAIConversation } from './simulator-chat.ts'
 import { processSimulation } from './simulator.ts'
 import { processReply } from './reply-requests.ts'
 
-if (import.meta.main) {
-  const mode = target.parse(process.env.PUTER_TARGET)
-  const conversation = localConversation(mode, fetch)
-  const pool = await connect(mode)
-  const shutdown = new AbortController()
-  process.once('SIGTERM', () => shutdown.abort())
-  process.once('SIGINT', () => shutdown.abort())
-  while (!shutdown.signal.aborted) {
+/** Run beside the listing queues in the development worker. Only its
+ * authenticated transport can call OpenAI. Disabled requests finish in review. */
+export async function serveReplies(pool: Pool, provider: Provider | undefined, signal: AbortSignal) {
+  const conversation = openAIConversation('dev', provider?.send)
+  while (!signal.aborted) {
     if (!await processReply(pool, conversation) && !await processSimulation(pool, conversation)) await sleep(1000)
   }
-  await pool.end()
 }

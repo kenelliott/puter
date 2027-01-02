@@ -168,7 +168,7 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
       const { nextStep, preference } = plan.pickup
       const facts = { pickupArea: pickup.area, hours: pickupHours }
       // The interpreter already saw the thread. Keep earlier offers out of
-      // scheduling questions, and never invite Qwen to repeat a rejected time.
+      // scheduling questions, and never invite OpenAI to repeat a rejected time.
       input = nextStep === 'reschedule'
         ? { intent: 'pickup', nextStep, facts }
         : { intent: 'pickup', message, history: history.filter(turn => !offerEvidence(turn.body)), nextStep, facts, preference }
@@ -189,10 +189,10 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
       if (wording) explanation = 'Check the suggested terms.'
       if (wording && proposal.intent === 'availability') {
         explanation = reason === 'missing_detail'
-          ? 'Qwen didn’t clearly answer the stock question.'
-          : 'Qwen’s stock answer included an unsupported claim or commitment.'
+          ? 'OpenAI didn’t clearly answer the stock question.'
+          : 'OpenAI’s stock answer included an unsupported claim or commitment.'
       }
-      if (reason === 'unapproved_price') explanation = 'Qwen quoted a price the sales rules didn’t allow.'
+      if (reason === 'unapproved_price') explanation = 'OpenAI quoted a price the sales rules didn’t allow.'
       return { outcome: 'review', proposal: review(source, explanation + ' Retry or write a reply.'),
         code: wording ? 'wording_review' : 'price_review', reason, replyChars: reply.length }
     }

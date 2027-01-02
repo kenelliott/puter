@@ -1,14 +1,14 @@
-# Local AI operating rules
+# Sales assistant operating rules
 
 [Selling plan](marketplace-plan.md) · Proposed behavior for design and testing
 
-**Authority** — The seller approves what is offered. The [local sales assistant](../agents/sales-assistant.md) and [ChatGPT listing drafter](../agents/listing-drafter.md) only return proposals. Neither model receives tools, secrets, environment files, production connections or write access. The actions below belong to the application after independent validation of evidence, permissions and seller rules. A model response alone never initiates a write or delivery. Changing models must never change these permissions. Coding agents follow [AGENTS.md](../AGENTS.md) and have no production access.
+**Authority** — The seller approves what is offered. The [sales assistant](../agents/sales-assistant.md) and [ChatGPT listing drafter](../agents/listing-drafter.md) only return proposals. Neither model receives tools, secrets, environment files, production connections or write access. The actions below belong to the application after independent validation of evidence, permissions and seller rules. A model response alone never initiates a write or delivery. Changing models must never change these permissions. Coding agents follow [AGENTS.md](../AGENTS.md) and have no production access.
 
 ## Configurable controls
 
 | Control | Starting behavior |
 | --- | --- |
-| Model | Configure a base URL, model ID, optional server-side credential, request timeout and output format. Test [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md), [LM Studio](https://lmstudio.ai/docs/developer/openai-compat/structured-output) or [Ollama](https://docs.ollama.com/api/openai-chat-completions) through an adapter. Start at low temperature where supported. |
+| Model | The development worker uses GPT-4.1 mini through the OpenAI Responses API. The API key stays in the worker. Require strict structured responses and a bounded deadline. |
 | Autonomy | Default to suggestions. Allow separate switches for publishing approved revisions, sending routine replies, countering, reserving locally and responding to formal offers. Enable each only with permission, verified channel support and passing tests. Keep personal Facebook actions manual. |
 | Price | Seller sets the asking price and private minimum item price. Compare in integer cents and the listing currency. Ignore tax, separately charged shipping and fees for eligibility. Changing the floor requires the seller. |
 | Negotiation | Proposed default of two counters per buyer per item across threads, then request review. Use a seller-approved sequence or the example below. Never make a concession just because time passed. |
@@ -17,7 +17,7 @@
 
 ## What the model receives and returns
 
-The Edge sidebar and the [Messenger simulator](../README.md#messenger-simulator) in Local AI mode with **Puter checks** on use the [same conversation engine](../api/src/conversation.ts). Each keeps its own transcript. Both require seller review. Neither can send a message, make a reservation or change inventory.
+The Edge sidebar and the [Messenger simulator](../README.md#messenger-simulator) in OpenAI mode with **Puter checks** on use the [same conversation engine](../api/src/conversation.ts). Each keeps its own transcript. Both require seller review. Neither can send a message, make a reservation or change inventory.
 
 1. Give the model only the approved Agent knowledge snapshot for product facts. Provide allowed transaction options and the minimum necessary permitted thread context separately. Request seller confirmation of missing or conflicting facts. Keep the floor, credentials, private notes, exact home address, unrelated messages and other threads out of its prompt.
 2. Provide the current message and up to four earlier buyer messages in the same thread and approval. A copied draft gives no evidence of a sent seller message. Request a structured interpretation tied to the current source. Verify the quoted amount and construct the proposal in application code. Only then ask the model to phrase a permitted draft. Validate that reply before showing it. Preserve the original wording behind each extracted term for review. Missing values stay unknown.

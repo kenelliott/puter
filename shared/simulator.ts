@@ -32,9 +32,11 @@ export const buyer = z.enum(['maya', 'leo', 'nina'])
 export function testMinimum(askingCents: number) {
   return Math.round(askingCents * 4 / 5)
 }
-const engine = z.enum(['rules', 'ollama', 'prompt'])
+const engine = z.enum(['rules', 'openai', 'openai_prompt'])
+// Keep saved local drafts readable, but never accept a legacy engine on a new request.
+const savedEngine = engine.or(z.enum(['ollama', 'prompt']))
 const uuid = z.uuid()
-// Keep older previews and long seller edits readable. New Qwen replies are bounded separately.
+// Keep older previews and long seller edits readable. New model replies are bounded separately.
 export const simulatorReplyLimit = 65_536
 export const simulatorReply = z.string().max(simulatorReplyLimit).regex(/\S/).refine(value => !value.includes('\0'))
 const selection = { sku: product, revision: revision.optional() }
@@ -59,7 +61,7 @@ export const networkCode = z.enum([
 export const simulatorDiagnostics = z.strictObject({
   stage: z.enum(['interpretation', 'wording', 'prompt']).optional(),
   code: z.enum([
-    'ok', 'headers_timeout', 'body_timeout', 'network_error', 'http_error', 'body_error',
+    'ok', 'provider_disabled', 'headers_timeout', 'body_timeout', 'network_error', 'http_error', 'body_error',
     'invalid_json', 'invalid_response', 'incomplete', 'empty_reply', 'invalid_reply', 'oversized_reply',
     'invalid_model_json', 'invalid_interpretation', 'source_mismatch', 'invalid_wording', 'reasoning_tags',
     'price_review', 'counter_limit', 'policy_review', 'wording_review', 'queue_timeout', 'worker_timeout', 'unexpected_error',
@@ -76,11 +78,11 @@ const message = z.discriminatedUnion('sender', [
   z.strictObject({ ...inbound, at: time, sender: z.literal('buyer') }),
   z.strictObject({ buyer, id: uuid, at: time, sender: z.literal('seller'), source: uuid, body: simulatorReply }),
 ])
-const pending = z.strictObject({ ...inbound, due: time, engine })
+const pending = z.strictObject({ ...inbound, due: time, engine: savedEngine })
 // Existing decisions remain readable after an upgrade. Free-form responses have no executable terms.
 const conversation = z.strictObject({ intent: z.literal('conversation'), source: uuid, reply: simulatorReply })
 const draft = z.strictObject({
-  source: uuid, engine, job: uuid, requested: time, started: z.boolean(),
+  source: uuid, engine: savedEngine, job: uuid, requested: time, started: z.boolean(),
   diagnostics: simulatorDiagnostics.optional(),
   proposal: z.union([decision, conversation]).nullable(),
 })

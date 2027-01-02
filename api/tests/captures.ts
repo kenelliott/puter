@@ -1,3 +1,4 @@
+import { responseText } from './openai-fixture.ts'
 import sharp from 'sharp'
 import { readFileSync } from 'node:fs'
 import type { FastifyInstance } from 'fastify'
@@ -928,19 +929,24 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       last_sold: '2026-12-21T01:00:00Z', price, condition: 'used', ai: { kind: 'item', junk: false },
     }))
     const comps = vi.fn(async () => Response.json({ ok: true, source: 'ebay', site: 'US', items }))
-    const judge = vi.fn(async () => 'strong' as const)
-    const adapters = { research, vision: { settings, send }, comps, judge, today: '2026-12-31' }
+    const rating = () => Response.json(responseText('{"sale_0":"strong"}'))
+    send.mockResolvedValueOnce(counted()).mockResolvedValueOnce(rating())
+    const adapters = { research, vision: { settings: { ...settings, limitCents: 25 }, send }, comps,
+      scoreSales: true, today: '2026-12-31' }
     for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
     expect(comps).toHaveBeenCalledExactlyOnceWith('KitchenAid Stand mixer')
-    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledTimes(4)
     const item = await get(18)
     expect(item.workflow).toMatchObject({
       compsPricing: true, approval: null, review: { askingCents: 12000, minimumCents: null },
       marketSearch: { provider: 'compsapi', searches: 1, returned: 6, status: 'complete', cached: false },
     })
     expect(item.workflow.research).toHaveLength(6)
-    expect(judge).toHaveBeenCalledTimes(1)
-    expect(item.workflow.research[0]).toMatchObject({ match: 'Similar', rating: { score: 70, method: 'Qwen3' } })
+    expect(item.workflow.visionRuns).toHaveLength(2)
+    expect(item.workflow.visionRuns?.[1]).toMatchObject({ purpose: 'scoring', outcome: 'completed', costCents: 1 })
+    expect(item.workflow.costCents).toBe(2)
+    expect(JSON.parse(String(send.mock.calls[3][1].body)).text.format.name).toBe('sale_relevance')
+    expect(item.workflow.research[0]).toMatchObject({ match: 'Similar', rating: { score: 70, method: 'OpenAI' } })
     expect(pricing(item.workflow.research)?.median).toBe(12249)
     expect(item.askingCents).toBe(12000)
     expect(item.workflow).not.toHaveProperty('webPricing')
@@ -953,10 +959,11 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
     expect((await configured.inject({ ...repeat, payload: { ...repeat.payload, compsPricing: true } })).statusCode).toBe(201)
     expect((await configured.inject(put(19, lamp))).statusCode).toBe(204)
     send.mockResolvedValueOnce(counted()).mockResolvedValueOnce(analyzed())
+      .mockResolvedValueOnce(counted()).mockResolvedValueOnce(rating())
     for (let stage = 0; stage < 3; stage++) expect(await processNext(pool, adapters)).toBe(true)
     expect(comps).toHaveBeenCalledTimes(1)
-    expect(send).toHaveBeenCalledTimes(4)
-    expect(judge).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenCalledTimes(8)
+    expect(JSON.parse(String(send.mock.calls[7][1].body)).text.format.name).toBe('sale_relevance')
     expect(await get(19)).toMatchObject({ workflow: {
       review: { askingCents: 12000, minimumCents: null },
       marketSearch: { cached: true, searches: 0, fetchedAt: item.workflow.marketSearch.fetchedAt },
@@ -1095,7 +1102,7 @@ export function captureTests(app: FastifyInstance, pool: Pool) {
       price: 150, last_sold: today + 'T00:00:00Z',
     })) })
     const lookup = vi.fn<SoldLookup>().mockResolvedValueOnce(page([])).mockResolvedValueOnce(page(['SM150A1','SM150B2','SM150C3']))
-    const score = () => saleScorer(async () => 'comparable', product, undefined)
+    const score = () => saleScorer(async (_, titles) => titles.map(() => 'comparable' as const), product, undefined)
     const initial = await compsSales(lookup, product, today, pool, score())
     expect(initial.research).toHaveLength(3)
     await compsSales(async () => page(['SM150A1','SM150D4','Other5']), { ...product, model: '' }, today, pool)

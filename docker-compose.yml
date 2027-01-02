@@ -53,22 +53,6 @@ services:
     networks: [database]
     restart: on-failure
 
-  # Only local suggestion jobs. No provider secrets or marketplace adapters.
-  assistant:
-    build:
-      context: .
-      target: api-dev
-    init: true
-    volumes: *backend-source
-    environment:
-      PUTER_TARGET: dev
-    command: ["node", "dev-watch.ts", "assistant"]
-    depends_on:
-      api:
-        condition: service_healthy
-    networks: [database, assistant]
-    restart: on-failure
-
   vite:
     build:
       context: .
@@ -107,7 +91,6 @@ volumes:
   inventory:
 
 networks:
-  assistant: {}
   gateway: {}
   ui:
     internal: true

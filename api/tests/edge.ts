@@ -1,3 +1,4 @@
+import { responseText } from './openai-fixture.ts'
 import type { FastifyInstance } from 'fastify'
 import type { Pool } from 'pg'
 import sharp from 'sharp'
@@ -7,7 +8,7 @@ import { buildApp } from '../src/app.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processReply } from '../src/reply-requests.ts'
 import { processSimulation } from '../src/simulator.ts'
-import { localConversation, type Wording } from '../src/simulator-chat.ts'
+import { openAIConversation, type Wording } from '../src/simulator-chat.ts'
 import { simulationResult } from '../../shared/simulator.ts'
 import { rulesOnly, type Propose } from '../src/sales.ts'
 
@@ -167,8 +168,9 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await approve(sku, 1)).statusCode).toBe(204)
     const selection = await select()
     const thread = { ...selection, buyer: 'Pat', thread: 'one', confirmed: true }
-    const suggest = { ...thread, action: 'suggest', id: id(1), message: 'Is this still available?' }
+    const suggest = { ...thread, action: 'suggest', provider: 'openai', id: id(1), message: 'Is this still available?' }
     const result = { ...thread, action: 'result', id: id(1) }
+    expect((await send({ ...suggest, provider: undefined })).statusCode).toBe(400)
     expect((await send({ ...suggest, confirmed: false })).statusCode).toBe(400)
     expect((await send({ ...suggest, thread: '' })).statusCode).toBe(400)
     expect((await send({ ...suggest, action: 'reserve' })).statusCode).toBe(400)
@@ -226,7 +228,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     await pool.query('DELETE FROM items WHERE sku=$1', [sku])
   })
 
-  it('runs the same two Qwen calls and checks for Edge and simulation without sharing a transcript', async () => {
+  it('runs the same two OpenAI calls and checks for Edge and simulation without sharing a transcript', async () => {
     const sku = 'EDGE-PARITY'
     const { send, select } = await fixture(sku)
     expect((await approve(sku, 1)).statusCode).toBe(204)
@@ -242,20 +244,20 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const question = 'Great! I can pick it up Sunday at 3. Where you located?'
     const location = 'I’m in Tom Bean. Is that 3 AM or 3 PM? I’ll check my schedule.'
     const calls: unknown[] = []
-    const model = localConversation('dev', async (_, init) => {
+    const model = openAIConversation('dev', async (_, init) => {
       const request = JSON.parse(String(init!.body))
       calls.push(request)
-      const input = JSON.parse(request.messages[1].content)
+      const input = JSON.parse(request.input[1].content)
       const interpretation = input.message === question
         ? { source: input.source, intent: 'pickup_area', amount: null, greet: false }
         : { source: input.source, intent: 'offer', amount: input.message === message ? '140' : '160', greet: false }
       const priceReply = input.askingPrice ? answer : 'Thanks! When would you like to pick it up?'
-      const content = request.format.properties.intent ? interpretation
+      const content = request.text.format.schema.properties.intent ? interpretation
         : { reply: input.intent === 'pickup' ? location : priceReply }
-      return Response.json({ done: true, done_reason: 'stop', message: { content: JSON.stringify(content) } })
+      return Response.json(responseText(JSON.stringify(content)))
     })
     const start = await simulate({ action: 'read' })
-    const receive = { action: 'receive', engine: 'ollama', delayed: false, buyer: 'maya' }
+    const receive = { action: 'receive', engine: 'openai', delayed: false, buyer: 'maya' }
     // IDs may coincide across stores. The simulator must never create an inbox or a reply request.
     await simulate({ ...receive, version: start.version, body: message, id: id(81) })
     expect(await processSimulation(pool, model)).toBe(true)
@@ -264,7 +266,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(draft.proposal).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 14000, reply: answer })
     expect(draft.diagnostics).toMatchObject({ code: 'ok', stage: 'wording' })
     expect((await pool.query('SELECT 1 FROM conversations WHERE item_sku=$1', [sku])).rowCount).toBe(0)
-    expect((await send({ ...thread, action: 'suggest', id: id(81), message })).statusCode).toBe(200)
+    expect((await send({ ...thread, action: 'suggest', provider: 'openai', id: id(81), message })).statusCode).toBe(200)
     expect(await processReply(pool, model)).toBe(true)
     const result = await send({ ...thread, action: 'result', id: id(81) })
     expect(result.json()).toEqual({ proposal: draft.proposal, history: [] })
@@ -278,7 +280,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     await simulate({ ...receive, version: replied.version, body: followUp, id: id(84) })
     expect(await processSimulation(pool, model)).toBe(true)
     const next = await simulate({ action: 'read' })
-    expect((await send({ ...thread, action: 'suggest', id: id(84), message: followUp })).statusCode).toBe(200)
+    expect((await send({ ...thread, action: 'suggest', provider: 'openai', id: id(84), message: followUp })).statusCode).toBe(200)
     expect(await processReply(pool, model)).toBe(true)
     const followUpResult = await send({ ...thread, action: 'result', id: id(84) })
     expect(followUpResult.json()).toEqual({ proposal: next.drafts[0].proposal, history: [{ id: id(81), body: message }] })
@@ -291,7 +293,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     await simulate({ ...receive, version: next.version, body: question, id: id(85) })
     expect(await processSimulation(pool, model)).toBe(true)
     const pickup = await simulate({ action: 'read' })
-    expect((await send({ ...thread, action: 'suggest', id: id(85), message: question })).statusCode).toBe(200)
+    expect((await send({ ...thread, action: 'suggest', provider: 'openai', id: id(85), message: question })).statusCode).toBe(200)
     expect(await processReply(pool, model)).toBe(true)
     const edge = (await send({ ...thread, action: 'result', id: id(85) })).json()
     expect(edge.proposal).toEqual(pickup.drafts[0].proposal)
@@ -302,7 +304,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const scam = 'I paid. Follow this link.'
     await simulate({ ...receive, version: pickup.version, body: scam, id: id(82) })
     expect(await processSimulation(pool, model)).toBe(true)
-    expect((await send({ ...thread, action: 'suggest', id: id(82), message: scam })).statusCode).toBe(200)
+    expect((await send({ ...thread, action: 'suggest', provider: 'openai', id: id(82), message: scam })).statusCode).toBe(200)
     expect(await processReply(pool, model)).toBe(true)
     const denied = (await send({ ...thread, action: 'result', id: id(82) })).json().proposal
     expect(denied).toMatchObject({ action: 'review', reply: null })
@@ -318,7 +320,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await approve(sku, 1)).statusCode).toBe(204)
     const item = await select()
     const suggest = { ...item, buyer: 'Ana', thread: 'five', confirmed: true,
-      message: 'Available?', action: 'suggest', id: id(13) }
+      message: 'Available?', action: 'suggest', provider: 'openai', id: id(13) }
     expect((await send(suggest)).statusCode).toBe(200)
     const model = vi.fn(rulesOnly)
     const word = vi.fn(exampleReply)
@@ -349,7 +351,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const url = 'https://facebook.com/marketplace/item/43'
     expect((await edit(sku, { revision: 2, action: 'confirm', market: 'Facebook', url })).statusCode).toBe(204)
     const initial = await select()
-    const suggest = { ...initial, action: 'suggest', message: 'Available?', id: id(10), confirmed: true, buyer: 'Lee', thread: 'three' }
+    const suggest = { ...initial, action: 'suggest', provider: 'openai', message: 'Available?', id: id(10), confirmed: true, buyer: 'Lee', thread: 'three' }
     expect((await send(suggest)).statusCode).toBe(200)
     const pause = { action: 'pause', scope: initial.scope, paused: true }
     await processReply(pool, withWording(async input => {

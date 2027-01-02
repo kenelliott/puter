@@ -209,7 +209,7 @@ export function Capture({ children, done, openai, comps, facebookCategory, setFa
               <input type="checkbox" checked={checked} disabled={busy} onChange={(e) => setChecked(e.target.checked)} />
               I checked photos and notes for faces, addresses and serial numbers.
               {openai ? ' I agree to send them to OpenAI for analysis and allow a manufacturer search using only the public brand and model for Agent knowledge.' : ' These are safe to share.'}
-              {comps && ' I agree to share product search terms with CompsAPI for pricing.'}
+              {comps && ' I agree to share product search terms with CompsAPI for pricing and send sold titles and public product details to OpenAI for relevance scoring.'}
             </label>
             {busy ? <span role="status">Saving photos · {count} of {files.length}. Keep this window open.</span> :
               <>

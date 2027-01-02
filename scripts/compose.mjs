@@ -28,7 +28,7 @@ const services = developmentServices(action, {
 const visionKey = visionOverride(action, services.PUTER_IMAGE_ANALYSIS)
 const compsKey = compsOverride(action, services.PUTER_COMPS_API, Boolean(visionKey))
 if (action === 'up') {
-  const mode = compsKey ? 'OpenAI image analysis and CompsAPI pricing' : visionKey ? 'OpenAI image analysis only' : 'Local demo only'
+  const mode = compsKey ? 'OpenAI listings, scoring and replies with CompsAPI pricing' : visionKey ? 'OpenAI listings and replies' : 'Local demo only'
   console.log('Starting puter-dev with hot reload. Selected services: ' + mode)
 }
 if (visionKey) {

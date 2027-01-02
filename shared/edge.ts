@@ -35,7 +35,7 @@ export const edgeCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('post'), ...item }),
   z.strictObject({ action: z.literal('photo'), ...item, index: z.int().min(0).max(9) }),
   z.strictObject({ action: z.literal('trial'), ...item, trial }),
-  z.strictObject({ action: z.literal('suggest'), ...conversation, id: version, message: buyerMessage }),
+  z.strictObject({ action: z.literal('suggest'), provider: z.literal('openai'), ...conversation, id: version, message: buyerMessage }),
   z.strictObject({ action: z.literal('result'), ...conversation, id: version }),
   z.strictObject({ action: z.literal('takeover'), ...conversation }),
 ])

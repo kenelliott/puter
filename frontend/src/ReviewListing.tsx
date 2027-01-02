@@ -305,7 +305,7 @@ export function ReviewListing({ item, reload }: { item: Details; reload: () => v
             {last ? <details>
               <summary>Analysis usage</summary>
               {runs.map((run, i) => <small key={i}>
-                {run.purpose === 'label' && 'Label check - '}{run.purpose === 'specifications' && 'Model research - '}{run.model} · {run.outcome} · {run.inputTokens} input tokens · {run.outputTokens} output tokens · {money(run.costCents)}
+                {run.purpose === 'scoring' && 'Comparable scoring - '}{run.purpose === 'label' && 'Label check - '}{run.purpose === 'specifications' && 'Model research - '}{run.model} · {run.outcome} · {run.inputTokens} input tokens · {run.outputTokens} output tokens · {money(run.costCents)}
                 {run.failedRequest && <> · {run.failedRequest === 'count' ? 'Counting input' : 'Generating draft'}
                   {run.providerStatus ? ' (HTTP ' + run.providerStatus + ')' : ''}</>}
               </small>)}

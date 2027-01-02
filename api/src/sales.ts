@@ -185,5 +185,7 @@ export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPla
 export function unavailable(source: string, error: unknown) {
   const failure = error instanceof ChatError ? error : new ChatError('unexpected_error')
   return { outcome: 'unavailable' as const, failure,
-    proposal: review(source, 'Local AI returned no usable response. Retry or write a reply.') }
+    proposal: review(source, failure.code === 'provider_disabled'
+      ? 'OpenAI is disabled. Use rules or write a reply.'
+      : 'OpenAI returned no usable response. Retry or write a reply.') }
 }

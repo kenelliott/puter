@@ -57,7 +57,7 @@ export async function watchService(
 if (import.meta.main) {
   const service = process.argv[2]
   if (!existsSync('/.dockerenv') || process.env.PUTER_TARGET !== 'dev' ||
-      (service !== 'server' && service !== 'worker' && service !== 'assistant')) throw new Error('Use the Docker development stack')
+      (service !== 'server' && service !== 'worker')) throw new Error('Use the Docker development stack')
   const shutdown = new AbortController()
   process.once('SIGTERM', () => shutdown.abort())
   process.once('SIGINT', () => shutdown.abort())

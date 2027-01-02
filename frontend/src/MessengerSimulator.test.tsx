@@ -46,18 +46,33 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows a shareable timeout report for only the current Local AI attempt', async () => {
-  const failed = { ...draft, engine: 'ollama' as const, started: true,
+it('keeps a pending local job out of OpenAI until the seller chooses to retry', async () => {
+  const saved = { ...draft, engine: 'ollama' as const, proposal: null }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [saved] }))
+  render(<App />)
+  await screen.findByText(/Saved local attempt/)
+  click('OpenAI')
+  expect(screen.queryByText('Waiting for OpenAI…')).toBeNull()
+  expect(command().action).toBe('read')
+  const next = { ...saved, engine: 'openai' as const, job: id(7) }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
+  click('Retry')
+  await screen.findByText('Waiting for OpenAI…')
+  expect(command()).toMatchObject({ action: 'retry', source: message.id, engine: 'openai' })
+})
+
+it('shows a shareable timeout report for only the current OpenAI attempt', async () => {
+  const failed = { ...draft, engine: 'openai' as const, started: true,
     proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
-      uncertainties: ['Local AI returned no usable response. Retry or write a reply.'] },
+      uncertainties: ['OpenAI returned no usable response. Retry or write a reply.'] },
     diagnostics: { code: 'headers_timeout' as const, stage: 'wording' as const, queueMs: 322, requestMs: 40002, elapsedMs: 40324 } }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
   render(<App />)
   await screen.findByText(/timed out before response headers/i)
   fireEvent.click(screen.getByText('AI diagnostics'))
   const output = screen.getByLabelText('AI diagnostic report').textContent!
-  expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', stage: 'wording', contextTokens: 8192,
-    endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:8b', queueMs: 322, requestMs: 40002 })
+  expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', stage: 'wording', maxOutputTokens: 256,
+    endpoint: 'https://api.openai.com/v1/responses', model: 'gpt-4.1-mini-2025-04-14', queueMs: 322, requestMs: 40002 })
   expect(output).not.toMatch(/maya|dough hook|available|mixer|40000 cents|minimum/i)
   expect(output).not.toContain(message.id)
   const writeText = vi.fn(async () => {})
@@ -69,33 +84,33 @@ it('shows a shareable timeout report for only the current Local AI attempt', asy
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard')
   }
-  const next = { ...draft, engine: 'ollama' as const, job: id(7), proposal: null }
+  const next = { ...draft, engine: 'openai' as const, job: id(7), proposal: null }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
-  click('Local AI')
+  click('OpenAI')
   click('Retry')
-  await screen.findByText('Waiting for local AI…')
+  await screen.findByText('Waiting for OpenAI…')
   expect(screen.queryByText('AI diagnostics')).toBeNull()
   expect(command()).not.toHaveProperty('diagnostics')
 })
 
 it('explains a reasoning tag in a completed wording response and leaves the seller draft empty', async () => {
-  const failed = { ...draft, engine: 'ollama' as const, started: true,
+  const failed = { ...draft, engine: 'openai' as const, started: true,
     proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
-      uncertainties: ['Local AI returned no usable response. Retry or write a reply.'] },
+      uncertainties: ['OpenAI returned no usable response. Retry or write a reply.'] },
     diagnostics: { stage: 'wording' as const, code: 'reasoning_tags' as const, status: 200,
       turns: 0, generatedTokens: 61, elapsedMs: 12845 } }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
   render(<App />)
   await screen.findByText(/reasoning tags/i)
-  expect(screen.queryByText(/Ollama chat format/)).toBeNull()
-  expect(screen.queryByLabelText('Local AI response')).toBeNull()
+  expect(screen.queryByText(/OpenAI response format/)).toBeNull()
+  expect(screen.queryByLabelText('OpenAI response')).toBeNull()
   expect(field('Your reply').value).toBe('')
   expect(JSON.parse(screen.getByLabelText('AI diagnostic report').textContent!))
     .toMatchObject({ code: 'reasoning_tags', stage: 'wording', status: 200 })
 })
 
 it('reports HTTP errors and allows manual selection if copying the report fails', async () => {
-  const failed = { ...draft, engine: 'ollama' as const, started: true,
+  const failed = { ...draft, engine: 'openai' as const, started: true,
     proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
       uncertainties: ['Unable to answer'] },
     diagnostics: { code: 'http_error' as const, status: 404, headersMs: 23, requestMs: 24, elapsedMs: 50 } }
@@ -108,7 +123,7 @@ it('reports HTTP errors and allows manual selection if copying the report fails'
 })
 
 it('refuses diagnostics containing raw server details', async () => {
-  const bad = { ...draft, engine: 'ollama' as const, diagnostics: { code: 'network_error' as const, elapsedMs: 3, raw: 'untrusted detail' } }
+  const bad = { ...draft, engine: 'openai' as const, diagnostics: { code: 'network_error' as const, elapsedMs: 3, raw: 'untrusted detail' } }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [bad] }))
   render(<App />)
   await screen.findByText(/Could not verify/)
@@ -118,10 +133,10 @@ it('refuses diagnostics containing raw server details', async () => {
 it('distinguishes queue, response and validation failures while preserving original review decisions', () => {
   const examples = {
     queue_timeout: /did not pick up/, worker_timeout: /missed the 45-second deadline/,
-    body_timeout: /started responding/, body_error: /reading the Ollama reply/,
+    body_timeout: /started responding/, body_error: /reading the OpenAI reply/,
     network_error: /Could not reach/, http_error: /no HTTP status/, invalid_json: /invalid JSON/,
-    invalid_response: /chat format/, incomplete: /incomplete/, empty_reply: /empty reply/,
-    invalid_model_json: /Qwen returned invalid JSON/, invalid_wording: /single reply field/,
+    provider_disabled: /disabled/, invalid_response: /response format/, incomplete: /incomplete/, empty_reply: /empty reply/,
+    invalid_model_json: /OpenAI returned invalid JSON/, invalid_wording: /single reply field/,
     invalid_interpretation: /required fields/, source_mismatch: /different buyer message/, reasoning_tags: /reasoning tags/,
     invalid_reply: /unsupported characters/, oversized_reply: /length limit/, unexpected_error: /unexpected error/,
   }
@@ -147,14 +162,14 @@ it('shows the seller pickup town alongside the approved facts, cover and asking 
   expect(screen.getByText(/Pickup in Tom Bean/).textContent).toContain('$240.55')
   expect(screen.queryByText(/Pickup in Sherman/)).toBeNull()
   expect(screen.queryByText(/Motor has not been tested/)).toBeNull()
-  click('Local AI')
+  click('OpenAI')
   click('Offer')
   expect(field('Message as Maya Chen').value).toBe('Would you take $192.44?')
   api.mockResolvedValueOnce(new Response(null, { status: 404 }))
   click('Send as buyer')
   await screen.findByText(/approval changed/i)
   expect(command()).toEqual({ action: 'receive', sku: listing.sku, revision: 4, version: id(1),
-    body: 'Would you take $192.44?', buyer: 'maya', id: id(2), engine: 'ollama', delayed: false })
+    body: 'Would you take $192.44?', buyer: 'maya', id: id(2), engine: 'openai', delayed: false })
   expect(screen.queryByText(facts.knowledge)).toBeNull()
   api.mockResolvedValueOnce(response())
   click('Refresh listings')
@@ -191,8 +206,8 @@ it('opens a linked approval directly and keeps transcripts and Agent knowledge s
   render(<App />)
   await screen.findByText(grinder.knowledge)
   expect(command()).toEqual({ action: 'read', sku: second.sku, revision: 6 })
-  expect(screen.getByRole('button', { name: 'Local AI' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText(/same Qwen assistant as Edge/).textContent).toContain('keeps your minimum private')
+  expect(screen.getByRole('button', { name: 'OpenAI' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(/same OpenAI assistant as Edge/).textContent).toContain('keeps your minimum private')
   expect(screen.getByText(/Pickup in Tom Bean or shipping/)).toBeTruthy()
   expect(screen.getByText(/Weekdays.*8 AM to 3 PM.*5 PM to 10 PM/)).toBeTruthy()
   expect(screen.getByText(/Weekends.*8 AM to 10 PM/)).toBeTruthy()
@@ -296,7 +311,7 @@ it('turns off Puter checks for the next request and keeps the actual draft label
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [draft] }))
   render(<App />)
   await screen.findByText('Rules only · availability')
-  click('Local AI')
+  click('OpenAI')
   const control = screen.getByRole('switch', { name: 'Puter checks' })
   expect(control.getAttribute('aria-checked')).toBe('true')
   fireEvent.click(control)
@@ -304,53 +319,53 @@ it('turns off Puter checks for the next request and keeps the actual draft label
   expect(screen.getByText(/Fictional minimum/).textContent).toContain('$320')
   expect(api).toHaveBeenCalledOnce()
   const reply = 'Metallic finish 😊 <b>hello</b>'
-  const experiment: SimDraft = { ...draft, engine: 'prompt', job: id(7), started: true,
+  const experiment: SimDraft = { ...draft, engine: 'openai_prompt', job: id(7), started: true,
     proposal: { intent: 'conversation', reply, source: incoming.id },
     diagnostics: { stage: 'prompt', code: 'ok', elapsedMs: 7 } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [experiment] }))
   click('Retry')
-  const preview = await screen.findByLabelText('Unchecked Qwen response')
-  expect(command()).toMatchObject({ action: 'retry', engine: 'prompt', source: incoming.id })
+  const preview = await screen.findByLabelText('Unchecked OpenAI response')
+  expect(command()).toMatchObject({ action: 'retry', engine: 'openai_prompt', source: incoming.id })
   expect(preview.textContent).toBe(reply)
   expect(preview.querySelector('b')).toBeNull()
   expect(screen.queryByText(/earlier simulator/)).toBeNull()
   expect(screen.getByLabelText('AI diagnostic report').textContent).not.toContain('Metallic')
   fireEvent.click(control)
-  expect(screen.getByLabelText('Unchecked Qwen response')).toBeTruthy()
+  expect(screen.getByLabelText('Unchecked OpenAI response')).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(2)
-  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [{ ...draft, engine: 'ollama' }] }))
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [{ ...draft, engine: 'openai' }] }))
   click('Retry')
-  await screen.findByText('Local AI · availability')
-  expect(command()).toMatchObject({ engine: 'ollama', source: incoming.id })
+  await screen.findByText('OpenAI · availability')
+  expect(command()).toMatchObject({ engine: 'openai', source: incoming.id })
 })
 
-it('lets Qwen handle pending test inventory while protected suggestions stay disabled', async () => {
+it('lets OpenAI handle pending test inventory while protected suggestions stay disabled', async () => {
   api.mockResolvedValueOnce(response({ available: false }))
   render(<App />)
   await screen.findByText('Start a conversation')
-  click('Local AI')
+  click('OpenAI')
   fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
   expect(screen.getByRole('button', { name: 'Pending' })).toBeTruthy()
   click('Availability')
   api.mockResolvedValueOnce(response({ available: false, messages: [message], drafts: [{
-    ...draft, engine: 'prompt', proposal: { intent: 'conversation', reply: 'It’s pending.', source: id(2) },
+    ...draft, engine: 'openai_prompt', proposal: { intent: 'conversation', reply: 'It’s pending.', source: id(2) },
   }] }))
   click('Send as buyer')
-  await screen.findByLabelText('Unchecked Qwen response')
-  expect(command()).toMatchObject({ action: 'receive', engine: 'prompt', body: question })
+  await screen.findByLabelText('Unchecked OpenAI response')
+  expect(command()).toMatchObject({ action: 'receive', engine: 'openai_prompt', body: question })
   expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false)
   fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
   expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
-it('shows the full plain-text Ollama response, keeps edits separate and only simulates a reply on click', async () => {
+it('shows the full plain-text OpenAI response, keeps edits separate and only simulates a reply on click', async () => {
   const incoming = { ...message, body: 'How about 310?' }
   const text = 'I could do $310.\n\n' + 'What about tomorrow? '.repeat(85) + '<b>Any time?</b>'
-  const chat: SimDraft = { ...draft, engine: 'ollama', started: true,
+  const chat: SimDraft = { ...draft, engine: 'openai', started: true,
     proposal: { source: message.id, intent: 'conversation', reply: text } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [chat] }))
   render(<App />)
-  const original = await screen.findByLabelText('Local AI response')
+  const original = await screen.findByLabelText('OpenAI response')
   expect(screen.getByText(/earlier simulator/)).toBeTruthy()
   expect(original.textContent).toBe(text)
   expect(original.querySelector('b')).toBeNull()
@@ -361,7 +376,7 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
   expect(field('Your reply').maxLength).toBeGreaterThan(text.length)
   change('Your reply', 'Edited response')
   click('Restore original')
-  expect(screen.getByLabelText('Local AI response').textContent).toBe(text)
+  expect(screen.getByLabelText('OpenAI response').textContent).toBe(text)
   expect(api).toHaveBeenCalledOnce()
   vi.mocked(crypto.randomUUID).mockReturnValue('76000000-0000-4000-8000-000000000005')
   const sent: SimMessage = { ...message, sender: 'seller', body: text, id: id(5), source: message.id }
@@ -375,12 +390,12 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
 it('shows a pickup question as an editable draft with an unconfirmed time and no offer', async () => {
   const incoming = { ...message, body: 'Great! I can pick it up today at 3. Where you located?' }
   const reply = 'I’m in Tom Bean. Did you mean 3 PM today? Let me check my schedule.'
-  const pickup: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'pickup',
+  const pickup: SimDraft = { ...draft, engine: 'openai', proposal: { ...draft.proposal!, intent: 'pickup',
     fulfillment: 'pickup', reply, uncertainties: ['Pickup time unconfirmed. Clarify AM or PM.'] } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [pickup] }))
   render(<App />)
-  await screen.findByText('Local AI · pickup')
-  expect(screen.getByLabelText('Local AI response').textContent).toBe(reply)
+  await screen.findByText('OpenAI · pickup')
+  expect(screen.getByLabelText('OpenAI response').textContent).toBe(reply)
   expect(screen.getByText(/Pickup time unconfirmed/)).toBeTruthy()
   expect(screen.queryByText(/as USD/)).toBeNull()
   click('Edit reply')
@@ -388,16 +403,16 @@ it('shows a pickup question as an editable draft with an unconfirmed time and no
   expect(api).toHaveBeenCalledOnce()
 })
 
-it('shows a structured Local AI suggestion and the original offer amount before editing', async () => {
+it('shows a structured OpenAI suggestion and the original offer amount before editing', async () => {
   const incoming = { ...message, body: 'Best I can do is 300' }
-  const offer: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'offer',
+  const offer: SimDraft = { ...draft, engine: 'openai', proposal: { ...draft.proposal!, intent: 'offer',
     itemCents: 30000, currency: 'USD', reply: 'When would you like to pick it up?' } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [offer] }))
   render(<App />)
-  await screen.findByText('Local AI · offer · $300')
+  await screen.findByText('OpenAI · offer · $300')
   expect(screen.queryByText(/earlier simulator/)).toBeNull()
   expect(screen.getByText('Interpreted “300” as USD. Check the amount before replying.')).toBeTruthy()
-  expect(screen.getByLabelText('Local AI response').textContent).toBe(offer.proposal!.reply)
+  expect(screen.getByLabelText('OpenAI response').textContent).toBe(offer.proposal!.reply)
   click('Edit reply')
   expect(field('Your reply').value).toBe(offer.proposal!.reply)
   expect(api).toHaveBeenCalledOnce()
@@ -405,59 +420,59 @@ it('shows a structured Local AI suggestion and the original offer amount before 
 
 it('explains a blocked quote and shows the unmarked buyer amount separately after retry', async () => {
   const incoming = { ...message, body: 'Will you accept 170 for this' }
-  const blocked: SimDraft = { ...draft, engine: 'ollama', started: true,
+  const blocked: SimDraft = { ...draft, engine: 'openai', started: true,
     proposal: { ...draft.proposal, action: 'review', intent: 'review', reply: null,
-      uncertainties: ['Qwen quoted a price the sales rules didn’t allow. Retry or write a reply.'] },
+      uncertainties: ['OpenAI quoted a price the sales rules didn’t allow. Retry or write a reply.'] },
     diagnostics: { code: 'price_review', stage: 'wording', elapsedMs: 3274 } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [blocked] }))
   render(<App />)
-  await screen.findByText(/Qwen quoted a price/)
+  await screen.findByText(/OpenAI quoted a price/)
   expect(field('Your reply').value).toBe('')
-  expect(screen.queryByLabelText('Local AI response')).toBeNull()
+  expect(screen.queryByLabelText('OpenAI response')).toBeNull()
   const pickup = 'Thanks for the offer! When could you pick it up?'
-  const offer: SimDraft = { ...draft, engine: 'ollama', job: id(7), proposal: { ...draft.proposal, intent: 'offer',
+  const offer: SimDraft = { ...draft, engine: 'openai', job: id(7), proposal: { ...draft.proposal, intent: 'offer',
     itemCents: 17000, currency: 'USD', reply: pickup } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [offer] }))
-  click('Local AI')
+  click('OpenAI')
   click('Retry')
-  await screen.findByText('Local AI · offer · $170')
-  expect(command()).toMatchObject({ action: 'retry', engine: 'ollama', source: incoming.id })
+  await screen.findByText('OpenAI · offer · $170')
+  expect(command()).toMatchObject({ action: 'retry', engine: 'openai', source: incoming.id })
   expect(screen.getByText('Interpreted “170” as USD. Check the amount before replying.')).toBeTruthy()
-  expect(screen.getByLabelText('Local AI response').textContent).toBe(pickup)
-  expect(screen.queryByText(/Qwen quoted a price/)).toBeNull()
+  expect(screen.getByLabelText('OpenAI response').textContent).toBe(pickup)
+  expect(screen.queryByText(/OpenAI quoted a price/)).toBeNull()
 })
 
 it('keeps the full output visible while simulating an edited reply', async () => {
   const text = 'Would $350 work?'
-  const chat: SimDraft = { ...draft, engine: 'ollama', started: true,
+  const chat: SimDraft = { ...draft, engine: 'openai', started: true,
     proposal: { source: message.id, intent: 'conversation', reply: text } }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [chat] }))
   render(<App />)
-  await screen.findByLabelText('Local AI response')
+  await screen.findByLabelText('OpenAI response')
   click('Edit reply')
   change('Your reply', 'How about $375?')
-  expect(screen.getByLabelText('Local AI response').textContent).toBe(text)
+  expect(screen.getByLabelText('OpenAI response').textContent).toBe(text)
   api.mockResolvedValueOnce(response({ messages: [message] }))
   click('Simulate reply')
   await waitFor(() => expect(command()).toMatchObject({ action: 'reply', body: 'How about $375?' }))
 })
 
-it('polls delayed messages and pending Ollama responses, stops after review and retries with rules', async () => {
+it('polls delayed messages and pending OpenAI responses, stops after review and retries with rules', async () => {
   api.mockResolvedValueOnce(response())
   render(<App />)
   await screen.findByText('Start a conversation')
   vi.useFakeTimers()
-  click('Local AI')
+  click('OpenAI')
   change('Message as Maya Chen', question)
   fireEvent.click(screen.getByLabelText('Delay 5s'))
-  api.mockResolvedValueOnce(response({ pending: [{ id: id(2), buyer: 'maya', engine: 'ollama', body: question, due: timestamp }] }))
+  api.mockResolvedValueOnce(response({ pending: [{ id: id(2), buyer: 'maya', engine: 'openai', body: question, due: timestamp }] }))
   await act(async () => click('Send as buyer'))
-  expect(command()).toMatchObject({ action: 'receive', delayed: true, engine: 'ollama' })
+  expect(command()).toMatchObject({ action: 'receive', delayed: true, engine: 'openai' })
   expect(screen.getByText(/Delayed ·/)).toBeTruthy()
-  const job: SimDraft = { ...draft, engine: 'ollama', proposal: null }
+  const job: SimDraft = { ...draft, engine: 'openai', proposal: null }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [job] }))
   await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-  expect(screen.getByText('Waiting for local AI…')).toBeTruthy()
+  expect(screen.getByText('Waiting for OpenAI…')).toBeTruthy()
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [{ ...job, proposal: {
     ...draft.proposal!, action: 'review', intent: 'review', uncertainties: ['Model unavailable'], reply: null,
   } }] }))

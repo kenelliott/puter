@@ -59,7 +59,7 @@ export type ModelReference = {
 } | { status: 'unidentified' | 'no-match' | 'unavailable' | 'budget' }
 
 export type VisionRun = {
-  purpose?: 'specifications' | 'label'
+  purpose?: 'specifications' | 'label' | 'scoring'
   model: string
   providerStatus?: number
   limit?: keyof typeof limitMessages

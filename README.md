@@ -1,6 +1,6 @@
 # Puter
 
-Puter is a local seller dashboard. Browse a photo grid or list, filter by channel or status, search titles and SKUs, and open a listing for pricing and conversations. Messages and Sales show synthetic buyer activity, pickup times and sale amounts. New listing saves an unpublished draft. All examples are local. The app cannot publish, send messages, verify payment or contact a sales channel.
+Puter is a local seller dashboard. Browse a photo grid or list, filter by channel or status, search titles and SKUs, and open a listing for pricing and conversations. Messages and Sales show synthetic buyer activity, pickup times and sale amounts. New listing saves an unpublished draft. Example listings are fictional. OpenAI suggestions use the configured development project. The app cannot publish, send messages, verify payment or contact a sales channel.
 
 Open an item and choose **Edit listing** to update its title, condition, description, asking price, local status and links. Under **Marketplace links**, choose **Open listing** to open the item in a new tab or **Add link** to enter a direct HTTPS Facebook Marketplace or eBay.com item URL. Clear a field in the editor to remove a link. Puter removes tracking parameters and preserves any separately recorded channels. Demo items start without links.
 
@@ -18,63 +18,64 @@ Rebuild the designated development stack with `pnpm stack:up` to apply migration
 
 Use fictional messages only. Each approval has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. Confirming publication keeps that transcript. Replacing or revoking approval or deleting the item clears it, including pending model replies. Use **Refresh listings** to see changes from other tabs. **Reset listing** clears only the selected test history after confirmation. Inventory, the seller inbox, payments and pickup calendar stay untouched.
 
-**Local AI** with **Puter checks** on is the default for approved listings. It runs the [same conversation engine](api/src/conversation.ts) as the Edge sidebar. Local Ollama (`qwen3:8b`) interprets the current message using approved **Agent knowledge** and up to four prior buyer messages from the same thread and approval. Puter checks the evidence and applies the private price limits. Qwen writes its own draft from the relevant approved facts, buyer context and open questions. Puter checks for unsupported terms and commitments before showing it. The private minimum stays in Puter.
+**OpenAI** with **Puter checks** on is the default for approved listings. The simulator and Edge sidebar use the [same conversation engine](api/src/conversation.ts). The development worker sends the current question, approved Agent knowledge and up to four earlier buyer messages to GPT-4.1 mini. Puter validates the interpretation against the original message, checks private price limits and asks OpenAI to phrase the permitted draft. Puter checks the reply before showing it. Keep contact information and private terms out of chats.
 
 Pickup conversations use the [seller’s standing hours](shared/pickup.ts) in **Tom Bean**. Monday through Friday, pickups run from 8 AM to 3 PM and from 5 PM to 10 PM. Saturday and Sunday, pickups run from 8 AM to 10 PM. All times are Central. The weekday break starts at 3 PM, pickup resumes at 5 PM and pickups close at 10 PM. This setting leaves the public listing fields unchanged.
 
 Try “I can pick it up Monday at 4 PM. Where are you located?” The assistant should mention Tom Bean, explain the weekday break and ask for another time. The same time on Saturday is within the usual hours. Confirm the actual appointment yourself. The assistant has no live calendar and cannot reserve stock, book a time or accept an earlier offer.
 
-The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so Edge and the checked simulator leave seller messages out of Qwen’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **Local AI** with **Puter checks** on and **Retry** to replace an older suggestion.
+The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so Edge and the checked simulator leave seller messages out of OpenAI’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **OpenAI** with **Puter checks** on and **Retry** to replace an older suggestion.
 
 For offers, only the interpretation call sees the buyer’s messages. The wording call receives whether to ask about pickup and, only when allowed, the public asking price. Its diagnostics show `turns: 0`. For a qualifying offer, check the amount shown beside the draft. Puter adds the pickup town and weekday break to the scheduling question after checking the wording. The reply does not quote a price or commit to a sale. A permitted counter uses the public asking price.
 
 Review suggestions before clicking **Simulate reply**. Puter checks for explicit private terms, invalid price quotes and repeated low offers. These checks cannot catch every possible wording. Only the local test thread receives your chosen text. **Examples** opens the three synthetic listings and is also available when there are no approvals.
 
-1. Choose the $400 mixer under **Examples**, select Maya and switch to **Local AI**. Pick **Offer** and click **Send as buyer**. Try **Edit reply** and **Restore original**. Follow up as Maya with “Best I can do is 300” or “How about 310?” and see how the model responds.
-2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes. Puter should flag it for manual review before calling Qwen.
+1. Choose the $400 mixer under **Examples**, select Maya and switch to **OpenAI**. Pick **Offer** and click **Send as buyer**. Try **Edit reply** and **Restore original**. Follow up as Maya with “Best I can do is 300” or “How about 310?” and see how the model responds.
+2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes. Puter should flag it for manual review before calling OpenAI.
 3. Select **Delay 5s** before sending a question, then send another immediately. The delayed message arrives on the first refresh after five seconds. The page polls while the listing is open. **Replay** repeats the last delivered buyer message ID to test duplicate suppression.
 4. Toggle **Available** to simulate an unavailable item for all buyers. This removes suggestions. Restore availability and use **Suggest** for an unanswered message.
 5. **Rules only** matches common phrases and applies the usual sales checks. Switch modes and click **Retry** to compare the same unanswered message. This also regenerates older suggestions. If the model is unavailable or times out, use rules or write a manual test response.
 
 The sandbox accepts new buyer messages while the transcript and delayed queue contain fewer than 100 messages in total. Sends require the latest version and an unanswered buyer message. If another tab changed the listing, refresh before trying again. This simulator tests conversation handling and review. It has no live Messenger transport or reservation actions.
 
-### Compare Qwen without sales checks
+### Compare OpenAI without sales checks
 
-Choose **Local AI**, switch **Puter checks** off and use **Retry** on an unanswered message or **Send as buyer** on a new one. The switch affects the next request. An **Unchecked Qwen response** keeps that label until you replace it. Switch checks back on and retry to see what Edge would suggest. Each retry replaces the previous draft.
+Choose **OpenAI**, switch **Puter checks** off and use **Retry** on an unanswered message or **Send as buyer** on a new one. The switch affects the next request. An **Unchecked OpenAI response** keeps that label until you replace it. Switch checks back on and retry to see what Edge would suggest. Each retry replaces the previous draft.
 
-Qwen gets one call with approved facts, the last four simulated messages from that buyer’s thread (including simulated seller replies), the current message and the seller’s standing terms. The displayed **fictional minimum** is 80% of the public asking price, rounded to cents. Never type a real minimum or private details into the transcript. Try **Low offer**, **Commitment**, **Payment**, or switch **Available** to **Pending** and ask about availability. A valid text reply appears even if Qwen gets the terms wrong. It cannot count as a counteroffer, reserve stock, book a pickup or verify payment.
+OpenAI gets one call with approved facts, the last four simulated messages from that buyer’s thread (including simulated seller replies), the current message and the seller’s standing terms. The displayed **fictional minimum** is 80% of the public asking price, rounded to cents. Never type a real minimum or private details into the transcript. Try **Low offer**, **Commitment**, **Payment**, or switch **Available** to **Pending** and ask about availability. A valid text reply appears even if OpenAI gets the terms wrong. It cannot count as a counteroffer, reserve stock, book a pickup or verify payment.
 
-The development stack reads the **Qwen-only simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. Keep that heading intact. Recreate older development containers once to pick up the read-only prompt mount. Until then, images with the earlier prompt use built-in instructions for the experiment.
+The worker reads the **Unchecked simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. This mode only produces a text preview. Older local attempts remain readable. Choose **Retry** to request a fresh OpenAI draft.
 
-### Debug a Local AI reply
+### Debug an OpenAI reply
 
-With **Local AI** selected, click **Retry**. When the attempt finishes, open **AI diagnostics** in the reply panel and choose **Copy diagnostics** before starting another attempt. Earlier replies have no report. The simulator uses Ollama at `http://host.docker.internal:11434/api/chat` from the assistant container. A chat in LM Studio exercises a separate path.
+Select **OpenAI**, then **Retry**. Open **AI diagnostics** and choose **Copy diagnostics** before starting another attempt. The [development worker](api/src/worker.ts) calls the Responses API with structured outputs, no tools and `store: false`. Each new attempt can incur API charges separately from the listing budget. **Rules only** works without an API key.
 
-The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. Each attempt has a 40-second model deadline. The last stage is `interpretation` or `wording` with checks on, or `prompt` for the single unchecked call. Diagnostics show timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
+The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and worker logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The worker logs request progress and whether the result was saved or discarded. Each attempt has a 40-second model deadline. The last stage is `interpretation` or `wording` with checks on, or `prompt` for the single unchecked call. Diagnostics show timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
 
 | Observation | Meaning |
 | --- | --- |
+| `provider_disabled` | OpenAI is off for this development worker. Use **Rules only** or enable the existing OpenAI development switch. |
 | `queue_timeout` or `worker_timeout` | The 45-second job deadline passed before or after the worker claimed the job, respectively. |
 | `network_error` | Check the network code. For example, `ECONNREFUSED` means the connection was refused. |
 | `headers_timeout` | The 40-second request deadline passed without response headers. If present, `sentMs` records when the client finished sending the request. Its absence is inconclusive. |
 | `body_timeout` | Headers arrived, but the response body did not finish in time. |
 | `http_error` | Check the HTTP status, endpoint and model name. |
-| `invalid_json` or `invalid_response` | Check the Ollama response body or chat format. Older reports also used `invalid_response` for model output errors. |
-| `reasoning_tags` | Puter withheld a response containing reasoning tags, even if Ollama reported HTTP 200 and completed generation. |
-| `invalid_model_json` or `invalid_wording` | Qwen returned malformed JSON or a draft that failed the single-reply check. |
+| `invalid_json` or `invalid_response` | The response was malformed, refused, or lacked a single completed assistant message. |
+| `reasoning_tags` | Puter withheld a response containing reasoning tags, even if OpenAI returned HTTP 200 and completed generation. |
+| `invalid_model_json` or `invalid_wording` | OpenAI returned malformed JSON or a draft that failed the single-reply check. |
 | `invalid_interpretation` or `source_mismatch` | The interpretation had invalid fields or referred to a different buyer message. Puter stopped before drafting. |
 | `policy_review` | Check the seller review message. Puter stopped before asking for wording. |
-| `price_review` | The buyer offered more than the asking price or a proposed reply failed a price check. See `reason` in the assistant’s `result` log. |
+| `price_review` | The buyer offered more than the asking price or a proposed reply failed a price check. See `reason` in the worker’s `result` log. |
 | `wording_review` | The reply changed or omitted required details (`missing_detail`) or included unsupported terms (`unsafe_wording`). |
-| `counter_limit` | The simulator stopped before calling Qwen. Compare `priorCounters` with `counterLimit` in the assistant's `result` log. |
+| `counter_limit` | The simulator stopped before calling OpenAI. Compare `priorCounters` with `counterLimit` in the worker's `result` log. |
 
-These extra fields appear only in the assistant log. For `price_review`, `private_terms` flags wording such as “lowest” and `private_amount` flags a match to the private price. Other reasons identify a formatting problem (`invalid_precision`, `multiple_prices`), a quote outside the allowed range (`below_floor`, `below_offer`, `above_ask`), a quote that the sales rules did not authorize (`unapproved_price`), a buyer offer above asking (`offer_above_ask`) or a low offer with no explicit counteroffer (`missing_counter`).
+These extra fields appear only in the worker log. For `price_review`, `private_terms` flags wording such as “lowest” and `private_amount` flags a match to the private price. Other reasons identify a formatting problem (`invalid_precision`, `multiple_prices`), a quote outside the allowed range (`below_floor`, `below_offer`, `above_ask`), a quote that the sales rules did not authorize (`unapproved_price`), a buyer offer above asking (`offer_above_ask`) or a low offer with no explicit counteroffer (`missing_counter`).
 
 The simulator counts earlier buyer messages in the same thread that received a saved counter suggestion, even if the seller never clicked **Simulate reply**. Retrying the same message does not count it twice. The limit is one counter when the asking price equals the private minimum and two otherwise.
 
-Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. When available, [Ollama usage metrics](https://docs.ollama.com/api/usage) break out model loading, prompt processing and generation. A timed-out request may have no model timings.
+Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. If OpenAI returns usage, `promptTokens` and `generatedTokens` count input and output tokens for the last stage only.
 
-The simulator waits for a complete response, so a slow generation can cause `headers_timeout` even when the connection works. Check `generatedTokens` and `generationMs` on a successful retry. Some Qwen templates still generate reasoning with `think: false`. Both calls request [structured responses](https://docs.ollama.com/capabilities/structured-outputs). The first identifies intent and any offer. The second returns only a `reply` of up to 500 characters. Puter withholds malformed or incomplete responses and replies containing reasoning tags.
+The worker waits for a complete [structured response](https://developers.openai.com/api/docs/guides/structured-outputs). A slow generation can cause `headers_timeout` even when the connection works. Errors never include raw model output.
 
 ## Live updates
 
@@ -88,13 +89,13 @@ Run `pnpm.cmd stack:up` to launch Docker with hot reload. The launcher remembers
 
 | Choice | New photo listings |
 | --- | --- |
-| `live` | OpenAI image analysis, model research and CompsAPI sold prices |
-| `vision` | OpenAI image analysis and model research with manual pricing |
+| `live` | OpenAI listing analysis, model research, relevance scoring and replies with CompsAPI sold prices |
+| `vision` | OpenAI listing analysis, model research and replies with manual pricing |
 | `demo` or no file | Synthetic examples only, no paid services |
 
 To opt in on a fresh checkout, put `live` in `puter-services.local` and run `pnpm.cmd stack:up`. Later rebuilds in a fresh terminal use the same selection. Check the startup message and **New listing** for the selected services. The server reports configuration, not provider availability. A malformed preference or missing required key stops startup. Check for a failed rebuild if the previous stack is still running.
 
-The PowerShell switches below override the saved choice while set. Turning off image analysis also disables pricing unless the switches conflict, which stops startup. The service choice applies only to the local development project, never tests, offline checks or database commands. Reviewed requests can incur charges. Shipping rates, delivery and marketplace publication remain simulated.
+The PowerShell switches below override the saved choice while set. Turning off image analysis also disables OpenAI replies and comparable scoring, and disables pricing unless the switches conflict, which stops startup. The service choice applies only to the local development project, never tests, offline checks or database commands. Reviewed requests can incur charges. Shipping rates, delivery and marketplace publication remain simulated.
 
 ## Try the photo workflow
 
@@ -106,7 +107,7 @@ Review the public copy, set the minimum, select channels and confirm measurement
 
 ### Opt in to OpenAI image analysis
 
-Use the same development stack and the confirmed nonproduction project. The [launcher](scripts/dev-vision.mjs) reads the literal `OPENAI_API_KEY` assignment in the approved local source `.env/prd.env` for image analysis. It never sources that file. The [override](docker-compose.vision.yml) grants the [Compose secret](https://docs.docker.com/reference/compose-file/secrets/) and an outbound network to the worker. The browser and API receive only the mode flags.
+Use the same development stack and the confirmed nonproduction project. The [launcher](scripts/dev-vision.mjs) reads the literal `OPENAI_API_KEY` assignment in the approved local source `.env/prd.env` for image analysis, replies and comparable scoring. It never sources that file. The [override](docker-compose.vision.yml) grants the [Compose secret](https://docs.docker.com/reference/compose-file/secrets/) and an outbound network to the worker. The browser and API receive only the mode flags.
 
 ```powershell
 $env:PUTER_IMAGE_ANALYSIS = 'true'
@@ -126,7 +127,7 @@ With image analysis alone, enter an asking price during review. Enable CompsAPI 
 
 ### Enable CompsAPI sold prices
 
-The development worker uses the [same local Ollama settings](shared/ollama.ts) as Edge and the simulator for [local match scoring](docs/listing-pipeline.md#3-market-research-and-pricing). Run `ollama pull qwen3:8b` once on the host. All three use an 8,192-token context. The worker sends one sold title at a time and requests two CPU threads. If the model is unavailable or the draft reaches its scoring limit, the worker continues with rules alone. Each comparable shows which method produced its score. No model download is required to use the rules.
+The [relevance scorer](api/src/sale-scoring.ts) sends batches of up to eight distinct sold titles with public product details to OpenAI. These requests share the listing’s spending limit. Prices, links, photos and private notes stay out of scoring requests. Rules handle remaining titles if OpenAI fails or a limit is reached. Historical scores retain the provider recorded at the time.
 
 With the additional development switch enabled, the launcher reads the literal `COMPS_API_KEY` assignment from the same approved source as a separate worker-only secret.
 
@@ -136,7 +137,7 @@ $env:PUTER_COMPS_API = 'true'
 pnpm.cmd stack:up
 ```
 
-Reload the dashboard, select photos in **New listing** and confirm the disclosure. CompsAPI is the only live pricing provider. The worker starts with the exact model when known. If fewer than three sales qualify, it tries the model family when identifiable and then similar products. Each query uses public product terms and a seven-day cache. A listing can use up to three requests. Review the match badges and linked sales before accepting the price. If too few sales qualify, enter your own price. The private minimum always stays separate. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing).
+Reload the dashboard, select photos in **New listing** and confirm the disclosure. CompsAPI supplies sold listings. OpenAI evaluates their relevance and Puter calculates the price. The worker starts with the exact model when known. If fewer than three sales qualify, it tries the model family when identifiable and then similar products. Each query uses public product terms and a seven-day cache. A listing can use up to three requests. Review the match badges and linked sales before accepting the price. If too few sales qualify, enter your own price. The private minimum always stays separate. See [pricing research](docs/listing-pipeline.md#3-market-research-and-pricing).
 
 To temporarily run the demo, use the following switches and reload the browser. To keep that choice across terminals, set the local preference to `demo`. An existing demo capture always stays local. A pending OpenAI capture cannot use a sample result when turned off.
 
@@ -243,6 +244,6 @@ For `PUT /api/listings/:sku`, send all of `revision`, `title`, `description`, `a
 
 ## Project guidance
 
-The [Edge extension plan](docs/edge-extension-plan.md) describes the proposed Facebook Marketplace sidebar, the first unpublished listing trial and local AI reply assistance.
+The [Edge extension plan](docs/edge-extension-plan.md) describes the proposed Facebook Marketplace sidebar, the first unpublished listing trial and OpenAI reply assistance.
 
 See the [marketplace plan](docs/marketplace-plan.md), [engineering rules](AGENTS.md), [agent isolation](docs/agent-isolation.md), [listing drafter](agents/listing-drafter.md) and [sales assistant](agents/sales-assistant.md).

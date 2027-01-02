@@ -55,7 +55,7 @@ export async function conversationFor(state: Session, draft: SimDraft, model: Co
   listing: SimulatorListing, current: () => Promise<boolean>): Promise<Suggestion> {
   const trace = observeChat(draft)
   const message = unanswered(state, draft.source)!
-  if (draft.engine === 'prompt') {
+  if (draft.engine === 'openai_prompt') {
     // The queue still checks approval, expiry and job identity before saving.
     // A free-form reply has no executable price, reservation or payment fields.
     try {
@@ -86,7 +86,7 @@ async function rulesFor(state: Session, message: SimMessage, draft: SimDraft, li
 async function suggest(state: Session, message: SimMessage, engine: Engine, now: number, listing: SimulatorListing) {
   // Keep only the newest suggestion for each buyer, even when a worker is still thinking.
   state.drafts = state.drafts.filter(d => unanswered(state, d.source) && d.source !== message.id)
-  if (!state.available && engine !== 'prompt') return
+  if (!state.available && engine !== 'openai_prompt') return
   const draft: SimDraft = { job: randomUUID(), source: message.id, engine, requested: now, started: false, proposal: null }
   state.drafts.push(draft)
   if (engine === 'rules') await rulesFor(state, message, draft, listing)
@@ -97,6 +97,8 @@ async function deliver(state: Session, incoming: Simulation['pending'][number], 
   const { id, buyer, body, engine } = incoming
   const message: SimMessage = { id, buyer, body, sender: 'buyer', at: now }
   state.messages.push(message)
+  // A delayed local-only message from before migration has no cloud authorization.
+  if (engine === 'ollama' || engine === 'prompt') return
   await suggest(state, message, engine, now, listing)
 }
 
@@ -105,7 +107,7 @@ export const expired = (draft: SimDraft, now: number) => now - draft.requested >
 export function expireDraft(draft: SimDraft, now: number) {
   draft.diagnostics = { code: draft.started ? 'worker_timeout' : 'queue_timeout', elapsedMs: now - draft.requested }
   logSimulation(draft.job, 'expired', draft.diagnostics)
-  draft.proposal = review(draft.source, 'Local assistant timed out. Retry or use rules only.')
+  draft.proposal = review(draft.source, 'Assistant timed out. Retry or use rules only.')
 }
 
 /** Release delayed events in arrival order on the next poll. A stalled worker cannot publish a late answer. */
@@ -152,7 +154,7 @@ export async function applyCommand(state: Session, command: SimulatorCommand, no
     const message = unanswered(state, command.source)
     if (!message) return 'conflict'
     if (command.action === 'retry') {
-      if (!state.available && command.engine !== 'prompt') return 'conflict'
+      if (!state.available && command.engine !== 'openai_prompt') return 'conflict'
       await suggest(state, message, command.engine, now, listing)
     } else {
       // A seller click appends a local bubble only. There is no delivery or reservation adapter.

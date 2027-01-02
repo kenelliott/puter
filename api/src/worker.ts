@@ -13,9 +13,10 @@ import { visionRequest } from './vision.ts'
 import { productTerms } from './market.ts'
 import { cachedSales, compsSales, devSoldLookup, verifiedSales, type SoldLookup } from './comps.ts'
 import { processRewrite } from './rewrites.ts'
-import { localJudge, saleScorer, type Judge } from './sale-scoring.ts'
+import { openAIJudge, saleScorer } from './sale-scoring.ts'
+import { serveReplies } from './assistant.ts'
 
-type Adapters = { research: typeof research; today?: string; comps?: SoldLookup; judge?: Judge } & ({ identify: typeof identify } | { vision: Provider })
+type Adapters = { research: typeof research; today?: string; comps?: SoldLookup; scoreSales?: boolean } & ({ identify: typeof identify } | { vision: Provider })
 type Job = {
   sku: string
   revision: number
@@ -198,7 +199,15 @@ async function advance(pool: Pool, job: Job, id: string, adapters: Adapters): Pr
       if (work.refresh && (work.review.model !== analysis.model || work.review.category !== analysis.category)) return 'generating'
       const product = productTerms(analysis)
       const today = adapters.today ?? new Date().toISOString().slice(0, 10)
-      const score = product && adapters.judge ? saleScorer(adapters.judge, product, analysis.draft) : undefined
+      let score
+      if (product && adapters.scoreSales && adapters.comps && 'vision' in adapters) {
+        const judge = openAIJudge(adapters.vision, await spent(pool, job),
+          pending => reserveRun(pool, job, id, pending), run => {
+            (work.visionRuns ??= []).push(run)
+            work.costCents += run.costCents
+          })
+        score = saleScorer(judge, product, analysis.draft)
+      }
       const result = await compsSales(adapters.comps, product, today, pool, score)
       work.research = result.research
       work.marketSearch = result.marketSearch
@@ -315,8 +324,9 @@ if (import.meta.main) {
     () => readFileSync('/run/secrets/openai_api_key', 'utf8').trim(), fetch)
   const comps = devSoldLookup(mode, !!vision, process.env.PUTER_COMPS_API,
     () => readFileSync('/run/secrets/comps_api_key', 'utf8').trim(), fetch)
-  const judge = localJudge(mode, !!comps, fetch)
-  const adapters = vision ? { vision, research, comps, judge } : { identify, research }
+  const adapters: Adapters = vision
+    ? { vision, research, comps, scoreSales: !!comps }
+    : { identify, research }
   const pool = await connect(mode)
   // On a development reload, finish claimed work before handing off to the next process.
   const shutdown = new AbortController()
@@ -328,6 +338,9 @@ if (import.meta.main) {
       if (!await processNext(pool, adapters)) await sleep(1000)
     }
   }
-  await Promise.all([serveCaptures(), vision && serveRewrites(pool, vision, shutdown.signal)])
+  await Promise.all([
+    serveCaptures(), vision && serveRewrites(pool, vision, shutdown.signal),
+    mode === 'dev' && serveReplies(pool, vision, shutdown.signal),
+  ])
   await pool.end()
 }

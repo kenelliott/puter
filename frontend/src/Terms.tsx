@@ -48,7 +48,7 @@ export function MarketPrices({ update, amount, research, search }: EditorProps &
           ? <span className="match-badge">{row.match === 'Family' ? 'Same family' : 'Similar item'} · Not exact</span>
           : row.match} · Shipping {row.shipping === null ? 'unknown' : money(row.shipping)}</small>
         {row.rating && <small>
-          Match {row.rating.score}/100 · {row.rating.method === 'Qwen3' ? 'Qwen3 + rules' : 'Rules only'}
+          Match {row.rating.score}/100 · {row.rating.method === 'Rules' ? 'Rules only' : row.rating.method + ' + rules'}
         </small>}
         {row.kind === 'Sold' && !used.includes(row) && <small>{outliers.has(row) ? 'Outlier · excluded'
           : row.rating && row.rating.score < minimumMatchScore ? 'Weak match · excluded' : 'Excluded from estimate'}</small>}

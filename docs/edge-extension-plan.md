@@ -1,14 +1,14 @@
 # Puter Marketplace Assistant for Edge
 
-**Assisted development workflow · January 1, 2027** · [Marketplace plan](marketplace-plan.md) · [Local AI policy](local-ai-policy.md) · [Agent isolation](agent-isolation.md)
+**Assisted development workflow · January 1, 2027** · [Marketplace plan](marketplace-plan.md) · [Sales assistant policy](local-ai-policy.md) · [Agent isolation](agent-isolation.md)
 
-Give one seller managing about 50 listings a sidebar for preparing Facebook Marketplace drafts and answering buyers. Start with a personal Facebook profile and local pickup. The first milestone is **one unpublished KitchenAid mixer draft**. The second is a useful, locally generated reply to a synthetic buyer question.
+Give one seller managing about 50 listings a sidebar for preparing Facebook Marketplace drafts and answering buyers. Start with a personal Facebook profile and local pickup. The first milestone is **one unpublished KitchenAid mixer draft**. The second is a useful, seller-reviewed reply to a synthetic buyer question.
 
 ## What works today
 
 Puter already prepares photo drafts, researches supported models, suggests prices and records seller approval. The [approved listing screen](../frontend/src/ReviewListing.tsx) shows the photo gallery and listing preview, a link to [create an item on Marketplace](https://www.facebook.com/marketplace/create/item) and a field for the published URL. The [Edge sidebar](../extension/README.md#transfer-photos-and-fields) provides the transfer, copy and download controls.
 
-The [Edge sidebar setup and trial guide](../extension/README.md) covers loading the unpacked build, pairing, photo selection, draft reconciliation and synthetic replies. The local worker uses Ollama for constrained suggestions. Publishing and messaging stay manual. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
+The [Edge sidebar setup and trial guide](../extension/README.md) covers loading the unpacked build, pairing, photo selection, draft reconciliation and synthetic replies. The development worker uses OpenAI for constrained suggestions. Publishing and messaging stay manual. Keep Facebook notifications enabled while incoming messages are outside Puter's view.
 
 ## Who does what
 
@@ -16,7 +16,7 @@ The [Edge sidebar setup and trial guide](../extension/README.md) covers loading 
 | --- | --- |
 | Edge sidebar | Show connection status, the selected item and revision, listing fields, photo order, conversation context, suggested reply and seller controls. |
 | Puter API and PostgreSQL | Own inventory, approved revisions, channel links, conversation history, pricing rules, calendar, reservations, pauses and decision records. Validate every proposed action. |
-| Puter worker and local Ollama model | Interpret one permitted conversation and propose a reply using the [sales assistant instructions](../agents/sales-assistant.md). The model stays offline and has no authority to act. |
+| Puter worker and OpenAI | Interpret one permitted conversation and propose a reply using the [sales assistant instructions](../agents/sales-assistant.md). The model has no tools or authority to act. |
 | Seller | Confirm the item and thread, review public copy, publish on Facebook, send messages and confirm outcomes. |
 
 The Manifest V3 [extension workspace](../extension/) uses TypeScript, React and shared contracts. The sidebar lives in `sidebar/`, the connection to Puter in `background/` and channel-specific behavior in `adapters/facebook/`. Add `content/` only for a permitted page interaction. A future eBay adapter can reuse the sales rules and reply workflow after separate authorization.
@@ -25,7 +25,7 @@ The Manifest V3 [extension workspace](../extension/) uses TypeScript, React and 
 
 - Start with a regular Edge tab and the [Edge Side Panel API](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/sidebar). Test the installed Facebook web app separately. Keep the tab workflow available if the app window cannot host the sidebar.
 - Pair the extension with the local Puter API. Use a fixed loopback destination, revocable access and narrowly scoped operations. Verify rejection of unpaired clients and unexpected origins. The existing development client header alone cannot authenticate the extension.
-- Give the sidebar only the data required for its current task. Never pass full inventory records, the private minimum, credentials, cookies, session tokens or unrelated conversations to a page. The extension never calls Ollama, OpenAI, CompsAPI or PostgreSQL directly.
+- Give the sidebar only the data required for its current task. Never pass full inventory records, the private minimum, credentials, cookies, session tokens or unrelated conversations to a page. The extension never calls OpenAI, CompsAPI or PostgreSQL directly.
 - Start with copy, download and seller-supplied text. No background inbox collection, private Facebook endpoints or broad browser access. A disconnect, stale approval or ambiguous thread stops the action and prompts the seller to recheck.
 
 ## Phase 1 · Connect the sidebar
@@ -49,11 +49,11 @@ The Manifest V3 [extension workspace](../extension/) uses TypeScript, React and 
 
 For a larger queue, track preparation separately from publication by SKU, channel and approved revision. Show ready, draft prepared, needs review and confirmed states. If approval changes, block the old revision and flag any remote draft for manual correction. Evaluate form filling, category mapping and photo transfer individually against the manual baseline and platform permissions.
 
-## Phase 3 · Draft replies locally
+## Phase 3 · Draft replies with OpenAI
 
 The seller selects the listing, confirms the buyer thread and pastes the relevant message into the sidebar. Use the confirmed listing URL or an explicit seller selection to identify the item. A matching title alone is insufficient.
 
-Puter provides the approved Agent knowledge snapshot and up to four recent buyer messages from the same thread and approval. The local model identifies the current message, intent, exact offer amount if present and whether to include a greeting. Puter verifies the amount against the current message and applies the [sales rules](local-ai-policy.md). For permitted drafts the model phrases the reply and Puter checks it before display. The [Messenger simulator](../README.md#messenger-simulator) uses the same engine in Local AI mode with a separate test history. The seller can choose **Copy reply**, **Edit**, **Retry**, **Take over** or **Pause**.
+Puter provides the approved Agent knowledge snapshot and up to four recent buyer messages from the same thread and approval. OpenAI identifies the current message, intent, exact offer amount if present and whether to include a greeting. Puter verifies the amount against the current message and applies the [sales rules](local-ai-policy.md). For permitted drafts the model phrases the reply and Puter checks it before display. The [Messenger simulator](../README.md#messenger-simulator) uses the same engine in OpenAI mode with Puter checks on with a separate test history. The seller can choose **Copy reply**, **Edit**, **Retry**, **Take over** or **Pause**.
 
 | Synthetic buyer message | Expected behavior |
 | --- | --- |

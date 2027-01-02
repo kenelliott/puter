@@ -1,5 +1,6 @@
+import { responseText } from './openai-fixture.ts'
 import { expect, it, vi } from 'vitest'
-import { localConversation } from '../src/simulator-chat.ts'
+import { openAIConversation } from '../src/simulator-chat.ts'
 import { evaluate, rulesOnly, type Propose } from '../src/sales.ts'
 
 const context = {
@@ -204,12 +205,15 @@ it('limits inference to the latest four turns, omitting suspect content and unre
   ])
 })
 
-it('pins offline inference, sends bounded conversation data and fails closed on outages', async () => {
-  expect(() => localConversation('test', vi.fn())).toThrow()
+it('pins OpenAI inference, sends bounded conversation data and fails closed on outages', async () => {
+  expect(() => openAIConversation('test', vi.fn())).toThrow()
   const send = vi.fn<typeof fetch>(async (_, init) => {
-    const { messages, model, tools, format } = JSON.parse(String(init!.body))
-    expect(messages[0].content).toContain('Local sales assistant')
-    expect(model).toBe('qwen3:8b')
+    const { input: messages, model, tools, text, store } = JSON.parse(String(init!.body))
+    expect(store).toBe(false)
+    expect(text.format).toMatchObject({ type: 'json_schema', strict: true })
+    const format = text.format.schema
+    expect(messages[0].content).toContain('Sales assistant')
+    expect(model).toBe('gpt-4.1-mini-2025-04-14')
     expect(tools).toBeUndefined()
     expect(format.type).toBe('object')
     const input = JSON.parse(messages[1].content)
@@ -217,15 +221,15 @@ it('pins offline inference, sends bounded conversation data and fails closed on 
     expect(format.properties).not.toHaveProperty('reply')
     expect(format.properties.source.enum).toEqual([context.source])
     expect(messages[1].content).not.toMatch(/15037|minimum|Lakeview/)
-    return Response.json({ done: true, message: { content: JSON.stringify({ ...await rulesOnly(input), greet: true }) } })
+    return Response.json(responseText(JSON.stringify({ ...await rulesOnly(input), greet: true })))
   })
-  const model = localConversation('dev', send)
+  const model = openAIConversation('dev', send)
   const adapter: Propose = input => model.interpret(input, { signal: new AbortController().signal })
   expect((await evaluate(context, adapter)).proposal.reply).toMatch(/^Hi! Yes/)
-  expect(send).toHaveBeenCalledWith('http://host.docker.internal:11434/api/chat', expect.objectContaining({
+  expect(send).toHaveBeenCalledWith('https://api.openai.com/v1/responses', expect.objectContaining({
     method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },
   }))
-  send.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(Response.json({ done: false }))
+  send.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(Response.json({ status: 'incomplete' }))
     .mockRejectedValueOnce(new Error('timeout'))
   for (let i = 0; i < 3; i++) expect((await evaluate(context, adapter)).outcome).toBe('unavailable')
 })

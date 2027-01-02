@@ -38,7 +38,7 @@ export function Reply({ item, fail, preparing }: Props) {
     reset()
     const id = crypto.randomUUID()
     void run(async active => {
-      await call({ ...context, action: 'suggest', message, id }, ok)
+      await call({ ...context, action: 'suggest', provider: 'openai', message, id }, ok)
       // Allow queue time as well as both inference calls. Check once more at the deadline.
       const deadline = Date.now() + conversationRuntime.jobTimeoutMs
       while (active()) {
@@ -69,7 +69,7 @@ export function Reply({ item, fail, preparing }: Props) {
   const proposal = answer?.proposal
   return <details className="reply" open={!preparing}>
     <summary>Buyer reply</summary>
-    <small>Paste only this buyer’s question. Puter saves it in Messages. Use consistent buyer and thread IDs, with letters, digits, hyphens or underscores.</small>
+    <small>Paste only the buyer’s question. Remove contact details. Puter saves it in Messages. Requesting a draft sends the question, up to four earlier buyer messages and approved item facts to OpenAI.</small>
     <label>Buyer ID<input maxLength={64} value={buyer} onChange={e => { changeThread(); setBuyer(e.target.value) }} /></label>
     <label>Thread ID<input maxLength={64} value={thread} onChange={e => { changeThread(); setThread(e.target.value) }} /></label>
     {manual ? <p role="status">You took over this thread. Reply manually in Facebook.</p> : <>
@@ -88,7 +88,7 @@ export function Reply({ item, fail, preparing }: Props) {
           })
         }}>Take over</button>
       </div>
-      {timeout && <p role="alert">Local model timed out. Retry or take over.</p>}
+      {timeout && <p role="alert">OpenAI request timed out. Retry or take over.</p>}
       {answer && proposal && <>
         {!!answer.history.length && <details>
           <summary>Earlier buyer messages</summary>

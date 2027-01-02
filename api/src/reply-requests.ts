@@ -13,7 +13,7 @@ const conflict = { error: 'Reconfirm the current buyer and thread in Puter' }
 // Retries share a message ID, and copying a draft never establishes a seller turn.
 const priorMessages = `FROM messages prior
   WHERE prior.conversation_id=c.id AND prior.sender='buyer' AND prior.sent_at<m.sent_at
-    AND EXISTS (SELECT 1 FROM reply_requests past WHERE past.message_id=prior.id AND past.revision=r.revision)
+    AND EXISTS (SELECT 1 FROM reply_requests past WHERE past.message_id=prior.id AND past.revision=r.revision AND past.model=r.model)
   ORDER BY prior.sent_at DESC`
 
 /** Called with access and inventory locked. Only pasted buyer messages enter the inbox. */
@@ -55,7 +55,7 @@ export async function conversationCommand(db: PoolClient, command: ConversationC
   }
   await db.query(`INSERT INTO reply_requests(id,message_id,revision,version,scope,model,policy)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, source, revision, version, scope, model, policy])
-  await db.query(`UPDATE conversations SET latest_request=$2,review_reason='Awaiting local review' WHERE id=$1`, [thread,id])
+  await db.query(`UPDATE conversations SET latest_request=$2,review_reason='Awaiting review' WHERE id=$1`, [thread,id])
   return { ok: true }
 }
 
@@ -77,8 +77,8 @@ type Job = Context & { thread: string }
 /** Claim once. An interrupted or expired job stays visible for manual review. */
 export async function processReply(pool: Pool, conversation: ConversationModel) {
   const { rows: [claim] } = await pool.query<{ id: string }>(`UPDATE reply_requests SET outcome='running'
-    WHERE id=(SELECT id FROM reply_requests WHERE outcome='queued' AND expires_at>clock_timestamp()
-      ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`)
+    WHERE id=(SELECT id FROM reply_requests WHERE outcome='queued' AND model=$1 AND expires_at>clock_timestamp()
+      ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`, [model])
   if (!claim) return false
   const { id } = claim
   const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,

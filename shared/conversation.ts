@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { localOllama } from './ollama.ts'
+import { openAI } from './openai.ts'
 
 // Both entry points accept the same evidence and show the same seller-reviewed proposal.
 export const buyerMessage = z.string().trim().min(1).max(1500)
@@ -14,7 +14,6 @@ export const decision = z.strictObject({
 export type Decision = z.infer<typeof decision>
 
 export const conversationRuntime = {
-  endpoint: localOllama.endpoint, model: localOllama.model,
-  contextTokens: localOllama.options.num_ctx,
+  ...openAI, maxOutputTokens: 256,
   requestTimeoutMs: 40_000, jobTimeoutMs: 45_000,
 } as const

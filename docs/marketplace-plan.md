@@ -1,6 +1,6 @@
 # Selling on Facebook Marketplace and eBay
 
-Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-policy.md) · [Engineering rules](../AGENTS.md) · [Agent isolation](agent-isolation.md)
+Planning draft · December 30, 2026 · [Sales assistant rules and test cases](local-ai-policy.md) · [Engineering rules](../AGENTS.md) · [Agent isolation](agent-isolation.md)
 
 **Goal** — Photograph an item once, approve the listing, then manage buyer conversations and the sale from one screen. The app should tell you what needs attention even when a marketplace action has to happen elsewhere.
 
@@ -12,7 +12,7 @@ Planning draft · December 30, 2026 · [Local AI rules and test cases](local-ai-
 | eBay fulfillment per item | Choose pickup, shipping, or both where supported before publishing. Keep an undecided draft editable. |
 | Minimum buyer offer for the item | Compare the item price alone against a private, inclusive floor. Show fees, shipping, and estimated proceeds separately. |
 | Confirmed price and pickup time | A local negotiation becomes pending only after the buyer agrees to both and the app can reserve the item and slot. |
-| ChatGPT for drafts, replaceable local AI for operations | Send selected item photos and notes for drafting. Keep negotiation and sales decisions local. |
+| OpenAI for listings and reply suggestions | The worker sends reviewed listing material or the relevant buyer thread and approved facts. Puter enforces sales decisions. |
 | Phone push and an in-app inbox | Save an actionable event first, then send a discreet notification that opens the item. |
 | Docker-only API and PostgreSQL | Separate development, test and production resources. Use deterministic synthetic seed data for development and integration tests. |
 
@@ -26,7 +26,7 @@ Use the [photo-to-listing implementation checklist](listing-pipeline.md) to trac
 2. **Review a draft.** Show photos beside an editable title, description, category, condition, defects, included parts, suggested price and unanswered questions. Flag uncertain model numbers and claims such as “tested.” Label unsupported price suggestions as estimates. Ask for better photos or manual input when needed.
 3. **Approve terms.** Pick channels, review each public preview, set asking price and private minimum, and choose fulfillment. For shipping, confirm weight, dimensions, service, who pays and returns. For pickup, select a general area and available windows. Show estimated proceeds at asking price and at the minimum. Block publishing with missing required facts or a minimum above the asking price.
 4. **Publish.** Save the approved revision and a separate result for each channel. Editing approved content or terms invalidates queued actions based on the old version. A copied Facebook post stays **Awaiting confirmation** until you record the live URL or confirm publication. A failed eBay post can be retried independently.
-5. **Negotiate.** Open the item to see separate buyer threads, offers and proposed replies. The local model handles routine questions and negotiations within [the rules](local-ai-policy.md). A manual takeover pauses further actions for that thread.
+5. **Negotiate.** Open the item to see separate buyer threads, offers and proposed replies. The OpenAI adapter handles routine questions and negotiations within [the rules](local-ai-policy.md). A manual takeover pauses further actions for that thread.
 6. **Reserve and alert.** A qualifying local agreement reserves the item and time together. The sale panel shows agreed price, date, time zone, pickup instructions, buyer handle, permitted contact details, available history and any outstanding channel updates. A push opens this panel. No pickup slot is required for a shipped order.
 7. **Complete or recover.** Confirm local payment and physical handoff separately. For eBay, reconcile the order, payment and pickup proof or tracking. Show a checklist for ending other listings. A no-show opens a review to reschedule or release. A return, refund or disputed payment also requires review.
 
@@ -38,13 +38,13 @@ Use the [photo-to-listing implementation checklist](listing-pipeline.md) to trac
 | Capture and review | Keep taking pictures while earlier drafts generate. Work through the review queue one item at a time. Approve only the visible revision. |
 | Item detail | Keep the gallery, price, availability and next action at the top. Show channel previews and links, buyer threads, offers, pickup or shipping details, and an activity timeline below. |
 | Inbox and pickups | Prioritize reservations, questions needing facts, expiring offers, pickup reminders and failed synchronization. Open the relevant item and thread, acknowledge, reschedule or take over. |
-| Settings | Configure local model, account connections, pickup windows and buffers, approved meeting points, payment methods, notification devices, backups and a global automation pause. |
+| Settings | Configure OpenAI adapter, account connections, pickup windows and buffers, approved meeting points, payment methods, notification devices, backups and a global automation pause. |
 
 ## Marketplace connections
 
 ### Facebook Marketplace
 
-The [Edge extension plan](edge-extension-plan.md) covers the proposed listing sidebar, an unpublished mixer draft trial, local reply suggestions and the permissions needed for further automation.
+The [Edge extension plan](edge-extension-plan.md) covers the proposed listing sidebar, an unpublished mixer draft trial, OpenAI reply suggestions and the permissions needed for further automation.
 
 Meta documents [partner inventory distribution](https://developers.facebook.com/docs/marketplace/partnerships) and [Page conversations](https://developers.facebook.com/docs/graph-api/reference/page/conversations). Neither establishes access to this personal profile's listings or Messenger threads. Meta also offers its own [Seller app](https://about.fb.com/news/2026/07/introducing-seller-app-facebook-marketplace/), which does not establish third-party access.
 
@@ -69,14 +69,14 @@ Agents work against synthetic fixtures and fake services. The operator can separ
 | Local server | Run the Node.js and TypeScript API with Fastify and shared Zod validation in Docker. Use a worker container for background jobs with a PostgreSQL-backed queue. Keep UI, API and worker in the same repo. |
 | Storage | PostgreSQL in Docker with versioned Prisma migrations. Use repeatable synthetic seeds for development and disposable test databases. Only synthetic demo images belong in Git. Store seller originals and resized copies outside the web root and Git. Use Sharp to orient and strip metadata from outgoing copies. Preview photos for visible addresses, faces and labels. Back up the database and photo folders together and test a restore. |
 | Draft generation | Server-side [OpenAI Responses API with multiple images](https://developers.openai.com/api/docs/guides/images-vision) and [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs). Send approved photos and public notes only. Set a per-item image budget, allow manual drafts, and review [data controls](https://developers.openai.com/api/docs/guides/your-data). [API billing is separate from ChatGPT](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform). |
-| Local inference | Configurable endpoint, model ID, timeout and capabilities. Start with an OpenAI-compatible chat adapter. Test structured responses with a synthetic conversation before enabling a model. No automatic cloud fallback. |
+| Reply and relevance inference | Use GPT-4.1 mini via the worker’s OpenAI Responses API transport. Keep the minimum private, check evidence and preserve manual review. |
 | Notifications | Persist inbox entries and delivery jobs together. Use [Web Push over HTTPS](https://developer.mozilla.org/en-US/docs/Web/API/PushManager/subscribe) with a service worker and a test-notification button. On [iPhone and iPad](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/), plan for Home Screen installation and permission. Retry delivery without duplicating inbox entries. |
-| Access and uptime | Use the dedicated Windows desktop as the initial host. Keep secrets server-side in the OS credential store. Display the last successful sync and whether the local model is available. |
+| Access and uptime | Use the dedicated Windows desktop as the initial host. Keep secrets server-side in the OS credential store. Display the last successful sync and whether the OpenAI adapter is available. |
 | Verification | Vitest with a 90% minimum for each coverage metric. Every HTTP method and route gets a Docker integration test against migrated PostgreSQL. Playwright covers capture, review, mobile layout and recovery. Agents use fake notifications. The seller checks real delivery separately. |
 
 ## Hosting on the dedicated desktop
 
-Keep the dedicated desktop as the host. Run the API, worker and PostgreSQL in their own Docker containers. Use separate Compose projects for development, disposable tests and production, with the production Docker daemon inaccessible to agents. A separate VM or Linux host can provide that boundary. Keep the local model independent so a model swap leaves inventory and manual workflows available. The frontend can use host Vite during development. Serve its built files privately in production.
+Keep the dedicated desktop as the host. Run the API, worker and PostgreSQL in their own Docker containers. Use separate Compose projects for development, disposable tests and production, with the production Docker daemon inaccessible to agents. A separate VM or Linux host can provide that boundary. Keep the OpenAI adapter independent so a model swap leaves inventory and manual workflows available. The frontend can use host Vite during development. Serve its built files privately in production.
 
 - **Phone access.** Use [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) for private HTTPS access from the phone. Publish only the app gateway to host loopback. Keep PostgreSQL internal. Restrict model access to the authorized app service. The operator tests cellular access. Keep the future public eBay notification receiver separate.
 - **Availability.** Let the display turn off and keep the desktop awake while selling. If it sleeps or loses connectivity, sync and new push alerts pause. Configure automatic startup and recovery for the app and [unattended access for Tailscale](https://tailscale.com/docs/how-to/run-unattended). Test whether the chosen model server starts before Windows sign-in. Keep AI actions paused until it is ready.
