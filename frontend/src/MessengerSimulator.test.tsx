@@ -316,6 +316,22 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
   expect(command()).toEqual({ action: 'reply', id: id(5), sku: 'mixer', version: id(1), body: text, source: message.id })
 })
 
+it('shows a pickup question as an editable draft with an unconfirmed time and no offer', async () => {
+  const incoming = { ...message, body: 'Great! I can pick it up today at 3. Where you located?' }
+  const reply = 'I’m in Sherman. Did you mean 3 PM today? Let me check my schedule.'
+  const pickup: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'pickup',
+    fulfillment: 'pickup', reply, uncertainties: ['Pickup time unconfirmed. Clarify AM or PM.'] } }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [pickup] }))
+  render(<App />)
+  await screen.findByText('Local AI · pickup')
+  expect(screen.getByLabelText('Local AI response').textContent).toBe(reply)
+  expect(screen.getByText(/Pickup time unconfirmed/)).toBeTruthy()
+  expect(screen.queryByText(/as USD/)).toBeNull()
+  click('Edit reply')
+  expect(field('Your reply').value).toBe(reply)
+  expect(api).toHaveBeenCalledOnce()
+})
+
 it('shows a structured Local AI suggestion and the original offer amount before editing', async () => {
   const incoming = { ...message, body: 'Best I can do is 300' }
   const offer: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'offer',

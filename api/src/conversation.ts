@@ -1,7 +1,8 @@
 import { conversationRuntime, decision, replyLimit, type Decision } from '../../shared/conversation.ts'
 import { extraTerms } from '../../shared/offer.ts'
 import type { SimulatorDiagnostics } from '../../shared/simulator.ts'
-import { buyerContext, evaluate, review, unavailable, type Context, type SalesPlan } from './sales.ts'
+import { buyerContext, evaluate, review, unavailable, withoutMeasurements, type Context, type SalesPlan } from './sales.ts'
+import { asksArea, checkTimeReference, pickupPreference, privateLocation } from './pickup.ts'
 import type { ConversationModel, Wording } from './simulator-chat.ts'
 import { ChatError, type ChatObserver, type PreviewReason } from './simulator-diagnostics.ts'
 
@@ -35,26 +36,74 @@ function priceReviewReason(reply: string, ctx: Context, proposal: Decision): Pre
   if (mustQuoteAsk && quoted === 0) return counter ? 'missing_counter' : 'missing_detail'
 }
 
-// A rewrite is only a seller preview. Keep verified facts and pickup areas verbatim,
-// and reject new numbers, links, payment claims, commitments and fulfillment terms.
-function wordingReviewReason(reply: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
-  const text = reply.normalize('NFKC').trim().replace(/(\d),(?=\d{3}\b)/g, '$1')
-  const priceIssue = priceReviewReason(text, ctx, proposal)
-  if (priceIssue) return priceIssue
-  if (proposal.intent === 'product' || proposal.intent === 'pickup') {
-    const withoutGreeting = (line: string) => line.replace(/^(?:hi|hello|hey)[,!]?\s+/i, '')
-    if (withoutGreeting(text) !== withoutGreeting(proposal.reply!)) return 'missing_detail'
-    return
+const commitment = /\b(?:hold\w*|held|sav(?:e|ing)|keep(?:ing)? (?:it|this) for|reserv\w*|sold|yours|deal|accept\w*|agreed?|confirmed|guarantee\w*|promise\w*|booked|set aside|all set|locked in|see you|come on over)\b/i
+const otherTerms = /\b(?:paid|pay\w*|cash|refund|deposit|receipt|ship\w*|deliver\w*|free|discount|dollars?|bucks|hundred|thousand|unavailable|not available|isn't available|no longer)\b/i
+const acceptance = /\b(?:yes|yep|sure|sounds (?:good|great|fine)|works for me|that works|i(?:'ll| will| can) take|we can do|you can have)\b/i
+const scheduling = /\b(?:(?:i|we)(?:'ll| can| will) (?:meet|be there|do that)|meet (?:me|you)|you can (?:come|pick|stop)|works (?:great|perfectly)|is (?:fine|perfect)|good to go)\b/i
+
+function pickupReview(text: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
+  const area = ctx.area?.normalize('NFKC').replaceAll('’', "'").trim().toLowerCase()
+  const normalized = text.toLowerCase()
+  const needsClarification = proposal.uncertainties.length > 0
+  if (area && (!needsClarification || asksArea.test(ctx.message)) && !normalized.includes(area)) return 'missing_detail'
+  // Mask the approved place before checking for another meeting point.
+  const rest = area ? normalized.replaceAll(area, '[area]').replaceAll('the [area]', '[area]') : normalized
+  const newLocation = /\b(?:near|beside|behind|opposite|corner of|across from|(?:based|located|pickup is|i'm|i am) (?:at|in))\s+[a-z]/i
+  if (newLocation.test(rest) ||
+      /\b(?:works for me|that works|sounds good|(?:i|we)(?:'m|'re| am| are|'ll be| will be) available)\b/i.test(text)) return 'unsafe_wording'
+  if (needsClarification && !/[?]|\b(?:check|verify|let you know|make sure)\b/i.test(text)) return 'missing_detail'
+}
+
+// Check accessory names against affirmative inclusion statements. This works for
+// any product, without a catalog of parts specific to the example listings.
+function unsupportedInclusion(text: string, knowledge: string) {
+  const inclusion = /\b(?:includes?|included|comes? with|has(?! (?:not|been)\b))\b/i
+  const facts = knowledge.toLowerCase().split(/[.!?\n]/)
+    .filter(line => inclusion.test(line) && !/\b(?:no|not|without|missing|unverified|unknown)\b/.test(line))
+  const approved = new Set(facts.join(' ').match(/\p{L}+/gu))
+  for (const line of text.toLowerCase().split(/[.!?]|\bbut\b/)) {
+    const claim = inclusion.exec(line)
+    if (!claim || /\b(?:check|verify|whether|unsure|not sure)\b/.test(line)) continue
+    const parts = claim[0] === 'included' ? line.slice(0, claim.index) : line.slice(claim.index + claim[0].length)
+    const names = parts.replace(/\b(?:a|an|the|and|is|are|also|both|yes|it|with)\b/g, '').match(/\p{L}+/gu)
+    if (names?.some(word => !approved.has(word))) return true
   }
-  const prose = text.replace(/\$\s*\d+(?:\.\d+)?/, '').replaceAll('’', "'").replace(/\s+/g, ' ')
-  const commitment = /\b(?:hold\w*|held|save\w*|keep|reserv\w*|sold|yours|deal|accept\w*|agree\w*|confirm\w*|guarantee\w*|promise\w*|book\w*|set aside|all set|locked in)\b/i
-  const otherTerms = /\b(?:paid|pay\w*|cash|refund|deposit|receipt|ship\w*|deliver\w*|meet|address|street|today|tomorrow|tonight|noon|free|discount|dollars?|bucks|hundred|thousand|unavailable|not available|isn't available|no longer)\b/i
-  const newDetails = /\b(?:includes?|included|comes with|tested|warranty|guaranteed|condition|brand new|located|pickup is (?:at|in)|pick it up (?:at|in)|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i
-  const acceptance = /\b(?:yes|yep|sure|sounds (?:good|great|fine)|works for me|that works|i(?:'ll| will| can) take|we can do|you can have)\b/i
-  if (/[^\p{L}\p{Zs}.,?!'“”"—-]|\w\.\w/u.test(prose) || extraTerms.test(prose) || newDetails.test(prose) ||
-      commitment.test(prose) || otherTerms.test(prose) ||
+  return false
+}
+
+function productReview(text: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
+  // A paraphrase must not turn an unknown into a verified condition or add accessories.
+  if (proposal.uncertainties.length && !/\b(?:check|verify|unsure|not sure|don't know|not tested|untested|can't confirm)\b/i.test(text)) return 'missing_detail'
+  if (/\b(?:(?<!whether |if )it works|it is working|it's working|tested and working|works (?:well|great|perfectly))\b/i.test(text) &&
+      !/\btested and working\b/i.test(ctx.knowledge)) return 'unsafe_wording'
+  if (unsupportedInclusion(text, ctx.knowledge)) return 'unsafe_wording'
+}
+
+// Validate terms, not the phrasing of a seller's draft. A buyer's time is only
+// evidence for clarification, never permission to reserve an item or a slot.
+function wordingReviewReason(reply: string, ctx: Context, proposal: Decision): PreviewReason | undefined {
+  const text = reply.normalize('NFKC').trim().replace(/(\d),(?=\d{3}\b)/g, '$1').replaceAll('’', "'").replace(/\s+/g, ' ')
+  let checked = text
+  // A trailing smile is tone. Keep currency, handshake and other symbols subject
+  // to the normal checks, and require an explicit stock answer in the text.
+  if (proposal.intent === 'availability') checked = text.replace(/[☺🙂😊😀😃😄😁]\uFE0F?$/u, '')
+  if (proposal.intent === 'pickup') checked = checkTimeReference(text, ctx.message) ?? text
+  if (proposal.intent === 'product') checked = withoutMeasurements(text, ctx.knowledge)
+  const priceIssue = priceReviewReason(checked, ctx, proposal)
+  if (priceIssue) return priceIssue
+  const prose = checked.replace(/\$\s*\d+(?:\.\d+)?/, '')
+  if (/[^\p{L}\p{Zs}.,?!'“”"—-]|\w\.\w/u.test(prose) || extraTerms.test(prose) || privateLocation.test(prose) ||
+      commitment.test(prose) || otherTerms.test(prose) || scheduling.test(prose) ||
+      /\b(?:today|tomorrow|tonight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(prose) ||
       (proposal.intent === 'offer' && acceptance.test(prose))) return 'unsafe_wording'
-  if (proposal.intent === 'availability' && !/\b(?:available|still here)\b/i.test(text)) return 'missing_detail'
+  if (proposal.intent === 'pickup') return pickupReview(text, ctx, proposal)
+  if (proposal.intent === 'product') return productReview(prose, ctx, proposal)
+  if (/\b(?:includes?|included|comes with|tested|warranty|guaranteed|condition|brand new|located|pickup is (?:at|in)|pick it up (?:at|in)|meet)\b/i.test(prose)) return 'unsafe_wording'
+  if (proposal.intent === 'availability') {
+    if (/\b(?:out of stock|(?:not|isn't|aren't) (?:currently |still )?(?:available|in stock)|don't have)\b/i.test(text) ||
+        /\b(?:whenever|any ?time|ready for pickup)\b/i.test(text)) return 'unsafe_wording'
+    if (!/\b(?:available|still here|in stock|still have|up for sale|i have (?:it|this))\b/i.test(text)) return 'missing_detail'
+  }
   if (proposal.itemCents !== null && !(/\b(?:pick(?:\s+it)?\s*up|collect)\b/i.test(text) && text.includes('?'))) {
     return 'missing_detail'
   }
@@ -93,11 +142,20 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
   // Only a counter or an asking-price question authorizes quoting the public ask.
   let input: Wording
   if (proposal.intent === 'offer') {
-    const quote = outcome === 'counter' || proposal.itemCents === null ? 'asking' : 'omit'
-    input = { intent: 'offer', guidance: proposal.reply, quote }
+    const quote = outcome === 'counter' || proposal.itemCents === null
+    input = { intent: 'offer', askingPrice: quote ? '$' + (ctx.ask / 100).toFixed(2) : null,
+      requestPickup: proposal.itemCents !== null }
   } else {
-    const { message, history } = buyerContext(ctx)
-    input = { intent: proposal.intent, guidance: proposal.reply, message, history }
+    const { message, history, knowledge } = buyerContext(ctx)
+    if (proposal.intent === 'availability') {
+      input = { intent: 'availability', message, history, facts: { itemAvailable: true } }
+    } else if (proposal.intent === 'pickup') {
+      input = { intent: 'pickup', message, history, uncertainties: proposal.uncertainties,
+        facts: { pickupArea: ctx.area || undefined }, preference: pickupPreference(message) }
+    } else {
+      input = { intent: 'product', message, history, uncertainties: proposal.uncertainties,
+        facts: { itemAvailable: true, knowledge, fulfillment: ctx.fulfillment ?? 'pickup' } }
+    }
   }
   try {
     const reply = await model.word(input, request)
@@ -109,6 +167,11 @@ export async function suggestReply(ctx: Context, model: ConversationModel,
       const wording = reason === 'unsafe_wording' || reason === 'missing_detail'
       let explanation = 'Check the price or private terms.'
       if (wording) explanation = 'Check the suggested terms.'
+      if (wording && proposal.intent === 'availability') {
+        explanation = reason === 'missing_detail'
+          ? 'Qwen didn’t clearly answer the stock question.'
+          : 'Qwen’s stock answer included an unsupported claim or commitment.'
+      }
       if (reason === 'unapproved_price') explanation = 'Qwen quoted a price the sales rules didn’t allow.'
       return { outcome: 'review', proposal: review(source, explanation + ' Retry or write a reply.'),
         code: wording ? 'wording_review' : 'price_review', reason, replyChars: reply.length }

@@ -42,6 +42,49 @@ it('uses only approved testing and inclusion evidence and leaves the pickup loca
   expect((await decide('Where do I pick it up?', { area: '' })).action).toBe('review')
 })
 
+it('separates a proposed pickup time from an offer without promising a slot', async () => {
+  const message = 'Great! I can pick it up today at 3. Where you located?'
+  const history = [{ sender: 'buyer' as const, body: 'Will you accept 170?' }]
+  const propose: Propose = async ({ source }) => ({ source, intent: 'pickup_area', amount: null, greet: false })
+  for (const interpret of [propose, rulesOnly]) {
+    const result = await evaluate({ ...context, message, history }, interpret)
+    expect(result).toMatchObject({ outcome: 'draft', proposal: { action: 'draft', intent: 'pickup',
+      itemCents: null, currency: null, slot: null, fulfillment: 'pickup', reply: expect.stringContaining('Lakeview') } })
+    expect(result.proposal.uncertainties.join(' ')).toMatch(/time/i)
+  }
+  for (const body of ['Will you accept 170? Where are you located?', 'I can pick up at 3 for $120. Where?',
+    'Pickup at 3 for 120?', 'Pickup at 30. Where?', 'Can you deliver today at 3?', 'Hold it until 3.',
+    'Pickup at 3 dollars.', 'What is your exact address?', 'I can pick up at 3. Call 555-0100.']) {
+    expect((await evaluate({ ...context, message: body, history }, propose)).proposal, body)
+      .toMatchObject({ action: 'review', reply: null })
+  }
+  expect((await evaluate({ ...context, message, fulfillment: 'shipping' }, propose)).proposal.action).toBe('review')
+})
+
+it('keeps day and clock preferences separate from prices, quantities and other terms', async () => {
+  for (const message of ['I can pick up tomorrow', 'Can I come by around 3?', 'I can collect it at 13:30.',
+    '3 PM?', 'How about tomorrow at 11:45 am?']) {
+    expect(await decide(message), message).toMatchObject({ intent: 'pickup', action: 'draft',
+      itemCents: null, slot: null, uncertainties: [expect.stringContaining('unconfirmed')] })
+  }
+  const interpret: Propose = async ({ source }) => ({ source, intent: 'pickup_time', amount: null, greet: false })
+  for (const message of ['Pickup at 25:00', 'Pickup at 13 pm', 'Pickup at 3:80', 'Pickup at 3 or 4',
+    'Pickup at 3.50', 'How about 3?', 'Pickup at 3 items', 'I can do 3% today', 'Pickup at 3% off']) {
+    expect((await evaluate({ ...context, message }, interpret)).proposal, message)
+      .toMatchObject({ action: 'review', reply: null })
+  }
+})
+
+it('accepts only approved measured quantities when interpreting product questions', async () => {
+  const interpret: Propose = async ({ source }) => ({ source, intent: 'product', amount: null, greet: false })
+  const check = async (message: string) => (await evaluate({ ...context, message,
+    knowledge: 'Capacity 5 quarts. Rated 325 W.' }, interpret)).proposal
+  expect(await check('Is it 5 qt and 325 watts?')).toMatchObject({ intent: 'product', itemCents: null, action: 'draft' })
+  for (const message of ['Can I get the 5 qt for 120?', 'Is it 6 qt?', 'Does it weigh 5 lbs?', 'Only $5 qt?']) {
+    expect(await check(message), message).toMatchObject({ action: 'review', reply: null })
+  }
+})
+
 it('compares cents, counters only at ask and never commits to a pickup', async () => {
   const offer = await decide('Would you take $140? I can pick up this afternoon.')
   expect(offer).toMatchObject({ intent: 'offer', itemCents: 14000, currency: 'USD',

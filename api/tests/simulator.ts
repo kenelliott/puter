@@ -288,8 +288,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect(interpret.mock.calls[0][0]).toMatchObject({
       message: 'Best I can do is 300', history: [{ sender: 'buyer', body: 'Would you take $250?' }],
     })
-    expect(chat).toHaveBeenCalledWith({ intent: 'offer', quote: 'omit',
-      guidance: 'What specific date and time could you pick it up? I’ll check availability.' },
+    expect(chat).toHaveBeenCalledWith({ intent: 'offer', askingPrice: null, requestPickup: true },
     expect.objectContaining({ observer: expect.objectContaining({ headers: expect.any(Function) }) }))
     expect(JSON.stringify(chat.mock.calls[0][0])).not.toMatch(/30000|minimum|leo|maya|counters|400/i)
     expect(JSON.stringify(last)).not.toMatch(/30000|minimum|counters/i)

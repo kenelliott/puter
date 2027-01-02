@@ -1,10 +1,11 @@
 import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
 import type { Decision } from '../../shared/conversation.ts'
 import { ChatError } from './simulator-diagnostics.ts'
+import { asksArea, pickupPreference, privateLocation } from './pickup.ts'
 import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
 
 export { model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v4'
+export const policy = 'facebook-pickup-v5'
 export type Context = {
   fulfillment?: 'pickup' | 'shipping' | 'both'
   source: string; message: string; knowledge: string; area: string
@@ -52,16 +53,45 @@ function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Dec
     reply: price + 'What specific date and time could you pick it up? I’ll check availability.' }
 }
 
-/** This is both the offline reply and the approved guidance for the wording stage. */
+// The offline draft stays local. Qwen gets the approved area and the buyer's
+// preference separately so it can answer both parts without promising a slot.
+function pickupDraft(ctx: Context, reading: Interpretation, base: Decision): Decision {
+  const { source, message, area } = ctx
+  const preference = pickupPreference(message)
+  if (!preference && /[\d$€£¥]/.test(message)) return review(source, 'Check the pickup time and terms.')
+  const location = reading.intent === 'pickup_area' || asksArea.test(message)
+  if (location && !area && !preference) return review(source, 'Confirm a general pickup area')
+  const lines: string[] = []
+  const uncertainties: string[] = []
+  if (location && area) lines.push('Pickup is in the ' + area + ' area.')
+  if (location && !area) {
+    uncertainties.push('General pickup area missing')
+    lines.push('Let me check the pickup location.')
+  }
+  if (preference || !location) {
+    uncertainties.push(preference?.ambiguous ? 'Pickup time unconfirmed. Clarify AM or PM.' : 'Pickup time unconfirmed.')
+    if (preference?.ambiguous) lines.push('Did you mean ' + preference.time + ' AM or PM?')
+    lines.push('Let me check my schedule.')
+  }
+  return { ...base, intent: 'pickup', fulfillment: 'pickup', uncertainties, reply: lines.join(' ') }
+}
+
+/** Select a safe action and provide the deterministic Rules only reply. */
 function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Decision {
-  const { source, message, area, knowledge, ask } = ctx
+  const { source, message, knowledge, ask } = ctx
   const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
   if (reading.intent === 'review') {
     return review(source, 'Puter couldn’t identify a supported question or offer. Review the message and reply manually.')
   }
   if (reading.intent === 'offer') return offer(ctx, reading, history, base)
-  // A misclassification must not silently discard a price, time or delivery condition.
-  if (reading.amount !== null || /[\d$€£]/.test(message) || extraTerms.test(message)) {
+  if (reading.amount !== null || extraTerms.test(message)) {
+    return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
+  }
+  if (reading.intent === 'pickup_area' || reading.intent === 'pickup_time') return pickupDraft(ctx, reading, base)
+  // A misclassification must not silently discard an offer. A product question
+  // can mention a measurement that appears in the approved facts.
+  if (/[$€£¥]/.test(message) || (/\d/.test(message) &&
+      (reading.intent !== 'product' || !verifiedMeasurements(message, knowledge)))) {
     return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
   }
   switch (reading.intent) {
@@ -71,18 +101,32 @@ function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Deci
     case 'hook':
     case 'working_and_hook':
       return { ...base, intent: 'product', ...product(knowledge, reading.intent) }
-    case 'pickup_area':
-      return area ? { ...base, intent: 'pickup', fulfillment: 'pickup', reply: 'Pickup is in the ' + area + ' area.' }
-        : review(source, 'Confirm a general pickup area')
+    case 'product':
+      return { ...base, intent: 'product', reply: 'Let me check that for you.',
+        uncertainties: knowledge.trim() ? [] : ['No approved product details'] }
     case 'asking_price':
       return { ...base, intent: 'offer', reply: 'I’m asking $' + (ask / 100).toFixed(2) + '.' }
   }
 }
 
+const measurement = /\b\d+(?:\.\d+)?(?:\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?)?\s*(?:quarts?|qt|watts?|w|volts?|v|hz|inches|cm|mm|lbs?|oz)\b/gi
+
+/** Strip only measurements supported by the same unit and value in Agent knowledge. */
+export function withoutMeasurements(text: string, knowledge: string) {
+  const normalize = (value: string) => value.toLowerCase().replace(/to|[–—]/g, '-')
+    .replace(/\s/g, '').replace(/quarts?$/, 'qt').replace(/watts?$/, 'w')
+  const known = new Set((knowledge.match(measurement) ?? []).map(normalize))
+  return text.replace(measurement, value => known.has(normalize(value)) ? '' : value)
+}
+
+function verifiedMeasurements(text: string, knowledge: string) {
+  return !/\d/.test(withoutMeasurements(text, knowledge))
+}
+
 /** The sidebar only knows pasted buyer messages. Never infer a seller turn from a copied draft. */
 export function buyerContext(ctx: Context): Input {
   const history = (ctx.history ?? []).filter(turn => turn.sender === 'buyer').slice(-4)
-    .filter(turn => !suspicious.test(turn.body))
+    .filter(turn => !suspicious.test(turn.body) && !privateLocation.test(turn.body))
     .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
   return { source: ctx.source, message: ctx.message, knowledge: ctx.knowledge, history }
 }
@@ -102,6 +146,7 @@ export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPla
   if (suspicious.test(message)) {
     return { outcome: 'review', proposal: review(source, 'Suspicious request or payment claim') }
   }
+  if (privateLocation.test(message)) return { outcome: 'review', proposal: review(source, 'Review the requested pickup details.') }
   const quote = offerEvidence(message)
   if (quote && supportsPrice(quote, input.history)) {
     if (quote.cents > ctx.ask) return { outcome: 'review', proposal: review(source, 'Check the offer amount'),

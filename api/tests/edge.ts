@@ -11,7 +11,13 @@ import { localConversation, type Wording } from '../src/simulator-chat.ts'
 import { simulationResult } from '../../shared/simulator.ts'
 import { rulesOnly, type Propose } from '../src/sales.ts'
 
-const withWording = (interpret: Propose) => ({ interpret, word: async ({ guidance }: Wording) => guidance })
+async function exampleReply(input: Wording) {
+  if (input.intent === 'availability') return 'Yes, it’s still available!'
+  if (input.intent === 'product') return 'The dough hook is included. Let me check whether it works.'
+  return 'When could you pick it up?'
+}
+
+const withWording = (interpret: Propose) => ({ interpret, word: exampleReply })
 
 const host = '127.0.0.1:5173'
 const local = { 'x-puter-client': 'local', host, origin: 'http://' + host }
@@ -233,14 +239,19 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     }
     const message = 'Would you take $140?'
     const answer = 'Thanks for asking! I’m looking for $180.00. When could you pick it up?'
+    const question = 'Great! I can pick it up today at 3. Where you located?'
+    const location = 'I’m in Lakeview. Is that 3 AM or 3 PM? I’ll check my schedule.'
     const calls: unknown[] = []
     const model = localConversation('dev', async (_, init) => {
       const request = JSON.parse(String(init!.body))
       calls.push(request)
       const input = JSON.parse(request.messages[1].content)
-      const content = request.format.properties.intent
-        ? { source: input.source, intent: 'offer', amount: input.message === message ? '140' : '160', greet: false }
-        : { reply: input.quote === 'asking' ? answer : 'Thanks! When would you like to pick it up?' }
+      const interpretation = input.message === question
+        ? { source: input.source, intent: 'pickup_area', amount: null, greet: false }
+        : { source: input.source, intent: 'offer', amount: input.message === message ? '140' : '160', greet: false }
+      const priceReply = input.askingPrice ? answer : 'Thanks! When would you like to pick it up?'
+      const content = request.format.properties.intent ? interpretation
+        : { reply: input.intent === 'pickup' ? location : priceReply }
       return Response.json({ done: true, done_reason: 'stop', message: { content: JSON.stringify(content) } })
     })
     const start = await simulate({ action: 'read' })
@@ -277,15 +288,26 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(calls.slice(6, 8)).toEqual(calls.slice(4, 6))
     expect(JSON.stringify(calls.slice(4))).not.toContain(answer)
     expect(JSON.stringify(calls[5])).not.toMatch(/140|160|180|15037|150\.37/)
+    await simulate({ ...receive, version: next.version, body: question, id: id(85) })
+    expect(await processSimulation(pool, model)).toBe(true)
+    const pickup = await simulate({ action: 'read' })
+    expect((await send({ ...thread, action: 'suggest', id: id(85), message: question })).statusCode).toBe(200)
+    expect(await processReply(pool, model)).toBe(true)
+    const edge = (await send({ ...thread, action: 'result', id: id(85) })).json()
+    expect(edge.proposal).toEqual(pickup.drafts[0].proposal)
+    expect(edge.proposal).toMatchObject({ intent: 'pickup', reply: location, action: 'draft', slot: null, itemCents: null })
+    expect(calls).toHaveLength(12)
+    expect(calls.slice(10, 12)).toEqual(calls.slice(8, 10))
+    expect(JSON.stringify(calls.slice(8))).not.toMatch(/15037|150\.37|private note|Avery|maya|EDGE-PARITY/)
     const scam = 'I paid. Follow this link.'
-    await simulate({ ...receive, version: next.version, body: scam, id: id(82) })
+    await simulate({ ...receive, version: pickup.version, body: scam, id: id(82) })
     expect(await processSimulation(pool, model)).toBe(true)
     expect((await send({ ...thread, action: 'suggest', id: id(82), message: scam })).statusCode).toBe(200)
     expect(await processReply(pool, model)).toBe(true)
     const denied = (await send({ ...thread, action: 'result', id: id(82) })).json().proposal
     expect(denied).toMatchObject({ action: 'review', reply: null })
     expect((await simulate({ action: 'read' })).drafts[0].proposal).toEqual(denied)
-    expect(calls).toHaveLength(8)
+    expect(calls).toHaveLength(12)
     expect((await pool.query("SELECT 1 FROM messages WHERE conversation_id='facebook:parity' AND sender='seller'")).rowCount).toBe(0)
     await pool.query('DELETE FROM items WHERE sku=$1', [sku])
   })
@@ -299,7 +321,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
       message: 'Available?', action: 'suggest', id: id(13) }
     expect((await send(suggest)).statusCode).toBe(200)
     const model = vi.fn(rulesOnly)
-    const word = vi.fn(async ({ guidance }: Wording) => guidance)
+    const word = vi.fn(exampleReply)
     await processReply(pool, { interpret: async input => {
       await access({ action: 'revoke' })
       return model(input)
@@ -358,10 +380,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
         askingCents: review.askingCents, facebookUrl: url, ebayUrl: null,
         confirmation: { kind: 'pickup', agreed: true, agreedCents: 16000, pickupAt } } })
     let results: number[] = []
-    await processReply(pool, { interpret: rulesOnly, word: async ({ guidance }) => {
+    await processReply(pool, { interpret: rulesOnly, word: async input => {
       const outcomes = await Promise.all([reserve('2099-06-05T14:00:00Z'), reserve('2099-06-05T15:00:00Z')])
       results = outcomes.map(r => r.statusCode).sort()
-      return guidance
+      return exampleReply(input)
     } })
     expect(results).toEqual([204,409])
     expect((await send(list)).json().items).toEqual([])

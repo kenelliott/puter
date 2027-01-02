@@ -178,7 +178,7 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'Local AI'}</button>)}
     </div>
     <p>{engine === 'rules' ? 'Matches common questions and offers without a model.' :
-      'Uses the same Qwen assistant as Edge. It sees up to four earlier buyer messages. Puter keeps your minimum private.'}</p>
+      'Uses the same Qwen assistant as Edge. It drafts from approved facts and up to four earlier buyer messages. Puter keeps your minimum private.'}</p>
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :
       <div className="sim-placeholder">
         {last ? <><Check size={18} /> Reply added to this test.</> :

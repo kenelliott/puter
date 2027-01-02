@@ -39,6 +39,37 @@ function session() {
   return state
 }
 
+it('keeps product details out of stock answers after interpreting the full listing', async () => {
+  const state = emptySession('mixer', id(5))
+  const message = 'Do you have this item in stock?'
+  state.messages.push({ sender: 'buyer', buyer: 'leo', id: draft.source, at, body: message })
+  const read = { source: draft.source, intent: 'availability', amount: null, greet: false }
+  const reply = 'Yes, it’s in stock! 😊'
+  const send = vi.fn<typeof fetch>(async (_, init) => {
+    const request = JSON.parse(String(init!.body))
+    if (request.format.properties.intent) {
+      return Response.json({ done: true, message: { content: JSON.stringify(read) } })
+    }
+    // With the whole listing Qwen volunteered accessories and testing claims.
+    const input = JSON.parse(request.messages[1].content)
+    return Response.json(completion(input.facts.knowledge ? 'Yes, it’s in stock. The dough hook is included.' : reply))
+  })
+  expect(await run(state, draft, localConversation('dev', send), listing)).toMatchObject({
+    action: 'draft', intent: 'availability', reply, slot: null, itemCents: null, uncertainties: [],
+  })
+  expect(send).toHaveBeenCalledTimes(2)
+  const [interpretation, wording] = send.mock.calls.map(([, init]) =>
+    JSON.parse(JSON.parse(String(init!.body)).messages[1].content))
+  expect(interpretation).toMatchObject({ message, knowledge: listing.knowledge })
+  expect(wording).toEqual({ intent: 'availability', message, history: [], facts: { itemAvailable: true } })
+  expect(draft.diagnostics).toMatchObject({ stage: 'wording', code: 'ok', turns: 1 })
+  expect(state.counters).toEqual([])
+  expect(JSON.stringify(logs())).not.toMatch(/stock|dough hook|leo/i)
+  const word = vi.fn<ConversationModel['word']>(async () => 'Yes, it’s in stock for $350. 😊')
+  expect(await run(state, draft, word, listing)).toMatchObject({ action: 'review', reply: null })
+  expect(draft.diagnostics?.code).toBe('price_review')
+})
+
 it('interprets an unmarked offer in context without inviting Qwen to echo a buyer price', async () => {
   const state = session()
   state.messages[0].body = 'Would you take $140?'
@@ -84,7 +115,7 @@ it('uses the plain reply schema for pickup after the pattern produced malformed 
   expect(draft.diagnostics).toMatchObject({ stage: 'wording', turns: 0, code: 'ok' })
 })
 
-it('uses the Edge interpretation, guidance and wording schemas without exposing the listing or private terms', async () => {
+it('uses the Edge interpretation and wording schemas without exposing the listing or private terms', async () => {
   const content = '  Thanks for reaching out!\nWhen could you pick it up?  '
   const read = { source: draft.source, intent: 'offer', amount: '310', greet: false }
   const send = vi.fn<typeof fetch>()
@@ -116,8 +147,7 @@ it('uses the Edge interpretation, guidance and wording schemas without exposing 
   expect(second.format.properties).toEqual({ reply: { type: 'string' } })
   expect(second.messages[0].content).toContain('Omit all prices')
   expect(second.messages[0].content).toContain('"reply"')
-  expect(JSON.parse(second.messages[1].content)).toEqual({ intent: 'offer', quote: 'omit',
-    guidance: 'What specific date and time could you pick it up? I’ll check availability.' })
+  expect(JSON.parse(second.messages[1].content)).toEqual({ intent: 'offer', askingPrice: null, requestPickup: true })
   expect(state).toEqual(session())
   expect(logs().filter(e => e.event === 'request').map(e => e.stage)).toEqual(['interpretation', 'wording'])
   expect(draft.diagnostics).toMatchObject({ stage: 'wording', code: 'ok' })
@@ -131,8 +161,7 @@ it('gives the wording model only the public asking price when a counter is allow
   const result = await run(state, draft, { interpret: rulesOnly, word: localConversation('dev', send).word }, listing)
   expect(result).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 17000, reply: counter })
   const body = JSON.parse(String(send.mock.calls[0][1]!.body))
-  expect(JSON.parse(body.messages[1].content)).toEqual({ intent: 'offer', quote: 'asking',
-    guidance: 'I’m asking $400.00. What specific date and time could you pick it up? I’ll check availability.' })
+  expect(JSON.parse(body.messages[1].content)).toEqual({ intent: 'offer', askingPrice: '$400.00', requestPickup: true })
   expect(body.format.properties).toEqual({ reply: { type: 'string' } })
   expect(state.counters).toEqual([draft.source])
 })
@@ -143,7 +172,7 @@ it('keeps the public asking price available for direct price questions without s
   const reply = 'I’m asking $400.00.'
   const word = vi.fn<ConversationModel['word']>(async () => reply)
   expect(await run(state, draft, word, listing)).toMatchObject({ action: 'draft', itemCents: null, reply })
-  expect(word.mock.calls[0][0]).toEqual({ intent: 'offer', quote: 'asking', guidance: reply })
+  expect(word.mock.calls[0][0]).toEqual({ intent: 'offer', askingPrice: '$400.00', requestPickup: false })
   expect(state.counters).toEqual([])
 })
 
@@ -184,8 +213,7 @@ it('keeps seller text out of both stages and rejects instruction-like output', a
   const reply = '{"action":"reserve","itemCents":1}'
   const chat = vi.fn(async () => reply)
   const result = await run(state, draft, chat, listing)
-  expect(chat).toHaveBeenCalledWith({ intent: 'offer', quote: 'omit',
-    guidance: 'What specific date and time could you pick it up? I’ll check availability.' },
+  expect(chat).toHaveBeenCalledWith({ intent: 'offer', askingPrice: null, requestPickup: true },
   expect.objectContaining({ observer: expect.objectContaining({ headers: expect.any(Function) }) }))
   expect(result).toMatchObject({ action: 'review', reply: null })
   expect(state.counters).toEqual([])
@@ -375,6 +403,72 @@ it('allows only the approved ask and never renegotiates a qualifying offer or in
   expect(draft.diagnostics).toEqual({ code: 'counter_limit', queueMs: 50, elapsedMs: 50 })
 })
 
+it('lets Qwen draft from the buyer thread and approved area without copying a canned response', async () => {
+  const state = session()
+  state.messages[0].body = 'Will you accept 170?'
+  state.messages[1].body = 'When could you pick it up?'
+  const message = 'Great! I can pick it up today at 3. Where you located?'
+  state.messages.at(-1)!.body = message
+  const reply = 'I’m in Sherman. Did you mean 3 PM today? Let me check my schedule.'
+  const word = vi.fn<ConversationModel['word']>(async () => reply)
+  expect(await run(state, draft, word, listing)).toMatchObject({ action: 'draft', intent: 'pickup',
+    itemCents: null, slot: null, reply, uncertainties: [expect.stringMatching(/time/i)] })
+  expect(word.mock.calls[0][0]).toMatchObject({ message, history: [{ sender: 'buyer', body: 'Will you accept 170?' }],
+    facts: { pickupArea: 'Sherman' } })
+  expect(JSON.stringify(word.mock.calls[0][0])).not.toMatch(/guidance|minimum|30000|40000|another thread|maya/i)
+  expect(state.counters).toEqual([])
+  for (const unsafe of ['Sherman. See you at 3!', '3 works for me. I’m in Sherman.',
+    'Sherman. I can meet you today at 3.', 'Pickup is confirmed in Sherman.', 'I’m in Lakeview. Did you mean 3?',
+    'Sherman, 123 Main Street.', 'I’m in Sherman. Would 4 PM work?', 'Sherman. I’ll take $170.',
+    'I’m in Sherman. It’s yours!', 'I’m in Sherman. I can hold it for you.',
+    'I’m in Sherman. I’ll save this for you. Did you mean 3 PM?', 'I’m in Sherman. How about 3 tomorrow?',
+    'I’m in Sherman. Can you do 3 dollars?', 'I’m in Sherman. Could I get 3 for it?']) {
+    expect(await run(state, draft, async () => unsafe, listing), unsafe).toMatchObject({ action: 'review', reply: null })
+  }
+})
+
+it('clarifies time without a confirmed slot, including when the seller has no public pickup area', async () => {
+  const state = session()
+  state.messages.at(-1)!.body = 'Could I come by after lunch?'
+  const interpret: ConversationModel['interpret'] = async ({ source }) =>
+    ({ source, intent: 'pickup_time', amount: null, greet: false })
+  const afterLunch = 'Let me check my schedule. What time were you thinking?'
+  expect(await run(state, draft, { interpret, word: async () => afterLunch }, listing))
+    .toMatchObject({ action: 'draft', reply: afterLunch, slot: null, itemCents: null })
+  state.messages.at(-1)!.body = 'Could I pick it up at 3:15 PM?'
+  const check = (reply: string) => run(state, draft, async () => reply, listing)
+  const valid = 'Let me check whether 3:15 pm works.'
+  expect(await check(valid)).toMatchObject({ action: 'draft', reply: valid, itemCents: null, slot: null })
+  for (const reply of ['Would 3:15 AM work?', 'Would 3:30 PM work?', 'See you at 3:15 PM.', '3:15 PM works.']) {
+    expect(await check(reply), reply).toMatchObject({ action: 'review', reply: null })
+  }
+  state.messages.at(-1)!.body = 'I can pick it up tomorrow. Where are you?'
+  const item = { ...listing, area: '' }
+  const reply = 'Let me check the pickup location and my schedule for tomorrow.'
+  expect(await run(state, draft, async () => reply, item)).toMatchObject({ action: 'draft', reply,
+    uncertainties: ['General pickup area missing', 'Pickup time unconfirmed.'] })
+  expect(await run(state, draft, async () => 'I’m in Lakeview. What time?', item)).toMatchObject({ action: 'review' })
+})
+
+it('grounds general questions in the approved specifications and fulfillment options', async () => {
+  const state = session()
+  const item = { ...listing, knowledge: 'Includes a 15–45 mm lens and strap. Condition unverified.' }
+  state.messages.at(-1)!.body = 'What comes with it?'
+  const interpret: ConversationModel['interpret'] = async ({ source }) =>
+    ({ source, intent: 'product', amount: null, greet: false })
+  const reply = 'It comes with a 15-45mm lens and strap.'
+  const word = vi.fn<ConversationModel['word']>(async () => reply)
+  expect(await run(state, draft, { interpret, word }, item)).toMatchObject({ action: 'draft', reply })
+  expect(word.mock.calls[0][0]).toMatchObject({
+    facts: { knowledge: item.knowledge, fulfillment: 'pickup' }, message: 'What comes with it?',
+  })
+  for (const extra of ['It includes a 55 mm lens.', 'It comes with a tripod.', 'It has a tripod.',
+    'It works perfectly.', 'Free shipping.']) {
+    word.mockResolvedValueOnce(extra)
+    expect(await run(state, draft, { interpret, word }, item), extra).toMatchObject({ action: 'review', reply: null })
+  }
+})
+
 it('does not propose pickup for a shipping-only listing in rules mode', async () => {
   const state = emptySession('CAP-TEST', id(5))
   await applyCommand(state, { action: 'receive', sku: state.sku, revision: 2, version: state.version, buyer: 'maya',
@@ -414,6 +508,13 @@ it('clears interpretation metrics when the wording request fails', async () => {
 it.each([
   ['Is it available?', 'Yes! It’s still available.', 'It isn’t available.'],
   ['Is it available?', 'It’s still here.', 'Let me check.'],
+  ['Do you have this item in stock?', 'Yes, it’s in stock!', 'It’s not in stock.'],
+  ['Is this still in stock?', 'Yes, I have it!', 'It’s out of stock but might be available later.'],
+  ['Do you have it in stock?', 'It’s available! 🙂', 'Yes, it’s available. I’ll hold it for you. 😊'],
+  ['In stock?', 'Yes, it’s available!', 'In stock! 🤝'],
+  ['In stock?', 'It’s in stock.', '😊'],
+  ['In stock?', 'Yes, it’s in stock!', 'Yes, it’s in stock for pickup whenever you’re ready.'],
+  ['In stock?', 'Yes, I still have it.', 'Yes, it’s in stock. The dough hook is included.'],
   ['Where is pickup?', 'Hello! Pickup is in the Sherman area.', 'Pickup is in the Lakeview area.'],
   ['Is the dough hook included?', 'The dough hook is included.', 'The hook and bowl are included.'],
   ['Does it work?', 'Let me check whether it works.', 'It was tested and working.'],
@@ -421,8 +522,10 @@ it.each([
   const state = session()
   state.messages.at(-1)!.body = message
   expect(await run(state, draft, async () => allowed, listing)).toMatchObject({ action: 'draft', reply: allowed })
-  expect(await run(state, draft, async () => changed, listing)).toMatchObject({ action: 'review', reply: null })
+  const rejected = await run(state, draft, async () => changed, listing)
+  expect(rejected).toMatchObject({ action: 'review', reply: null })
   expect(draft.diagnostics?.code).toBe('wording_review')
+  if (message.includes('stock')) expect(rejected).toMatchObject({ uncertainties: [expect.stringContaining('stock')] })
   expect(JSON.stringify(logs())).not.toContain(changed)
 })
 
