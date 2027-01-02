@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import { openAI } from './openai.ts'
 
-// Both entry points accept the same evidence and show the same seller-reviewed proposal.
+// The seller reviews every draft. Only the application supplies decision fields.
 export const buyerMessage = z.string().trim().min(1).max(1500)
-export const replyLimit = 500
+export const replyLimit = 4096
 export const decision = z.strictObject({
-  intent: z.enum(['availability', 'product', 'pickup', 'offer', 'review']),
+  intent: z.enum(['availability', 'product', 'pickup', 'offer', 'conversation', 'review']),
   source: z.uuid(), itemCents: z.int32().positive().nullable(), currency: z.literal('USD').nullable(),
   fulfillment: z.literal('pickup').nullable(), slot: z.null(),
   uncertainties: z.array(z.string().max(120)).max(4),

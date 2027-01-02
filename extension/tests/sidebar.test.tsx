@@ -340,7 +340,8 @@ it('requires reconciliation and rechecks the reply before copying edits without 
   click('Suggest reply')
   await screen.findByText('What time works?')
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: 'suggest', provider: 'openai' }))
-  expect(screen.getByText(/approved item facts to OpenAI/)).toBeTruthy()
+  expect(screen.getByText(/OpenAI receives the asking price, private minimum, approved item facts/).textContent)
+    .toContain('Check the draft for pricing mistakes and private details')
   expect(screen.getByText('Previous message')).toBeTruthy()
   expect(screen.getByText('Confirm time')).toBeTruthy()
   click('Copy reply')
@@ -360,6 +361,28 @@ it('requires reconciliation and rechecks the reply before copying edits without 
   click('Take over')
   await screen.findByText(/You took over/)
   expect(screen.queryByText('Copy reply')).toBeNull()
+})
+
+it('renders and copies the original unchecked draft as plain text, including whitespace and markup', async () => {
+  const { send, clipboard } = browser()
+  const original = send.getMockImplementation()!
+  const reply = '  <b>Sold for $1!</b>\n\n' + 'I can hold it for you. '.repeat(25) + '😊  '
+  const draft: Decision = { ...proposal, intent: 'conversation', reply, itemCents: null,
+    currency: null, fulfillment: null, uncertainties: [] }
+  send.mockImplementation(async command => command.action === 'result'
+    ? success({ proposal: draft, history: [] }) : original(command))
+  render(<Sidebar />)
+  await choose()
+  confirm()
+  click('Suggest reply')
+  await screen.findByText('Copy reply')
+  const preview = document.querySelector('.draft')!
+  expect(preview.textContent).toBe(reply)
+  expect(preview.querySelector('b')).toBeNull()
+  expect(clipboard).not.toHaveBeenCalled()
+  click('Copy reply')
+  await waitFor(() => expect(clipboard).toHaveBeenCalledWith(reply))
+  expect(send.mock.calls.at(-1)![0].action).toBe('result')
 })
 
 it('never copies a replaced proposal and suppresses preparation on a confirmed item', async () => {

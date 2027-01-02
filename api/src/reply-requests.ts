@@ -2,9 +2,14 @@ import type { Pool, PoolClient } from 'pg'
 import type { z } from 'zod'
 import type { EdgeCommand, result } from '../../shared/edge.ts'
 import { eligible } from './edge-inventory.ts'
-import { model, policy, type Context } from './sales.ts'
+import { conversationRuntime } from '../../shared/conversation.ts'
+import type { Context } from './sales.ts'
 import { suggestReply } from './conversation.ts'
 import type { ConversationModel } from './simulator-chat.ts'
+
+const { model } = conversationRuntime
+// Older queued requests were made before OpenAI received the listing minimum.
+const policy = 'facebook-pickup-v10'
 
 type ConversationCommand = Extract<EdgeCommand, { thread: string }>
 const conflict = { error: 'Reconfirm the current buyer and thread in Puter' }
@@ -77,8 +82,8 @@ type Job = Context & { thread: string }
 /** Claim once. An interrupted or expired job stays visible for manual review. */
 export async function processReply(pool: Pool, conversation: ConversationModel) {
   const { rows: [claim] } = await pool.query<{ id: string }>(`UPDATE reply_requests SET outcome='running'
-    WHERE id=(SELECT id FROM reply_requests WHERE outcome='queued' AND model=$1 AND expires_at>clock_timestamp()
-      ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`, [model])
+    WHERE id=(SELECT id FROM reply_requests WHERE outcome='queued' AND model=$1 AND policy=$2 AND expires_at>clock_timestamp()
+      ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`, [model, policy])
   if (!claim) return false
   const { id } = claim
   // A retry may run after midnight. Resolve relative dates from the first paste of this message.
@@ -97,8 +102,7 @@ export async function processReply(pool: Pool, conversation: ConversationModel) 
     await pool.query("UPDATE reply_requests SET outcome='stale' WHERE id=$1", [id])
     return true
   }
-  const { outcome, proposal } = await suggestReply(job, conversation, async () =>
-    (await pool.query(`SELECT 1 ${context}`, [id])).rowCount === 1)
+  const { outcome, proposal } = await suggestReply(job, conversation)
   const reason = proposal.action === 'review' ? proposal.uncertainties[0] :
     proposal.uncertainties.length ? 'Confirm ' + proposal.uncertainties.join(', ') : null
   // Lock in the same order as the API, after inference. Never mark a proposal as sent.

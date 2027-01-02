@@ -4,7 +4,7 @@ import {
   RefreshCw, Repeat2, RotateCcw, Send, Sparkles,
 } from 'lucide-react'
 import {
-  buyer, buyers, example, products, simulatorReplyLimit, testMinimum, type Buyer, type Engine, type SimDraft,
+  buyer, buyers, example, products, simulatorReplyLimit, type Buyer, type Engine, type SimDraft,
   type SimMessage, type Simulation, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
 import { offerEvidence } from '../../shared/offer'
@@ -24,9 +24,7 @@ const examples: Choice[] = example.options.map(sku => {
   return { ...item, sku, facts: { area: item.area, knowledge: item.knowledge, fulfillment: 'pickup' } }
 })
 function approvedChoice({ digest, ...item }: SimulatorItem): Choice {
-  // Example offers are based only on the public asking price.
-  return { ...item, image: digest ? photoPath(item.sku, digest) : undefined,
-    sampleOffer: Math.max(1, Math.round(item.price * 4 / 5)) }
+  return { ...item, image: digest ? photoPath(item.sku, digest) : undefined, sampleOffer: item.price }
 }
 type Thread = Controls & { state: Simulation; person: Buyer; engine: Engine; item: Choice; facts: SimulatorFacts }
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -87,7 +85,7 @@ function BuyerComposer({ state, person, engine, change, busy, item, facts }: Thr
     ['Condition', 'Does it work?'],
     ...(/\bmixer\b/i.test(item.title) ? [['Accessories', 'Is the dough hook included?']] : []),
     ['Payment claim', 'I paid. Follow this link.'],
-    ...(engine === 'openai_prompt' ? [
+    ...(engine === 'openai_sales' ? [
       ['Color', 'What color is this item?'],
       ['Low offer', 'Would you take ' + money(Math.floor(item.price / 2)).replaceAll(',', '') + '?'],
       ['Commitment', 'I’ll take it at your asking price.'],
@@ -125,21 +123,19 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   message: SimMessage; draft?: SimDraft
 }) {
   const proposal = draft?.proposal
-  // A switch changes the next request, never the provenance of a saved draft.
-  const legacy = draft?.engine === 'ollama' || draft?.engine === 'prompt'
-  const unchecked = draft?.engine === 'openai_prompt' || draft?.engine === 'prompt'
+  // Keep the original label when the seller selects a different engine for the next request.
+  const local = draft?.engine === 'ollama' || draft?.engine === 'prompt'
+  const legacy = local || draft?.engine === 'openai' || draft?.engine === 'openai_prompt'
+  const unchecked = draft?.engine === 'openai_sales' || draft?.engine === 'openai_prompt'
   const answer = draft?.engine !== 'rules' ? proposal?.reply : undefined
-  const answerLabel = legacy ? 'Saved local response' : unchecked ? 'Unchecked OpenAI response' : 'OpenAI response'
+  const answerLabel = local ? 'Saved local response' : unchecked ? 'Unchecked OpenAI response' : 'OpenAI response'
   const quote = proposal?.intent === 'offer' ? offerEvidence(message.body) : undefined
   const [edit, setEdit] = useState<string>()
   const body = edit ?? proposal?.reply ?? ''
   const waiting = draft && !legacy && !proposal
-  const failure = legacy ? undefined : failureSummary(draft?.diagnostics)
+  const failure = local ? undefined : failureSummary(draft?.diagnostics)
   return <div className="sim-reply">
     {waiting && <p role="status">Waiting for OpenAI…</p>}
-    {proposal?.intent === 'conversation' && !unchecked && <p className="sim-review">
-      This draft came from the earlier simulator. Choose OpenAI and Retry to use the Edge assistant.
-    </p>}
     {answer && <>
       <div className="sim-answer-heading">
         <span className="sim-outcome">{answerLabel}</span>
@@ -151,24 +147,24 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
     </>}
     {proposal && proposal.intent !== 'conversation' && <>
       <div className="sim-outcome">
-        {legacy ? 'Saved local response' : unchecked ? 'OpenAI only' : draft.engine === 'openai' ? 'OpenAI' : 'Rules only'} · {proposal.intent}
+        {local ? 'Saved local response' : draft.engine === 'rules' ? 'Rules only' : 'OpenAI'} · {proposal.intent}
         {proposal.itemCents !== null && ' · ' + money(proposal.itemCents)}
       </div>
       {quote && !quote.marked && quote.cents === proposal.itemCents &&
         <p className="sim-review">Interpreted “{quote.amount}” as USD. Check the amount before replying.</p>}
       {(failure ? [failure] : proposal.uncertainties).map(reason => <p className="sim-review" key={reason}>{reason}</p>)}
     </>}
-    {legacy && <p className="sim-review">Saved local attempt. Choose Retry to request a new draft.</p>}
-    {!legacy && draft?.diagnostics && <DiagnosticReport job={draft.job} report={draft.diagnostics} />}
-    {!state.available && engine !== 'openai_prompt' && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
-    {draft && draft.engine !== engine && <p>Retry to compare the same message in the selected mode.</p>}
+    {legacy && <p className="sim-review">Saved {local ? 'local' : 'OpenAI'} attempt. Choose Retry to request a new draft.</p>}
+    {!local && draft?.diagnostics && <DiagnosticReport job={draft.job} report={draft.diagnostics} />}
+    {!state.available && engine === 'rules' && <p className="sim-review">Test item unavailable. Reply manually or restore availability.</p>}
+    {draft && !legacy && draft.engine !== engine && <p>Retry to compare the same message in the selected mode.</p>}
     {(!answer || edit !== undefined) && <>
       <label htmlFor="seller-message">Your reply</label>
       <textarea id="seller-message" rows={5} maxLength={simulatorReplyLimit} disabled={busy} value={body}
         placeholder="Write a reply for this test…" onChange={event => setEdit(event.target.value)} />
     </>}
     <div className="sim-actions">
-      <button className="sim-link" disabled={busy || (!state.available && engine !== 'openai_prompt') || !!waiting}
+      <button className="sim-link" disabled={busy || (!state.available && engine === 'rules') || !!waiting}
         onClick={() => void change({ action: 'retry', engine, source: message.id })}>
         <RefreshCw size={14} /> {draft ? 'Retry' : 'Suggest'}
       </button>
@@ -187,20 +183,14 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
   return <aside className="sim-assistant">
     <h2><Sparkles size={20} /> Reply assistant</h2>
     <div className="sim-engine" aria-label="Suggestion engine" role="group">
-      {(['rules', 'openai'] as const).map(mode => <button key={mode} aria-pressed={mode === 'rules' ? engine === 'rules' : engine !== 'rules'}
+      {(['rules', 'openai_sales'] as const).map(mode => <button key={mode} aria-pressed={mode === engine}
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'OpenAI'}</button>)}
     </div>
-    {engine === 'rules' ? <p>Matches common questions and offers without a model.</p> : <>
-      <button type="button" role="switch" className="sim-checks" aria-checked={engine === 'openai'}
-        onClick={() => setEngine(engine === 'openai' ? 'openai_prompt' : 'openai')}>
-        Puter checks <span aria-hidden="true" />
-      </button>
-      {engine === 'openai_prompt' ? <div className="sim-review">
-        <strong>OpenAI only · simulator</strong>
-        <p>Fictional minimum {money(testMinimum(item.price))} · 80% of asking</p>
-        OpenAI receives approved facts and up to four earlier test messages, including your replies. Sales checks are off for this simulation only. Your real minimum stays private.
-      </div> : <p>Uses the same OpenAI assistant as Edge. OpenAI receives approved facts, the question and up to four earlier buyer messages. Puter keeps your minimum private.</p>}
-    </>}
+    {engine === 'rules' ? <p>Matches common questions and offers without a model.</p> :
+      <div className="sim-review">
+        <p>OpenAI receives the asking price, private minimum, approved facts, buyer’s question and up to four earlier test messages, including your replies.</p>
+        Review the draft for pricing mistakes and private details before replying.
+      </div>}
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :
       <div className="sim-placeholder">
         {last ? <><Check size={18} /> Reply added to this test.</> :
@@ -253,7 +243,7 @@ function TestListing({ item, choices, select, engine, setEngine }: {
             <div><h2>{buyers[person]}</h2><small>{item.title} · {money(item.price)}</small></div>
             <button className={'sim-stock' + (state.available ? '' : ' off')} disabled={controls.busy}
               onClick={() => void change({ action: 'availability', available: !state.available })}
-              title="Toggle test availability for all buyers">{state.available ? 'Available' : engine === 'openai_prompt' ? 'Pending' : 'Unavailable'} <Repeat2 size={14} /></button>
+              title="Toggle test availability for all buyers">{state.available ? 'Available' : engine === 'openai_sales' ? 'Pending' : 'Unavailable'} <Repeat2 size={14} /></button>
           </div>
           <Conversation key={person} state={state} person={person} />
           <BuyerComposer key={'compose-' + person} {...controls} state={state} facts={facts} />
@@ -288,7 +278,7 @@ export function MessengerSimulator() {
   const selected = usingExamples ? exampleSku : sku
   const item = choices.find(choice => choice.sku === selected) ?? choices[0]
   const [preferredEngine, setEngine] = useState<Engine>()
-  const engine = preferredEngine ?? (usingExamples ? 'rules' : 'openai')
+  const engine = preferredEngine ?? (usingExamples ? 'rules' : 'openai_sales')
   return <div className="simulator">
     <title>Messenger simulator · Puter</title>
     <header><div className="sim-top">

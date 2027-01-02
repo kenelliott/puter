@@ -93,8 +93,7 @@ export type PickupPlan = {
   notice: string
 }
 
-/** Resolve the buyer's request once per turn. Only trusted statements about
- * recurring hours may introduce new clock values into the seller's draft. */
+/** Resolve recurring hours for the offline rules and the assistant's calendar context. */
 export function planPickup(message: string, areaRequested: boolean, messageAt: number, now = messageAt): PickupPlan {
   const preference = pickupPreference(message)
   const location = areaRequested || asksArea.test(message)
@@ -135,9 +134,8 @@ export function planPickup(message: string, areaRequested: boolean, messageAt: n
 
 /** Only server timestamps and computed calendar facts enter model instructions.
  * Buyer text stays in the user message. A retry keeps the original date anchor. */
-export function pickupTiming(message: string, messageAt: number, now: number, includeClock = false) {
+export function pickupTiming(message: string, messageAt: number, now: number) {
   const plan = planPickup(message, false, messageAt, now)
-  if (!includeClock && !plan.date) return ''
   const format = (at: number) => timestamp.format(at).replace(/\s+/g, ' ')
   const facts = [
     'Resolve relative dates from the buyer message time in ' + schedule.timeZone + ', ' + format(messageAt) + '.',
@@ -150,30 +148,4 @@ export function pickupTiming(message: string, messageAt: number, now: number, in
     facts.push('That time is within regular hours. The seller still needs to check their schedule.')
   }
   return facts.join(' ')
-}
-
-/** Allow the buyer's time in a question or an explicit availability check.
- * Never infer a meridiem, change the time, or turn the reference into an appointment. */
-export function checkTimeReference(reply: string, message: string) {
-  const proposed = pickupPreference(message)
-  if (!proposed || money.test(reply)) return
-  // A question can repeat the same day or the same hour ("3 AM or 3 PM?").
-  const days = new RegExp(day.source, 'gi')
-  if (reply.match(days)?.some(value => value.toLowerCase() !== proposed.when?.toLowerCase())) return
-  const times = new RegExp(clock.source, 'gi')
-  const original = proposed.time && clock.exec(proposed.time)
-  for (const reference of reply.matchAll(times)) {
-    if (!original || Number(original[1]) !== Number(reference[1]) ||
-        (original[2] ?? '00') !== (reference[2] ?? '00')) return
-    if (original[3] && original[3].toLowerCase() !== reference[3]?.toLowerCase()) return
-    const before = reply.slice(0, reference.index)
-    const after = reply.slice(reference.index + reference[0].length)
-    // A bare matching digit is still not evidence that the writer meant a time.
-    if (!reference[2] && !reference[3] && !/\b(?:at|by|around|before|after|mean|meant|time)\s*$/i.test(before) &&
-        !/^\s*(?:today|tomorrow|tonight|am|pm)\b/i.test(after)) return
-    const sentence = after.split(/[.!]/, 1)[0]
-    const checking = /\b(?:check|see if|find out|make sure)\b[^.!?]*$/i.test(before)
-    if (!sentence.includes('?') && (!checking || (proposed.ambiguous && reference[3]))) return
-  }
-  return reply.replace(times, '').replace(days, '')
 }

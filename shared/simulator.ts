@@ -27,14 +27,9 @@ export const simulatorFacts = z.strictObject({
 export type SimulatorItem = z.infer<typeof simulatorItem>
 export type SimulatorFacts = z.infer<typeof simulatorFacts>
 export const buyer = z.enum(['maya', 'leo', 'nina'])
-// Prompt-only drafts are fictional text, never an Edge decision. Use a
-// reproducible test amount derived solely from the public ask in cents.
-export function testMinimum(askingCents: number) {
-  return Math.round(askingCents * 4 / 5)
-}
-const engine = z.enum(['rules', 'openai', 'openai_prompt'])
-// Keep saved local drafts readable, but never accept a legacy engine on a new request.
-const savedEngine = engine.or(z.enum(['ollama', 'prompt']))
+const engine = z.enum(['rules', 'openai_sales'])
+// Older attempts remain readable. They cannot authorize a request with the private minimum.
+const savedEngine = engine.or(z.enum(['ollama', 'prompt', 'openai', 'openai_prompt']))
 const uuid = z.uuid()
 // Keep older previews and long seller edits readable. New model replies are bounded separately.
 export const simulatorReplyLimit = 65_536
@@ -57,7 +52,7 @@ export const networkCode = z.enum([
   'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT',
   'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
 ])
-// Only the final stage's metrics appear in the report. Older attempts had no stage.
+// Keep previous stages and diagnostic codes readable on saved attempts.
 export const simulatorDiagnostics = z.strictObject({
   stage: z.enum(['interpretation', 'wording', 'prompt']).optional(),
   code: z.enum([

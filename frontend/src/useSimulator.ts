@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { replyLimit } from '../../shared/conversation'
 import {
   simulationResult, simulatorCatalog, simulatorRuntime, type Simulation, type SimulatorCommand,
   type SimulatorDiagnostics, type SimulatorFacts, type SimulatorItem,
@@ -34,7 +33,7 @@ export function failureSummary(report?: SimulatorDiagnostics) {
     case 'incomplete': return 'OpenAI marked the reply as incomplete.'
     case 'empty_reply': return 'OpenAI returned an empty reply.'
     case 'invalid_reply': return 'The reply contains unsupported characters.'
-    case 'oversized_reply': return `The OpenAI reply exceeded the ${replyLimit}-character length limit.`
+    case 'oversized_reply': return 'This saved attempt exceeded the previous length limit.'
     case 'unexpected_error': return 'The assistant encountered an unexpected error while preparing the reply.'
   }
 }
@@ -127,10 +126,10 @@ export function useSimulator(sku: string, revision?: number) {
     }
   }, [refresh])
 
-  // Saved local jobs cannot resume on OpenAI. Only poll for active work.
+  // Only poll for current jobs. Earlier engines cannot resume with new seller terms.
   useEffect(() => {
     if (!state || busy || error) return
-    const waiting = state.drafts.some(d => !d.proposal && (d.engine === 'openai' || d.engine === 'openai_prompt'))
+    const waiting = state.drafts.some(d => !d.proposal && d.engine === 'openai_sales')
     if (!state.pending.length && !waiting) return
     const timer = window.setTimeout(() => void refresh(), 1000)
     return () => window.clearTimeout(timer)

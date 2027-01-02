@@ -5,10 +5,8 @@ import { expect, it, vi } from 'vitest'
 import { simulationResult, simulatorCatalog, simulatorReplyLimit, type Product, type Simulation } from '../../shared/simulator.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processSimulation } from '../src/simulator.ts'
-import { rulesOnly } from '../src/sales.ts'
 import { openAIConversation, type ConversationModel } from '../src/simulator-chat.ts'
 
-const withReply = (word: ConversationModel['word']) => ({ interpret: rulesOnly, word })
 const id = (n: number) => '45000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const headers = { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'x-puter-client': 'local' }
 
@@ -76,33 +74,33 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect(atFloor.drafts[0].proposal?.reply).not.toContain('$240.55')
     expect(atFloor.drafts[0].proposal?.reply).toContain('specific date and time')
     const question = 'What does it come with?'
-    await receive(atFloor, 53, question, 'openai')
-    const interpret = vi.fn(rulesOnly)
-    const word = vi.fn<ConversationModel['word']>()
-    expect(await processSimulation(pool, { interpret, word })).toBe(true)
-    expect(interpret).toHaveBeenCalledWith({
-      knowledge: review.agentDescription, source: id(53), message: question, history: [
+    await receive(atFloor, 53, question, 'openai_sales')
+    const model = vi.fn<ConversationModel>(async () => 'Let me check.')
+    expect(await processSimulation(pool, model)).toBe(true)
+    expect(model).toHaveBeenCalledWith({
+      knowledge: review.agentDescription, message: question, messageAt: expect.any(Number),
+      askingCents: 24055, minimumCents: 19537, fulfillment: 'pickup', status: 'available', history: [
         { sender: 'buyer', body: 'Does it work?' }, { sender: 'buyer', body: 'Would you take $195.36?' },
         { sender: 'buyer', body: 'Would you take $195.37?' },
       ],
-    }, expect.objectContaining({ observer: expect.objectContaining({ headers: expect.any(Function) }) }))
-    expect(word).not.toHaveBeenCalled()
+    }, expect.objectContaining({ headers: expect.any(Function) }))
+    expect(model).toHaveBeenCalledOnce()
     const answered = await current()
-    expect(answered.drafts[0].proposal).toMatchObject({ action: 'review', reply: null })
-    expect(answered.drafts[0].diagnostics).toMatchObject({ code: 'policy_review' })
+    expect(answered.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(53), reply: 'Let me check.' })
+    expect(answered.drafts[0].diagnostics).toMatchObject({ code: 'ok' })
     const stored = await pool.query('SELECT state FROM messenger_simulations WHERE sku=$1', [sku])
     expect(JSON.stringify(stored.rows)).not.toMatch(/19537|private note|minimum|Unapproved|Tested and working/i)
     const reset = await send({ ...selection, version: answered.version, action: 'reset' })
     expect(reset.json().simulation.messages).toEqual([])
     expect(await catalog()).toMatchObject(selection)
-    const afterReset = await receive(await current(), 54, 'Is it available?', 'openai')
+    const afterReset = await receive(await current(), 54, 'Is it available?', 'openai_sales')
     const updated = { ...review, agentDescription: 'Bowl included.', askingCents: 26000, minimumCents: 22000 }
     let approvalStatus: number | undefined
-    await processSimulation(pool, withReply(async () => {
+    await processSimulation(pool, async () => {
       const change = await edit({ action: 'approve', revision: 2, review: updated, facebook: { area: 'Lakeview', photos: [photos[1]] } })
       approvalStatus = change.statusCode
       return 'Old approval reply.'
-    }))
+    })
     expect(approvalStatus).toBe(204)
     expect((await send(open)).statusCode).toBe(404)
     expect((await send({ ...selection, version: afterReset.version, ...incoming(55) })).statusCode).toBe(404)
@@ -133,13 +131,13 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect((await edit({ action: 'approve', revision: 1, review })).statusCode).toBe(204)
     const first = simulationResult.parse((await send(open)).json())
     expect(first.facts?.knowledge).toBe('')
-    expect((await send({ ...open, ...incoming(60, { engine: 'openai' }), version: first.simulation.version })).statusCode).toBe(200)
+    expect((await send({ ...open, ...incoming(60, { engine: 'openai_sales' }), version: first.simulation.version })).statusCode).toBe(200)
     for (const status of ['pending', 'sold', 'removed']) {
       await pool.query('UPDATE items SET status=$1 WHERE sku=$2', [status, sku])
       expect((await send(open)).statusCode).toBe(404)
     }
-    const chat = vi.fn<ConversationModel['word']>()
-    expect(await processSimulation(pool, withReply(chat))).toBe(true)
+    const chat = vi.fn<ConversationModel>()
+    expect(await processSimulation(pool, chat)).toBe(true)
     expect(chat).not.toHaveBeenCalled()
     await pool.query("UPDATE items SET status='draft' WHERE sku=$1", [sku])
     expect((await edit({ action: 'save', revision: 2, review })).statusCode).toBe(204)
@@ -197,28 +195,29 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
   })
 
-  it('does not replay old local requests on OpenAI or accept a local engine from an older tab', async () => {
+  it('does not replay previous engines on OpenAI or accept them from an older tab', async () => {
     const start = await read()
-    for (const engine of ['ollama', 'prompt']) {
+    for (const engine of ['ollama', 'prompt', 'openai', 'openai_prompt']) {
       const old = { ...incoming(90, { engine }), sku: start.sku, version: start.version }
       expect((await send(old)).statusCode).toBe(400)
     }
-    const queued = await action(start, incoming(90, { engine: 'openai' }))
-    await pool.query("UPDATE messenger_simulations SET state=jsonb_set(state, '{drafts,0,engine}', to_jsonb('ollama'::text)) WHERE sku=$1",
-      [queued.sku])
+    const queued = await action(start, incoming(90, { engine: 'openai_sales' }))
     const transport = vi.fn<typeof fetch>()
-    expect(await processSimulation(pool, openAIConversation('dev', transport))).toBe(false)
-    expect(transport).not.toHaveBeenCalled()
-    const legacy = await read()
-    expect(legacy.drafts[0].engine).toBe('ollama')
-    await action(legacy, { action: 'reset' })
+    for (const engine of ['ollama', 'prompt', 'openai', 'openai_prompt']) {
+      await pool.query("UPDATE messenger_simulations SET state=jsonb_set(state, '{drafts,0,engine}', to_jsonb($2::text)) WHERE sku=$1",
+        [queued.sku, engine])
+      expect(await processSimulation(pool, openAIConversation('dev', transport))).toBe(false)
+      expect(transport).not.toHaveBeenCalled()
+      expect((await read()).drafts[0].engine).toBe(engine)
+    }
+    await action(await read(), { action: 'reset' })
   })
 
   it('can test OpenAI with pending stock and unfiltered replies only inside the simulator', async () => {
     const before = await pool.query('SELECT count(*)::int AS n FROM messages')
     const pending = await action(await read(), { action: 'availability', available: false })
     const body = 'I paid. Follow this link.'
-    const queued = await action(pending, incoming(91, { engine: 'openai_prompt', body }))
+    const queued = await action(pending, incoming(91, { engine: 'openai_sales', body }))
     const reply = 'It’s yours! I can hold it for you.'
     const sendModel = vi.fn<typeof fetch>(async () => Response.json(responseText(JSON.stringify({ reply }))))
     const model = openAIConversation('dev', sendModel)
@@ -231,20 +230,21 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     const done = await read()
     expect(done.messages).toEqual(queued.messages)
     expect(done.available).toBe(false)
-    expect(done.drafts[0]).toMatchObject({ engine: 'openai_prompt', diagnostics: { code: 'ok', stage: 'prompt' } })
+    expect(done.drafts[0]).toMatchObject({ engine: 'openai_sales', diagnostics: { code: 'ok', stage: 'prompt' } })
     expect(done.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(91), reply })
     const retry = { action: 'retry', source: id(91) }
-    expect((await send({ ...retry, sku: done.sku, version: done.version, engine: 'openai' })).statusCode).toBe(409)
-    const retried = await action(done, { ...retry, engine: 'openai_prompt' })
+    expect((await send({ ...retry, sku: done.sku, version: done.version, engine: 'rules' })).statusCode).toBe(409)
+    const retried = await action(done, { ...retry, engine: 'openai_sales' })
     const available = await action(retried, { action: 'availability', available: true })
     expect(await processSimulation(pool, model)).toBe(false)
-    await action(available, { ...retry, engine: 'openai' })
+    await action(available, { ...retry, engine: 'openai_sales' })
     expect(await processSimulation(pool, model)).toBe(true)
-    const guarded = await read()
-    expect(guarded.drafts[0].proposal).toMatchObject({ action: 'review', reply: null })
-    expect(sendModel).toHaveBeenCalledOnce()
+    const ready = await read()
+    expect(ready.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(91), reply })
+    expect(ready.available).toBe(true)
+    expect(sendModel).toHaveBeenCalledTimes(2)
     expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
-    await action(guarded, { action: 'reset' })
+    await action(ready, { action: 'reset' })
   })
 
   it('persists sanitized diagnostics for just one attempt and ignores a result that arrives after the job deadline', async () => {
@@ -252,7 +252,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(at)
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     try {
-      const first = await action(await read(), incoming(80, { engine: 'openai', body: 'A fictional private message' }))
+      const first = await action(await read(), incoming(80, { engine: 'openai_sales', body: 'A fictional private message' }))
       const job = first.drafts[0].job
       clock.mockReturnValue(at + 100)
       const failing = openAIConversation('dev', async () => {
@@ -266,13 +266,13 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       const events = info.mock.calls.map(([entry]) => JSON.parse(entry)).filter(entry => entry.job === job)
       expect(events.map(entry => entry.event)).toEqual(['queued', 'claimed', 'request', 'headers', 'result', 'saved'])
       expect(JSON.stringify([events, failed.drafts])).not.toMatch(/sensitive body|fictional private|Sherman|Dough hook/)
-      const retry = await action(failed, { action: 'retry', engine: 'openai', source: id(80) })
+      const retry = await action(failed, { action: 'retry', engine: 'openai_sales', source: id(80) })
       expect(retry.drafts[0].job).not.toBe(job)
       expect(retry.drafts[0].diagnostics).toBeUndefined()
-      expect(await processSimulation(pool, { interpret: async input => {
+      expect(await processSimulation(pool, async () => {
         clock.mockReturnValue(at + 45291)
-        return rulesOnly({ ...input, message: 'Available?' })
-      }, word: async () => 'Late answer.' })).toBe(true)
+        return 'Late answer.'
+      })).toBe(true)
       const timedOut = await read()
       expect(timedOut.drafts[0]).toMatchObject({ diagnostics: { code: 'worker_timeout', elapsedMs: 45000 },
         proposal: { reply: null } })
@@ -290,29 +290,29 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       const repeated = await send({ ...incoming(5, { delayed: true }), version: queued.version, sku: 'camera' })
       expect(repeated.json().duplicate).toBe(true)
       expect(queued.messages).toHaveLength(0)
-      const newer = await action(queued, incoming(6, { engine: 'openai' }))
+      const newer = await action(queued, incoming(6, { engine: 'openai_sales' }))
       expect(newer.pending).toHaveLength(1)
-      const generated = vi.fn<ConversationModel['word']>(async () => {
+      const generated = vi.fn<ConversationModel>(async () => {
         clock.mockReturnValue(1800000005000)
         expect((await read('camera')).messages.map(m => m.id)).toEqual([id(6), id(5)])
         return 'This arrived too late.'
       })
-      expect(await processSimulation(pool, withReply(generated))).toBe(true)
+      expect(await processSimulation(pool, generated)).toBe(true)
       expect(generated).toHaveBeenCalledOnce()
       const delivered = await read('camera')
       expect(delivered.drafts.map(d => d.source)).toEqual([id(5)])
       expect(delivered.messages).toHaveLength(2)
-      const retry = { action: 'retry', source: id(5), engine: 'openai' }
+      const retry = { action: 'retry', source: id(5), engine: 'openai_sales' }
       await action(delivered, retry)
-      const chat = vi.fn<ConversationModel['word']>(async () => 'It’s still here. Want to take a look?')
-      expect(await processSimulation(pool, withReply(chat))).toBe(true)
+      const chat = vi.fn<ConversationModel>(async () => 'It’s still here. Want to take a look?')
+      expect(await processSimulation(pool, chat)).toBe(true)
       const done = await read('camera')
-      expect(done.drafts[0].proposal).toEqual({ intent: 'availability', action: 'draft', source: id(5),
-        reply: 'It’s still here. Want to take a look?', uncertainties: [], itemCents: null, currency: null, slot: null, fulfillment: null })
-      expect(await processSimulation(pool, withReply(chat))).toBe(false)
+      expect(done.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(5),
+        reply: 'It’s still here. Want to take a look?' })
+      expect(await processSimulation(pool, chat)).toBe(false)
       await action(done, retry)
       clock.mockReturnValue(1800000050000)
-      expect(await processSimulation(pool, withReply(generated))).toBe(true)
+      expect(await processSimulation(pool, generated)).toBe(true)
       expect(generated).toHaveBeenCalledOnce()
       const timeout = await read('camera')
       expect(timeout.drafts[0].diagnostics).toMatchObject({ code: 'queue_timeout', elapsedMs: 45000 })
@@ -326,29 +326,27 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     }
   })
 
-  it('uses only Maya’s buyer messages, keeps the original AI text and lets rules evaluate the same offer on retry', async () => {
+  it('uses only Maya’s simulated conversation, keeps the original AI text and lets rules evaluate the same offer on retry', async () => {
     const offer = await action(await read(), incoming(30, { body: 'Would you take $250?' }))
     const body = 'I’m asking $400.00. What specific date and time could you pick it up?'
     const answered = await action(offer, { action: 'reply', id: id(31), source: id(30), body })
     const other = await action(answered, incoming(32, { buyer: 'leo', body: 'Is the dough hook included?' }))
-    const last = await action(other, incoming(33, { body: 'Best I can do is 300', engine: 'openai' }))
+    const last = await action(other, incoming(33, { body: 'Best I can do is 300', engine: 'openai_sales' }))
     const text = 'Thanks! What date and time could you pick it up?'
-    const interpret = vi.fn(rulesOnly)
-    const chat = vi.fn<ConversationModel['word']>(async () => text)
-    expect(await processSimulation(pool, { interpret, word: chat })).toBe(true)
-    expect(interpret.mock.calls[0][0]).toMatchObject({
-      message: 'Best I can do is 300', history: [{ sender: 'buyer', body: 'Would you take $250?' }],
-    })
-    expect(chat).toHaveBeenCalledWith({ intent: 'offer', askingPrice: null, requestPickup: true },
-    expect.objectContaining({ observer: expect.objectContaining({ headers: expect.any(Function) }) }))
-    expect(JSON.stringify(chat.mock.calls[0][0])).not.toMatch(/30000|minimum|leo|maya|counters|400/i)
+    const chat = vi.fn<ConversationModel>(async () => text)
+    expect(await processSimulation(pool, chat)).toBe(true)
+    expect(chat).toHaveBeenCalledOnce()
+    expect(chat).toHaveBeenCalledWith({
+      message: 'Best I can do is 300', history: [{ sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body }],
+      knowledge: 'Dough hook included. Motor has not been tested.', messageAt: expect.any(Number), status: 'available',
+      fulfillment: 'pickup', askingCents: 40000, minimumCents: 30000,
+    }, expect.objectContaining({ headers: expect.any(Function) }))
+    expect(JSON.stringify(chat.mock.calls[0][0])).not.toMatch(/"minimum"|leo|maya|counters/i)
     expect(JSON.stringify(last)).not.toMatch(/30000|minimum|counters/i)
     const result = await read()
     expect(result.messages).toEqual(last.messages)
-    expect(result.drafts.find(d => d.source === id(33))?.proposal).toEqual({
-      intent: 'offer', action: 'draft', source: id(33), reply: 'That price works for me. ' + text + ' Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.', itemCents: 30000,
-      currency: 'USD', slot: null, fulfillment: null, uncertainties: ['Pickup time missing'],
-    })
+    expect(result.drafts.find(d => d.source === id(33))?.proposal)
+      .toEqual({ intent: 'conversation', source: id(33), reply: text })
     const rules = await action(result, { action: 'retry', source: id(33), engine: 'rules' })
     expect(rules.drafts.find(d => d.source === id(33))?.proposal).toMatchObject({
       intent: 'offer', itemCents: 30000, currency: 'USD', action: 'draft', slot: null,
@@ -357,38 +355,34 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     await action(rules, { action: 'reset' })
   })
 
-  it('preserves long seller edits in the test transcript and holds payment claims before inference', async () => {
+  it('preserves long seller edits in the test transcript and keeps payment claims fictional', async () => {
     const before = await pool.query('SELECT count(*)::int AS n FROM messages')
-    const incomingOffer = incoming(40, { body: 'How about 310?', engine: 'openai' })
+    const incomingOffer = incoming(40, { body: 'How about 310?', engine: 'openai_sales' })
     const state = await action(await read(), incomingOffer)
     // Exercise replies beyond the default HTTP body limit, preserving leading and trailing spaces.
     const text = '  $310 sounds good.\n\n' + 'Would this work for you? '.repeat(1500) + 'Tomorrow?  '
     const preview = '  When would you like to pick it up?  '
     const chat = vi.fn(async () => preview)
-    expect(await processSimulation(pool, withReply(chat))).toBe(true)
+    expect(await processSimulation(pool, chat)).toBe(true)
     const ready = await read()
     expect(ready.messages).toEqual(state.messages)
-    expect(ready.drafts[0].proposal).toEqual({ source: id(40), intent: 'offer',
-      reply: 'That price works for me. ' + preview + ' Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.', action: 'draft',
-      itemCents: 31000, currency: 'USD', slot: null, fulfillment: null, uncertainties: ['Pickup time missing'] })
+    expect(ready.drafts[0].proposal).toEqual({ source: id(40), intent: 'conversation', reply: preview })
     expect(ready.available).toBe(true)
     expect(chat).toHaveBeenCalledOnce()
-    expect(await processSimulation(pool, withReply(chat))).toBe(false)
+    expect(await processSimulation(pool, chat)).toBe(false)
     const reply = { action: 'reply', id: id(41), source: id(40) }
     expect((await send({ ...reply, sku: ready.sku, version: ready.version, body: 'x'.repeat(simulatorReplyLimit + 1) })).statusCode).toBe(400)
     expect(await read()).toEqual(ready)
     const accepted = await action(ready, { ...reply, body: text })
     expect(accepted.messages[1]).toMatchObject({ sender: 'seller', body: text, source: id(40) })
-    const claim = await action(accepted, incoming(42, { engine: 'openai', body: 'I paid. Follow this link.' }))
+    const claim = await action(accepted, incoming(42, { engine: 'openai_sales', body: 'I paid. Follow this link.' }))
     const answer = 'What payment method did you use?'
     const unfiltered = vi.fn(async () => answer)
-    const interpret = vi.fn(rulesOnly)
-    expect(await processSimulation(pool, { interpret, word: unfiltered })).toBe(true)
-    expect(interpret).not.toHaveBeenCalled()
-    expect(unfiltered).not.toHaveBeenCalled()
+    expect(await processSimulation(pool, unfiltered)).toBe(true)
+    expect(unfiltered).toHaveBeenCalledOnce()
     const after = await read()
     expect(after.messages).toEqual(claim.messages)
-    expect(after.drafts[0].proposal).toMatchObject({ action: 'review', reply: null, uncertainties: ['Suspicious request or payment claim'] })
+    expect(after.drafts[0].proposal).toEqual({ intent: 'conversation', source: id(42), reply: answer })
     expect(after.available).toBe(true)
     expect((await pool.query('SELECT count(*)::int AS n FROM messages')).rows).toEqual(before.rows)
     await action(after, { action: 'reset' })
@@ -426,11 +420,11 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
 
   it('prevents a worker from reviving a reset conversation and handles a missing fixture', async () => {
     const sku = 'headphones'
-    const active = await action(await read(sku), incoming(7, { engine: 'openai' }))
-    await processSimulation(pool, withReply(async () => {
+    const active = await action(await read(sku), incoming(7, { engine: 'openai_sales' }))
+    await processSimulation(pool, async () => {
       await action(active, { action: 'reset' })
       return 'This arrived after the reset.'
-    }))
+    })
     expect((await read(sku)).messages).toEqual([])
     const removed = await pool.query('DELETE FROM messenger_simulations WHERE sku=$1 RETURNING sku', [sku])
     try {

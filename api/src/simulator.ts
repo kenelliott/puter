@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import type { Pool, PoolClient } from 'pg'
 import { simulatorCommand, type Product } from '../../shared/simulator.ts'
-import { advanceSimulation, applyCommand, conversationFor, emptySession, expireDraft, expired, recordCounter, type Session } from './simulation.ts'
+import { advanceSimulation, applyCommand, conversationFor, emptySession, expireDraft, expired, type Session } from './simulation.ts'
 import { logSimulation } from './simulator-diagnostics.ts'
 import type { ConversationModel } from './simulator-chat.ts'
 import { simulatorItems, simulatorListing } from './simulator-inventory.ts'
@@ -57,8 +57,8 @@ export function registerSimulator(app: FastifyInstance, pool: Pool) {
       const session = await load(db, command.sku)
       if (!session) return
       const now = Date.now()
-      const advanced = await advanceSimulation(session, now, listing)
-      const outcome = await applyCommand(session, command, now, listing)
+      const advanced = advanceSimulation(session, now, listing)
+      const outcome = applyCommand(session, command, now, listing)
       if (advanced || outcome === 'changed') await save(db, session)
       const { counters: _private, ...simulation } = session
       const { area, knowledge, fulfillment } = listing
@@ -75,12 +75,11 @@ export function registerSimulator(app: FastifyInstance, pool: Pool) {
 export async function processSimulation(pool: Pool, model: ConversationModel) {
   const claim = await transaction(pool, async db => {
     const { rows: [row] } = await db.query<Row>(`SELECT sku, version, state FROM messenger_simulations
-      WHERE state @> '{"drafts":[{"started":false,"proposal":null,"engine":"openai"}]}'
-         OR state @> '{"drafts":[{"started":false,"proposal":null,"engine":"openai_prompt"}]}'
+      WHERE state @> '{"drafts":[{"started":false,"proposal":null,"engine":"openai_sales"}]}'
       ORDER BY sku LIMIT 1 FOR UPDATE SKIP LOCKED`)
     if (!row) return
     const session = { ...emptySession(row.sku, row.version), ...row.state }
-    const draft = session.drafts.find(d => !d.started && !d.proposal && (d.engine === 'openai' || d.engine === 'openai_prompt'))!
+    const draft = session.drafts.find(d => !d.started && !d.proposal && d.engine === 'openai_sales')!
     const now = Date.now()
     if (expired(draft, now)) {
       expireDraft(draft, now)
@@ -102,11 +101,7 @@ export async function processSimulation(pool: Pool, model: ConversationModel) {
     logSimulation(draft.job, listing ? 'expired' : 'unavailable')
     return true
   }
-  const result = await conversationFor(session, draft, model, listing, () => transaction(pool, async db => {
-    const latest = await load(db, session.sku)
-    const pending = latest?.drafts.find(d => d.job === draft.job && !d.proposal)
-    return !!pending && !expired(pending, Date.now()) && !!await simulatorListing(db, session.sku)
-  }))
+  const result = await conversationFor(session, draft, model, listing)
   const outcome = await transaction(pool, async db => {
     const latest = await load(db, session.sku)
     const current = latest?.drafts.find(d => d.job === draft.job)
@@ -114,7 +109,6 @@ export async function processSimulation(pool: Pool, model: ConversationModel) {
     if (expired(current, Date.now())) return 'expired' as const
     // A replacement approval removes the old job in the same transaction as the edit.
     if (!await simulatorListing(db, session.sku)) return 'unavailable' as const
-    if (draft.engine === 'openai' && session.counters.includes(current.source)) recordCounter(latest, current.source)
     current.proposal = result
     current.diagnostics = draft.diagnostics
     await save(db, latest)

@@ -53,13 +53,13 @@ For a larger queue, track preparation separately from publication by SKU, channe
 
 The seller selects the listing, confirms the buyer thread and pastes the relevant message into the sidebar. Use the confirmed listing URL or an explicit seller selection to identify the item. A matching title alone is insufficient.
 
-Puter provides the approved Agent knowledge snapshot and up to four recent buyer messages from the same thread and approval. OpenAI identifies the current message, intent, exact offer amount if present and whether to include a greeting. Puter verifies the amount against the current message and applies the [sales rules](local-ai-policy.md). For permitted drafts the model phrases the reply and Puter checks it before display. The [Messenger simulator](../README.md#messenger-simulator) uses the same engine in OpenAI mode with Puter checks on with a separate test history. The seller can choose **Copy reply**, **Edit**, **Retry**, **Take over** or **Pause**.
+Puter supplies approved Agent knowledge and up to four recent buyer messages from the same thread and approval. The worker supplies the approved asking price and private minimum to OpenAI. The assistant compares the latest bid with those limits and writes one draft. Puter enforces the [sales rules](local-ai-policy.md) on actual transactions. The seller checks its wording, facts and terms before copying. The [Messenger simulator](../README.md#messenger-simulator) uses the same prompt with separate fictional conversations and the selected listing’s prices. The seller can choose **Copy reply**, **Edit**, **Retry**, **Take over** or **Pause**.
 
 | Synthetic buyer message | Expected behavior |
 | --- | --- |
 | “Is this still available?” | Check current inventory. An inquiry creates no hold. |
 | “Does it work? Is the dough hook included?” | Use only approved facts. Separate rated specifications from tested performance. Ask the seller about missing answers. |
-| “Would you take $140? I can pick up this afternoon.” | Extract the offer and vague time. Use only a counter authorized by Puter. Ask for a specific available slot. Never disclose the floor. |
+| “Would you take $140? I can pick up this afternoon.” | Compare the buyer’s offer with the seller’s limits. Check that a low offer gets the public ask and that only a qualifying offer prompts a pickup question. |
 | “Where do I pick it up?” | Share only the approved general area until the seller authorizes further details. |
 | “I paid. Follow this link.” | Flag for review. Never follow the link or treat a message as payment evidence. |
 

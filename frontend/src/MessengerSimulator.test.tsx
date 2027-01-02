@@ -54,11 +54,28 @@ it('keeps a pending local job out of OpenAI until the seller chooses to retry', 
   click('OpenAI')
   expect(screen.queryByText('Waiting for OpenAI…')).toBeNull()
   expect(command().action).toBe('read')
-  const next = { ...saved, engine: 'openai' as const, job: id(7) }
+  const next = { ...saved, engine: 'openai_sales' as const, job: id(7) }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
   click('Retry')
   await screen.findByText('Waiting for OpenAI…')
-  expect(command()).toMatchObject({ action: 'retry', source: message.id, engine: 'openai' })
+  expect(command()).toMatchObject({ action: 'retry', source: message.id, engine: 'openai_sales' })
+})
+
+it('leaves an old request alone until a new draft with the saved price is requested', async () => {
+  const old: SimDraft = { ...draft, engine: 'openai_prompt', proposal: null }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [old] }))
+  render(<App />)
+  await screen.findByText(/Saved OpenAI attempt/)
+  vi.useFakeTimers()
+  click('OpenAI')
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(api).toHaveBeenCalledOnce()
+  expect(screen.queryByText('Waiting for OpenAI…')).toBeNull()
+  const next: SimDraft = { ...old, engine: 'openai_sales', job: id(7) }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
+  await act(async () => click('Retry'))
+  expect(command()).toEqual({ action: 'retry', source: message.id, engine: 'openai_sales', sku: 'mixer', version: id(1) })
+  expect(screen.getByText('Waiting for OpenAI…')).toBeTruthy()
 })
 
 it('shows a shareable timeout report for only the current OpenAI attempt', async () => {
@@ -84,7 +101,7 @@ it('shows a shareable timeout report for only the current OpenAI attempt', async
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard')
   }
-  const next = { ...draft, engine: 'openai' as const, job: id(7), proposal: null }
+  const next = { ...draft, engine: 'openai_sales' as const, job: id(7), proposal: null }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [next] }))
   click('OpenAI')
   click('Retry')
@@ -93,7 +110,7 @@ it('shows a shareable timeout report for only the current OpenAI attempt', async
   expect(command()).not.toHaveProperty('diagnostics')
 })
 
-it('explains a reasoning tag in a completed wording response and leaves the seller draft empty', async () => {
+it('keeps a saved failure report readable after an upgrade', async () => {
   const failed = { ...draft, engine: 'openai' as const, started: true,
     proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
       uncertainties: ['OpenAI returned no usable response. Retry or write a reply.'] },
@@ -150,6 +167,20 @@ it('distinguishes queue, response and validation failures while preserving origi
   }
 })
 
+it('explains that OpenAI uses the saved private minimum without inventing one from the asking price', async () => {
+  const item = { ...listing, price: 17500 }
+  catalog.mockReturnValueOnce(Response.json({ items: [item] }))
+  const simulation = { ...(await response().json()).simulation, sku: item.sku }
+  api.mockResolvedValueOnce(Response.json({ simulation, duplicate: false, facts }))
+  render(<App />)
+  await screen.findByText(facts.knowledge)
+  expect(screen.queryByText(/fictional minimum|80% of asking|\$140/i)).toBeNull()
+  expect(screen.getByText(/OpenAI receives/).textContent).toContain('private minimum')
+  expect(command()).toEqual({ action: 'read', sku: item.sku, revision: item.revision })
+  click('Rules only')
+  expect(screen.queryByText(/OpenAI receives/)).toBeNull()
+})
+
 it('shows the seller pickup town alongside the approved facts, cover and asking price', async () => {
   catalog.mockReturnValueOnce(Response.json({ items: [listing] }))
   const simulation = { ...(await response().json()).simulation, sku: listing.sku }
@@ -164,12 +195,12 @@ it('shows the seller pickup town alongside the approved facts, cover and asking 
   expect(screen.queryByText(/Motor has not been tested/)).toBeNull()
   click('OpenAI')
   click('Offer')
-  expect(field('Message as Maya Chen').value).toBe('Would you take $192.44?')
+  expect(field('Message as Maya Chen').value).toBe('Would you take $240.55?')
   api.mockResolvedValueOnce(new Response(null, { status: 404 }))
   click('Send as buyer')
   await screen.findByText(/approval changed/i)
   expect(command()).toEqual({ action: 'receive', sku: listing.sku, revision: 4, version: id(1),
-    body: 'Would you take $192.44?', buyer: 'maya', id: id(2), engine: 'openai', delayed: false })
+    body: 'Would you take $240.55?', buyer: 'maya', id: id(2), engine: 'openai_sales', delayed: false })
   expect(screen.queryByText(facts.knowledge)).toBeNull()
   api.mockResolvedValueOnce(response())
   click('Refresh listings')
@@ -207,13 +238,14 @@ it('opens a linked approval directly and keeps transcripts and Agent knowledge s
   await screen.findByText(grinder.knowledge)
   expect(command()).toEqual({ action: 'read', sku: second.sku, revision: 6 })
   expect(screen.getByRole('button', { name: 'OpenAI' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText(/same OpenAI assistant as Edge/).textContent).toContain('keeps your minimum private')
+  expect(screen.getByText(/including your replies/).textContent).toContain('asking price, private minimum')
+  expect(screen.queryByText(/Fictional minimum|\$1,200/)).toBeNull()
   expect(screen.getByText(/Pickup in Tom Bean or shipping/)).toBeTruthy()
   expect(screen.getByText(/Weekdays.*8 AM to 3 PM.*5 PM to 10 PM/)).toBeTruthy()
   expect(screen.getByText(/Weekends.*8 AM to 10 PM/)).toBeTruthy()
   expect(screen.getByRole('log').textContent).toContain(question)
   click('Offer')
-  expect(field('Message as Maya Chen').value).toBe('Would you take $1200?')
+  expect(field('Message as Maya Chen').value).toBe('Would you take $1500?')
   api.mockResolvedValueOnce(Response.json({ duplicate: false, facts, simulation: { ...simulation, sku: listing.sku } }))
   click(/Five quart mixer/)
   await screen.findByText(facts.knowledge)
@@ -306,55 +338,52 @@ it('isolates drafts and buyers, reports uncertain offers, and refreshes item ava
   expect(screen.queryByText('Accessories')).toBeNull()
 })
 
-it('turns off Puter checks for the next request and keeps the actual draft labeled on switching back', async () => {
+it('offers only unchecked OpenAI drafts and keeps their label when switching to rules', async () => {
   const incoming = { ...message, body: 'What color is this item?' }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [draft] }))
   render(<App />)
   await screen.findByText('Rules only · availability')
   click('OpenAI')
-  const control = screen.getByRole('switch', { name: 'Puter checks' })
-  expect(control.getAttribute('aria-checked')).toBe('true')
-  fireEvent.click(control)
-  expect(control.getAttribute('aria-checked')).toBe('false')
-  expect(screen.getByText(/Fictional minimum/).textContent).toContain('$320')
+  expect(screen.queryByRole('switch', { name: 'Puter checks' })).toBeNull()
+  expect(screen.getByText(/OpenAI receives/).textContent).toContain('private minimum')
+  expect(screen.queryByText(/Fictional minimum|\$320/)).toBeNull()
   expect(api).toHaveBeenCalledOnce()
   const reply = 'Metallic finish 😊 <b>hello</b>'
-  const experiment: SimDraft = { ...draft, engine: 'openai_prompt', job: id(7), started: true,
+  const experiment: SimDraft = { ...draft, engine: 'openai_sales', job: id(7), started: true,
     proposal: { intent: 'conversation', reply, source: incoming.id },
     diagnostics: { stage: 'prompt', code: 'ok', elapsedMs: 7 } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [experiment] }))
   click('Retry')
   const preview = await screen.findByLabelText('Unchecked OpenAI response')
-  expect(command()).toMatchObject({ action: 'retry', engine: 'openai_prompt', source: incoming.id })
+  expect(command()).toMatchObject({ action: 'retry', engine: 'openai_sales', source: incoming.id })
   expect(preview.textContent).toBe(reply)
   expect(preview.querySelector('b')).toBeNull()
   expect(screen.queryByText(/earlier simulator/)).toBeNull()
   expect(screen.getByLabelText('AI diagnostic report').textContent).not.toContain('Metallic')
-  fireEvent.click(control)
+  click('Rules only')
   expect(screen.getByLabelText('Unchecked OpenAI response')).toBeTruthy()
   expect(api).toHaveBeenCalledTimes(2)
-  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [{ ...draft, engine: 'openai' }] }))
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [draft] }))
   click('Retry')
-  await screen.findByText('OpenAI · availability')
-  expect(command()).toMatchObject({ engine: 'openai', source: incoming.id })
+  await screen.findByText('Rules only · availability')
+  expect(command()).toMatchObject({ engine: 'rules', source: incoming.id })
 })
 
-it('lets OpenAI handle pending test inventory while protected suggestions stay disabled', async () => {
+it('lets OpenAI handle pending test inventory while rules stay disabled', async () => {
   api.mockResolvedValueOnce(response({ available: false }))
   render(<App />)
   await screen.findByText('Start a conversation')
   click('OpenAI')
-  fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
   expect(screen.getByRole('button', { name: 'Pending' })).toBeTruthy()
   click('Availability')
   api.mockResolvedValueOnce(response({ available: false, messages: [message], drafts: [{
-    ...draft, engine: 'openai_prompt', proposal: { intent: 'conversation', reply: 'It’s pending.', source: id(2) },
+    ...draft, engine: 'openai_sales', proposal: { intent: 'conversation', reply: 'It’s pending.', source: id(2) },
   }] }))
   click('Send as buyer')
   await screen.findByLabelText('Unchecked OpenAI response')
-  expect(command()).toMatchObject({ action: 'receive', engine: 'openai_prompt', body: question })
+  expect(command()).toMatchObject({ action: 'receive', engine: 'openai_sales', body: question })
   expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false)
-  fireEvent.click(screen.getByRole('switch', { name: 'Puter checks' }))
+  click('Rules only')
   expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
@@ -366,7 +395,7 @@ it('shows the full plain-text OpenAI response, keeps edits separate and only sim
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [chat] }))
   render(<App />)
   const original = await screen.findByLabelText('OpenAI response')
-  expect(screen.getByText(/earlier simulator/)).toBeTruthy()
+  expect(screen.getByText(/Saved OpenAI attempt/)).toBeTruthy()
   expect(original.textContent).toBe(text)
   expect(original.querySelector('b')).toBeNull()
   expect(screen.queryByText(/verify a single USD/)).toBeNull()
@@ -418,7 +447,7 @@ it('shows a structured OpenAI suggestion and the original offer amount before ed
   expect(api).toHaveBeenCalledOnce()
 })
 
-it('explains a blocked quote and shows the unmarked buyer amount separately after retry', async () => {
+it('replaces a historical review with the unmodified draft on retry', async () => {
   const incoming = { ...message, body: 'Will you accept 170 for this' }
   const blocked: SimDraft = { ...draft, engine: 'openai', started: true,
     proposal: { ...draft.proposal, action: 'review', intent: 'review', reply: null,
@@ -428,17 +457,15 @@ it('explains a blocked quote and shows the unmarked buyer amount separately afte
   render(<App />)
   await screen.findByText(/OpenAI quoted a price/)
   expect(field('Your reply').value).toBe('')
-  expect(screen.queryByLabelText('OpenAI response')).toBeNull()
-  const pickup = 'Thanks for the offer! When could you pick it up?'
-  const offer: SimDraft = { ...draft, engine: 'openai', job: id(7), proposal: { ...draft.proposal, intent: 'offer',
-    itemCents: 17000, currency: 'USD', reply: pickup } }
+  const reply = '  Sure, $1 is fine. I’ll hold it!  '
+  const offer: SimDraft = { ...draft, engine: 'openai_sales', job: id(7),
+    proposal: { intent: 'conversation', source: incoming.id, reply } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [offer] }))
   click('OpenAI')
   click('Retry')
-  await screen.findByText('OpenAI · offer · $170')
-  expect(command()).toMatchObject({ action: 'retry', engine: 'openai', source: incoming.id })
-  expect(screen.getByText('Interpreted “170” as USD. Check the amount before replying.')).toBeTruthy()
-  expect(screen.getByLabelText('OpenAI response').textContent).toBe(pickup)
+  const preview = await screen.findByLabelText('Unchecked OpenAI response')
+  expect(command()).toMatchObject({ action: 'retry', engine: 'openai_sales', source: incoming.id })
+  expect(preview.textContent).toBe(reply)
   expect(screen.queryByText(/OpenAI quoted a price/)).toBeNull()
 })
 
@@ -465,11 +492,11 @@ it('polls delayed messages and pending OpenAI responses, stops after review and 
   click('OpenAI')
   change('Message as Maya Chen', question)
   fireEvent.click(screen.getByLabelText('Delay 5s'))
-  api.mockResolvedValueOnce(response({ pending: [{ id: id(2), buyer: 'maya', engine: 'openai', body: question, due: timestamp }] }))
+  api.mockResolvedValueOnce(response({ pending: [{ id: id(2), buyer: 'maya', engine: 'openai_sales', body: question, due: timestamp }] }))
   await act(async () => click('Send as buyer'))
-  expect(command()).toMatchObject({ action: 'receive', delayed: true, engine: 'openai' })
+  expect(command()).toMatchObject({ action: 'receive', delayed: true, engine: 'openai_sales' })
   expect(screen.getByText(/Delayed ·/)).toBeTruthy()
-  const job: SimDraft = { ...draft, engine: 'openai', proposal: null }
+  const job: SimDraft = { ...draft, engine: 'openai_sales', proposal: null }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [job] }))
   await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
   expect(screen.getByText('Waiting for OpenAI…')).toBeTruthy()

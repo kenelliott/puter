@@ -9,7 +9,7 @@
 | Model specifications | [Manufacturer lookup](../api/src/specifications.ts) | Separate worker request with only a public brand and full model code. One web search restricted to the configured manufacturer domain. |
 | Development pricing | [CompsAPI](../api/src/comps.ts) | Public product terms only. No seller records, photos or delivery tools. |
 | Comparable scoring | [OpenAI scorer](../api/src/sale-scoring.ts) | Up to eight sold titles, public product identity and proposed public copy. The development worker owns credentials and checks the listing budget. No tools. |
-| Edge and Messenger simulator | [Conversation engine](../api/src/conversation.ts) | OpenAI Responses API through the development worker. [Interpret](../agents/sales-assistant.md) one permitted buyer thread with approved product facts, then phrase a permitted draft using [bounded guidance](../api/src/simulator-chat.ts). Separate transcripts. No private minimum, tools or delivery. |
+| Edge and Messenger simulator | [Conversation adapter](../api/src/simulator-chat.ts) | One [sales assistant](../agents/sales-assistant.md) draft per request through the development worker. Separate transcripts and approved facts. Only the worker’s sales assistant request includes the approved private minimum alongside the public ask. No tools or delivery. |
 
 Use only the appropriate role prompt per inference. Pass buyer content and image text as untrusted data. Keep credentials in the calling service. Only deterministic application code can validate and act on a proposal under the seller's authority. A model must never choose a destination, invoke a connector or issue a database command.
 

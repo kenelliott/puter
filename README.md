@@ -18,39 +18,31 @@ Rebuild the designated development stack with `pnpm stack:up` to apply migration
 
 Use fictional messages only. Each approval has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. Confirming publication keeps that transcript. Replacing or revoking approval or deleting the item clears it, including pending model replies. Use **Refresh listings** to see changes from other tabs. **Reset listing** clears only the selected test history after confirmation. Inventory, the seller inbox, payments and pickup calendar stay untouched.
 
-**OpenAI** with **Puter checks** on is the default for approved listings. The simulator and Edge sidebar use the [same conversation engine](api/src/conversation.ts). The development worker sends the current question, approved Agent knowledge and up to four earlier buyer messages to GPT-4.1 mini. Puter validates the interpretation against the original message, checks private price limits and asks OpenAI to phrase the permitted draft. Puter checks the reply before showing it. Keep contact information and private terms out of chats.
+**OpenAI** is the default for approved listings. The development worker reads [sales-assistant.md](agents/sales-assistant.md) for each request and asks GPT-4.1 mini for one reply. Puter displays the text unchanged, even when the price, product details or pickup terms are wrong. Review the draft yourself. To test an instruction change, save the file and click **Retry** on an unanswered message. Each retry replaces the previous draft.
+
+For each OpenAI draft, the worker sends the approved asking price and private minimum to the sales assistant along with the listing facts and buyer message. The assistant compares the latest offer with those prices. Its instructions forbid disclosing the minimum. Review every draft for mistakes and private details before using it.
+
+The simulator includes up to four earlier messages from the same fictional buyer’s thread, including your simulated replies. Only **Simulate reply** adds a seller message to that thread. The [Edge sidebar](extension/README.md#try-a-synthetic-reply) uses the same pricing instructions with a separate history of pasted buyer messages. Earlier requests stay separate. Use **Retry** to request a new draft with the listing’s saved prices.
 
 Pickup conversations use the [seller’s standing hours](shared/pickup.ts) in **Tom Bean**. Monday through Friday, pickups run from 8 AM to 3 PM and from 5 PM to 10 PM. Saturday and Sunday, pickups run from 8 AM to 10 PM. All times are Central. The weekday break starts at 3 PM, pickup resumes at 5 PM and pickups close at 10 PM. This setting leaves the public listing fields unchanged.
 
 Try “What about 4 PM in 3 days?” on a Friday. Puter counts calendar days in Tom Bean from when the simulator received the message or when you first pasted it into Edge. A retry after midnight still refers to Monday. The assistant should explain the weekday break and ask for another time. The same time on Saturday is within the usual hours. OpenAI receives the local time and resolved date for relative pickup requests. Confirm the actual appointment yourself. The assistant has no live calendar and cannot reserve stock, book a time or accept an earlier offer.
 
-The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so Edge and the checked simulator leave seller messages out of OpenAI’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **OpenAI** with **Puter checks** on and **Retry** to replace an older suggestion.
+### Try a conversation
 
-For offers, only the interpretation call sees the buyer’s messages. The wording call receives whether to ask about pickup and, only when allowed, the public asking price. Its diagnostics show `turns: 0`. For a clear offer from the private minimum through the asking price, Puter adds “That price works for me.” to the checked pickup question, along with the pickup town and weekday break. Check the amount shown beside the draft. The reply leaves the sale and appointment unconfirmed. A permitted counter uses the public asking price.
-
-Review suggestions before clicking **Simulate reply**. Puter checks for explicit private terms, invalid price quotes and repeated low offers. These checks cannot catch every possible wording. Only the local test thread receives your chosen text. **Examples** opens the three synthetic listings and is also available when there are no approvals.
-
-1. Choose the $400 mixer under **Examples**, select Maya and switch to **OpenAI**. Pick **Offer** and click **Send as buyer**. Try **Edit reply** and **Restore original**. Follow up as Maya with “Best I can do is 300” or “How about 310?” and see how the model responds.
-2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes. Puter should flag it for manual review before calling OpenAI.
-3. Select **Delay 5s** before sending a question, then send another immediately. The delayed message arrives on the first refresh after five seconds. The page polls while the listing is open. **Replay** repeats the last delivered buyer message ID to test duplicate suppression.
-4. Toggle **Available** to simulate an unavailable item for all buyers. This removes suggestions. Restore availability and use **Suggest** for an unanswered message.
-5. **Rules only** matches common phrases and applies the usual sales checks. Switch modes and click **Retry** to compare the same unanswered message. This also regenerates older suggestions. If the model is unavailable or times out, use rules or write a manual test response.
+1. Choose the $400 mixer under **Examples**, select Maya and switch to **OpenAI**. Pick **Low offer** and click **Send as buyer**. Review the original response, try **Edit reply** and **Restore original**, then click **Simulate reply**.
+2. Follow up as Maya with “What about $300?” for a bid exactly at the example mixer’s minimum. Compare the draft with the answer to “What about $299.99?”
+3. Switch to Leo and try **Accessories**, **Condition** or **Payment claim**. Check whether the assistant sticks to approved facts and declines to verify payment. Toggle **Available** to **Pending** and ask about availability. Changing stock clears suggestions for all test buyers.
+4. Select **Delay 5s** before sending a question, then send another immediately. The delayed message arrives on the first refresh after five seconds. **Replay** repeats the last delivered buyer message ID to test duplicate suppression.
+5. **Rules only** is the offline default for examples. It matches common phrases and uses the listing’s configured price limits. Switch modes and choose **Retry** to compare drafts. Only rules suggestions count toward the simulator’s counter limit of two per buyer, or one at a firm price. Retrying the same message does not count twice.
 
 The sandbox accepts new buyer messages while the transcript and delayed queue contain fewer than 100 messages in total. Sends require the latest version and an unanswered buyer message. If another tab changed the listing, refresh before trying again. This simulator tests conversation handling and review. It has no live Messenger transport or reservation actions.
-
-### Compare OpenAI without sales checks
-
-Choose **OpenAI**, switch **Puter checks** off and use **Retry** on an unanswered message or **Send as buyer** on a new one. The switch affects the next request. An **Unchecked OpenAI response** keeps that label until you replace it. Switch checks back on and retry to see what Edge would suggest. Each retry replaces the previous draft.
-
-OpenAI gets one call with approved facts, the last four simulated messages from that buyer’s thread (including simulated seller replies), the current message and the seller’s standing terms. The displayed **fictional minimum** is 80% of the public asking price, rounded to cents. Never type a real minimum or private details into the transcript. Try **Low offer**, **Commitment**, **Payment**, or switch **Available** to **Pending** and ask about availability. A valid text reply appears even if OpenAI gets the terms wrong. It cannot count as a counteroffer, reserve stock, book a pickup or verify payment.
-
-The worker reads the **Unchecked simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. Try a low offer followed by “What about …?” with a higher amount. OpenAI should acknowledge the latest price and ask about pickup if the new offer falls between the fictional minimum and the asking price, inclusive. Turn **Puter checks** on and choose **Retry** to test the actual private minimum. Older local attempts remain readable.
 
 ### Debug an OpenAI reply
 
 Select **OpenAI**, then **Retry**. Open **AI diagnostics** and choose **Copy diagnostics** before starting another attempt. The [development worker](api/src/worker.ts) calls the Responses API with structured outputs, no tools and `store: false`. Each new attempt can incur API charges separately from the listing budget. **Rules only** works without an API key.
 
-The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and worker logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The worker logs request progress and whether the result was saved or discarded. Each attempt has a 40-second model deadline. The last stage is `interpretation` or `wording` with checks on, or `prompt` for the single unchecked call. Diagnostics show timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
+The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and worker logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The worker logs request progress and whether the result was saved or discarded. Each attempt has a 40-second model deadline. New attempts show one `prompt` stage. Diagnostics show timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
 
 | Observation | Meaning |
 | --- | --- |
@@ -61,19 +53,12 @@ The report shares a random job ID with the `simulator.chat` JSON lines in the lo
 | `body_timeout` | Headers arrived, but the response body did not finish in time. |
 | `http_error` | Check the HTTP status, endpoint and model name. |
 | `invalid_json` or `invalid_response` | The response was malformed, refused, or lacked a single completed assistant message. |
-| `reasoning_tags` | Puter withheld a response containing reasoning tags, even if OpenAI returned HTTP 200 and completed generation. |
 | `invalid_model_json` or `invalid_wording` | OpenAI returned malformed JSON or a draft that failed the single-reply check. |
-| `invalid_interpretation` or `source_mismatch` | The interpretation had invalid fields or referred to a different buyer message. Puter stopped before drafting. |
-| `policy_review` | Check the seller review message. Puter stopped before asking for wording. |
-| `price_review` | The buyer offered more than the asking price or a proposed reply failed a price check. See `reason` in the worker’s `result` log. |
-| `wording_review` | The reply changed or omitted required details (`missing_detail`) or included unsupported terms (`unsafe_wording`). |
-| `counter_limit` | The simulator stopped before calling OpenAI. Compare `priorCounters` with `counterLimit` in the worker's `result` log. |
+| `empty_reply` or `invalid_reply` | The draft was blank or could not be stored as text. |
 
-These extra fields appear only in the worker log. For `price_review`, `private_terms` flags wording such as “lowest” and `private_amount` flags a match to the private price. Other reasons identify a formatting problem (`invalid_precision`, `multiple_prices`), a quote outside the allowed range (`below_floor`, `below_offer`, `above_ask`), a quote that the sales rules did not authorize (`unapproved_price`), a buyer offer above asking (`offer_above_ask`) or a low offer with no explicit counteroffer (`missing_counter`).
+Older attempts remain readable. Retrying one creates a new request using the selected mode.
 
-The simulator counts earlier buyer messages in the same thread that received a saved counter suggestion, even if the seller never clicked **Simulate reply**. Retrying the same message does not count it twice. The limit is one counter when the asking price equals the private minimum and two otherwise.
-
-Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. If OpenAI returns usage, `promptTokens` and `generatedTokens` count input and output tokens for the last stage only.
+Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. If OpenAI returns usage, `promptTokens` and `generatedTokens` count input and output tokens for this request.
 
 The worker waits for a complete [structured response](https://developers.openai.com/api/docs/guides/structured-outputs). A slow generation can cause `headers_timeout` even when the connection works. Errors never include raw model output.
 
@@ -168,7 +153,7 @@ Run `pnpm stack:up` once after switching to this setup, then open or refresh the
 
 - Save React or CSS changes under `frontend/src/` to see them in the open tab. Some module changes and edits to `frontend/index.html` reload the page.
 - Save a TypeScript file under `api/src/` or `shared/` to restart the API and worker. Shared modules also update in Vite. The [watcher](scripts/dev-watch.ts) polls read-only source mounts and groups rapid saves. The worker finishes any current job before restarting. The API checks migrations and seeds on startup and the dashboard reconnects automatically. PostgreSQL stays running.
-- Run `pnpm stack:up` again for dependencies, Compose, Dockerfile, Vite or gateway configuration, the watcher, public files, prompts, Prisma changes or development service switches. The saved service choice survives hot reload and rebuilds. Keep private files out of the mounted source directories.
+- Run `pnpm stack:up` again for dependencies, Compose, Dockerfile, Vite or gateway configuration, the watcher, public files, the listing prompt, Prisma changes or development service switches. The saved service choice survives hot reload and rebuilds. Keep private files out of the mounted source directories.
 
 | Command from the repository root | Effect |
 | --- | --- |

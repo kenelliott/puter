@@ -1,27 +1,52 @@
 import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
 import type { Decision } from '../../shared/conversation.ts'
-import { ChatError } from './simulator-diagnostics.ts'
 import { pickupLocation, weekdayBreak } from '../../shared/pickup.ts'
-import { planPickup, privateLocation, type PickupPlan } from './pickup.ts'
-import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
+import { asksArea, asksHours, pickupPreference, planPickup, privateLocation, type PickupPlan } from './pickup.ts'
+import type { Turn } from './simulator-chat.ts'
 
-export { model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v8'
 export type Context = {
-  fulfillment?: 'pickup' | 'shipping' | 'both'
-  messageAt?: number
+  fulfillment: 'pickup' | 'shipping' | 'both'
+  messageAt: number
   source: string; message: string; knowledge: string
-  ask: number; minimum: number; counters: number; history?: Turn[]
+  ask: number; minimum: number; counters: number; history: Turn[]
 }
 
-export function review(source: string, reason: string): Decision {
-  return { intent: 'review', source, action: 'review', uncertainties: [reason], reply: null,
+export function draft(source: string, intent: Decision['intent']): Decision {
+  return { intent, source, action: 'draft', uncertainties: [], reply: null,
     itemCents: null, currency: null, fulfillment: null, slot: null }
 }
 
-// Only quote small, explicit seller statements. Ratings, appearance, questions and conflicting
-// evidence cannot establish testing or included parts. No free-form model text leaves this module.
-function product(knowledge: string, intent: Interpretation['intent']) {
+export function review(source: string, reason: string): Decision {
+  return { ...draft(source, 'review'), action: 'review', uncertainties: [reason] }
+}
+
+const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
+const offerPrefix = /^(?:(?:will|would|can) you (?:take|accept)|can you do|i offer|best i can do is|i can do|how about|what about|i can pay|i could stretch to)?$/
+
+/** Derive local offer records and counter limits from buyer evidence, independently of the draft. */
+export function assessMessage(ctx: Context) {
+  const { message, source, ask, minimum } = ctx
+  if (suspicious.test(message)) return { blocked: review(source, 'Suspicious request or payment claim') }
+  if (privateLocation.test(message)) return { blocked: review(source, 'Review the requested pickup details.') }
+
+  const history = ctx.history.filter(turn => turn.sender === 'buyer').slice(-4)
+    .filter(turn => !suspicious.test(turn.body) && !privateLocation.test(turn.body))
+    .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
+  const quote = offerEvidence(message)
+  if (!quote || !offerPrefix.test(quote.prefix) || !supportsPrice(quote, history)) return { history }
+  const { cents, pickup } = quote
+  if (!cents || cents > ask) return { blocked: review(source, 'Check the offer amount') }
+  const counter = cents < minimum
+  if (counter && ctx.counters >= (minimum === ask ? 1 : 2)) {
+    return { blocked: review(source, 'Review repeated offers') }
+  }
+  const offer: Decision = { ...draft(source, 'offer'), itemCents: cents, currency: 'USD',
+    fulfillment: pickup ? 'pickup' : null, uncertainties: [pickup ?? 'Pickup time missing'] }
+  return { history, offer, counter }
+}
+
+// The offline simulator answers only questions supported by explicit seller statements.
+function product(knowledge: string, intent: 'working' | 'hook' | 'working_and_hook') {
   const facts = knowledge.toLowerCase().split(/[.\n]+/).map(s => s.trim())
   const answers: string[] = []
   const missing: string[] = []
@@ -39,29 +64,7 @@ function product(knowledge: string, intent: Interpretation['intent']) {
   return { reply: answers.join(' '), uncertainties: missing }
 }
 
-const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
-
-// Only Puter's verified price decision can add this wording to a checked
-// draft. It acknowledges the price without quoting it or reserving a slot.
-export function qualifyingOfferReply(question: string) {
-  return 'That price works for me. ' + question + ' ' + pickupLocation + ' ' + weekdayBreak
-}
-
-function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Decision): Decision {
-  const { source, ask, minimum } = ctx
-  const quote = offerEvidence(ctx.message)
-  if (!quote || quote.amount !== reading.amount || !supportsPrice(quote, history)) {
-    return review(source, 'Puter couldn’t verify a single USD offer in this message. Check the amount and terms.')
-  }
-  const { cents, pickup } = quote
-  if (!cents || cents > ask) return review(source, 'Check the offer amount')
-  const question = 'What specific date and time could you pick it up? I’ll check availability.'
-  return { ...base, intent: 'offer', itemCents: cents, currency: 'USD', fulfillment: pickup ? 'pickup' : null,
-    uncertainties: [pickup ?? 'Pickup time missing'],
-    reply: cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' + question : qualifyingOfferReply(question) }
-}
-
-function pickupDraft(ctx: Context, pickup: PickupPlan, base: Decision): Decision {
+function pickupDraft(ctx: Context, pickup: PickupPlan): Decision {
   const { preference, location, nextStep, notice } = pickup
   if (!preference && /[\d$€£¥]/.test(ctx.message)) return review(ctx.source, 'Check the pickup time and terms.')
   const questions = {
@@ -78,118 +81,38 @@ function pickupDraft(ctx: Context, pickup: PickupPlan, base: Decision): Decision
   else if (nextStep !== 'location') {
     uncertainties.push(preference?.ambiguous ? 'Pickup time unconfirmed. Clarify AM or PM.' : 'Pickup time unconfirmed.')
   }
-  return { ...base, intent: 'pickup', fulfillment: 'pickup', uncertainties, reply }
+  return { ...draft(ctx.source, 'pickup'), fulfillment: 'pickup', uncertainties, reply }
 }
 
-/** Select a safe action and provide the deterministic Rules only reply. */
-function permitted(ctx: Context, reading: Interpretation, history: Turn[], pickup?: PickupPlan): Decision {
-  const { source, message, knowledge, ask } = ctx
-  const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
-  if (reading.intent === 'review') {
-    return review(source, 'Puter couldn’t identify a supported question or offer. Review the message and reply manually.')
+/** Offline baseline. Only these deterministic suggestions consume simulated counter rounds. */
+export function rulesOnly(ctx: Context): Decision {
+  const { source, message, knowledge, fulfillment, messageAt } = ctx
+  const { blocked, offer, counter } = assessMessage(ctx)
+  if (blocked) return blocked
+  if (extraTerms.test(message)) return review(source, 'Check the additional terms.')
+  const text = message.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ').trim()
+  const working = /^does it work[?.!]*$/.test(text)
+  const hook = /^(?:does it work[?.!]* ?)?is (?:the )?dough hook included[?.!]*$/.test(text)
+  if (working || hook) {
+    const intent = working ? 'working' : text.includes('work') ? 'working_and_hook' : 'hook'
+    return { ...draft(source, 'product'), ...product(knowledge, intent) }
   }
-  if (reading.intent === 'offer') return offer(ctx, reading, history, base)
-  if (reading.amount !== null || extraTerms.test(message)) {
-    return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
+  if (fulfillment === 'shipping') return review(source, 'Shipping only. Review the fulfillment terms.')
+  const askingPrice = 'I’m asking $' + (ctx.ask / 100).toFixed(2) + '.'
+  if (offer) {
+    const question = 'What specific date and time could you pick it up? I’ll check availability.'
+    const reply = counter ? askingPrice + ' ' + question
+      : 'That price works for me. ' + question + ' ' + pickupLocation + ' ' + weekdayBreak
+    return { ...offer, reply }
   }
-  if (reading.intent === 'pickup_area' || reading.intent === 'pickup_time') {
-    return pickup ? pickupDraft(ctx, pickup, base) : review(source, 'Check the pickup time.')
+  if (/^(?:hi[,! ]+)?(?:is (?:it|this(?: item)?)(?: still)? )?(?:available|in stock)[?!.]*$/.test(text) ||
+      /^do you (?:still )?have (?:it|this(?: item)?) in stock[?!.]*$/.test(text)) {
+    return { ...draft(source, 'availability'), reply: 'Yes, it’s available. When would you like to pick it up?' }
   }
-  // A misclassification must not silently discard an offer. A product question
-  // can mention a measurement that appears in the approved facts.
-  if (/[$€£¥]/.test(message) || (/\d/.test(message) &&
-      (reading.intent !== 'product' || !verifiedMeasurements(message, knowledge)))) {
-    return review(source, 'The suggested reply doesn’t account for a number or condition in the message.')
+  if (/^what'?s your lowest[?.!]*$/.test(text)) return { ...draft(source, 'offer'), reply: askingPrice }
+  if (pickupPreference(text) || (asksHours.test(text) && /\b(?:pick\s*(?:it\s+)?up|collect|come by)\b/.test(text)) ||
+      /^where (?:do i pick (?:it|this) up|is pickup|(?:are )?you located)[?.!]*$/.test(text)) {
+    return pickupDraft(ctx, planPickup(message, asksArea.test(text), messageAt, Date.now()))
   }
-  switch (reading.intent) {
-    case 'availability':
-      return { ...base, intent: 'availability', reply: 'Yes, it’s available. When would you like to pick it up?' }
-    case 'working':
-    case 'hook':
-    case 'working_and_hook':
-      return { ...base, intent: 'product', ...product(knowledge, reading.intent) }
-    case 'product':
-      return { ...base, intent: 'product', reply: 'Let me check that for you.',
-        uncertainties: knowledge.trim() ? [] : ['No approved product details'] }
-    case 'asking_price':
-      return { ...base, intent: 'offer', reply: 'I’m asking $' + (ask / 100).toFixed(2) + '.' }
-  }
-}
-
-const measurement = /\b\d+(?:\.\d+)?(?:\s*(?:[-–—]|to)\s*\d+(?:\.\d+)?)?\s*(?:quarts?|qt|watts?|w|volts?|v|hz|inches|cm|mm|lbs?|oz)\b/gi
-
-/** Strip only measurements supported by the same unit and value in Agent knowledge. */
-export function withoutMeasurements(text: string, knowledge: string) {
-  const normalize = (value: string) => value.toLowerCase().replace(/to|[–—]/g, '-')
-    .replace(/\s/g, '').replace(/quarts?$/, 'qt').replace(/watts?$/, 'w')
-  const known = new Set((knowledge.match(measurement) ?? []).map(normalize))
-  return text.replace(measurement, value => known.has(normalize(value)) ? '' : value)
-}
-
-function verifiedMeasurements(text: string, knowledge: string) {
-  return !/\d/.test(withoutMeasurements(text, knowledge))
-}
-
-/** The sidebar only knows pasted buyer messages. Never infer a seller turn from a copied draft. */
-export function buyerContext(ctx: Context): Input {
-  const history = (ctx.history ?? []).filter(turn => turn.sender === 'buyer').slice(-4)
-    .filter(turn => !suspicious.test(turn.body) && !privateLocation.test(turn.body))
-    .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
-  return { source: ctx.source, message: ctx.message, knowledge: ctx.knowledge, history }
-}
-
-export type SalesPlan = {
-  outcome: Decision['action'] | 'counter' | 'unavailable'
-  proposal: Decision
-  pickup?: PickupPlan
-  reason?: 'offer_above_ask'
-  counterLimit?: 1 | 2
-  failure?: ChatError
-}
-
-/** Decide the allowed facts and terms before a model can suggest any seller wording. */
-export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPlan> {
-  const { source, message } = ctx
-  const messageAt = ctx.messageAt ?? Date.now()
-  const input = buyerContext(ctx)
-  if (suspicious.test(message)) {
-    return { outcome: 'review', proposal: review(source, 'Suspicious request or payment claim') }
-  }
-  if (privateLocation.test(message)) return { outcome: 'review', proposal: review(source, 'Review the requested pickup details.') }
-  const quote = offerEvidence(message)
-  if (quote && supportsPrice(quote, input.history)) {
-    if (quote.cents > ctx.ask) return { outcome: 'review', proposal: review(source, 'Check the offer amount'),
-      reason: 'offer_above_ask' }
-    const counterLimit: 1 | 2 = ctx.minimum === ctx.ask ? 1 : 2
-    if (quote.cents > 0 && quote.cents < ctx.minimum && ctx.counters >= counterLimit) {
-      return { outcome: 'review', proposal: review(source, 'Review repeated offers'), counterLimit }
-    }
-  }
-  let response: unknown
-  try {
-    response = await propose(input)
-  } catch (error) {
-    return unavailable(source, error)
-  }
-  const reading = interpretation.safeParse(response)
-  if (!reading.success) return unavailable(source, new ChatError('invalid_interpretation'))
-  if (reading.data.source !== source) return unavailable(source, new ChatError('source_mismatch'))
-  const { intent } = reading.data
-  const pickup = intent === 'pickup_area' || intent === 'pickup_time'
-    ? planPickup(message, intent === 'pickup_area', messageAt, Date.now()) : undefined
-  const proposal = permitted(ctx, reading.data, input.history, pickup)
-  if (ctx.fulfillment === 'shipping' && proposal.reply && proposal.intent !== 'product') {
-    return { outcome: 'review', proposal: review(source, 'Shipping only. Review the fulfillment terms.') }
-  }
-  if (proposal.reply && reading.data.greet) proposal.reply = 'Hi! ' + proposal.reply
-  const counter = proposal.itemCents !== null && proposal.itemCents < ctx.minimum
-  return { outcome: counter ? 'counter' : proposal.action, proposal, pickup }
-}
-
-export function unavailable(source: string, error: unknown) {
-  const failure = error instanceof ChatError ? error : new ChatError('unexpected_error')
-  return { outcome: 'unavailable' as const, failure,
-    proposal: review(source, failure.code === 'provider_disabled'
-      ? 'OpenAI is disabled. Use rules or write a reply.'
-      : 'OpenAI returned no usable response. Retry or write a reply.') }
+  return review(source, 'Puter couldn’t identify a supported question or offer. Review the message and reply manually.')
 }

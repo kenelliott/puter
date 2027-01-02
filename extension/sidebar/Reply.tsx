@@ -39,7 +39,7 @@ export function Reply({ item, fail, preparing }: Props) {
     const id = crypto.randomUUID()
     void run(async active => {
       await call({ ...context, action: 'suggest', provider: 'openai', message, id }, ok)
-      // Allow queue time as well as both inference calls. Check once more at the deadline.
+      // Allow time for the queue and the draft request. Check once more at the deadline.
       const deadline = Date.now() + conversationRuntime.jobTimeoutMs
       while (active()) {
         const { proposal, history } = await call({ ...context, action: 'result', id }, result)
@@ -69,7 +69,7 @@ export function Reply({ item, fail, preparing }: Props) {
   const proposal = answer?.proposal
   return <details className="reply" open={!preparing}>
     <summary>Buyer reply</summary>
-    <small>Paste only the buyer’s question. Remove contact details. Puter saves it in Messages. Requesting a draft sends the question, up to four earlier buyer messages and approved item facts to OpenAI.</small>
+    <small>Paste only the buyer’s question. Remove contact details. Puter saves it in Messages. OpenAI receives the asking price, private minimum, approved item facts, question and up to four earlier buyer messages. Check the draft for pricing mistakes and private details before copying.</small>
     <label>Buyer ID<input maxLength={64} value={buyer} onChange={e => { changeThread(); setBuyer(e.target.value) }} /></label>
     <label>Thread ID<input maxLength={64} value={thread} onChange={e => { changeThread(); setThread(e.target.value) }} /></label>
     {manual ? <p role="status">You took over this thread. Reply manually in Facebook.</p> : <>
@@ -78,7 +78,7 @@ export function Reply({ item, fail, preparing }: Props) {
         onChange={e => { reset(); confirm(e.target.checked) }} /> I checked the item, buyer and thread</label>
       <div className="bar">
         <button className="primary" disabled={busy || !confirmed || !message.trim()} onClick={suggest}>
-          {busy ? 'Checking…' : answer || timeout ? <><RefreshCw /> Retry</> : 'Suggest reply'}
+          {busy ? 'Drafting…' : answer || timeout ? <><RefreshCw /> Retry</> : 'Suggest reply'}
         </button>
         <button disabled={!confirmed} onClick={() => {
           reset()
