@@ -5,11 +5,24 @@ import { networkCode, simulatorDiagnostics, simulatorRuntime, type SimDraft, typ
 
 type Outcome = SimulatorDiagnostics['code']
 type Event = 'queued' | 'claimed' | 'request' | 'sent' | 'headers' | 'result' | 'saved' | 'stale' | 'expired' | 'unavailable'
-const fields = simulatorDiagnostics.partial()
+// The specific rule belongs in the local log only, never in a transcript or browser report.
+const previewReason = z.enum([
+  'private_terms', 'private_amount', 'invalid_precision', 'multiple_prices', 'below_floor',
+  'below_offer', 'above_ask', 'offer_above_ask', 'missing_counter',
+  'unapproved_price', 'unsafe_wording', 'missing_detail',
+])
+export type PreviewReason = z.infer<typeof previewReason>
+const fields = simulatorDiagnostics.partial().extend({
+  reason: previewReason.optional(),
+  priorCounters: z.int().nonnegative().optional(),
+  counterLimit: z.literal([1, 2]).optional(),
+})
+type LogFields = z.infer<typeof fields>
+type ResultDetails = Pick<LogFields, 'replyChars' | 'networkCode' | 'reason' | 'priorCounters' | 'counterLimit'>
 
-/** Only the random job ID and validated measurements can enter the worker log.
+/** Only the random job ID, fixed labels and validated measurements can enter the worker log.
  * Never serialize a draft, fetch options, raw error, response or listing. */
-export function logSimulation(job: string, event: Event, measurements: Partial<SimulatorDiagnostics> = {}) {
+export function logSimulation(job: string, event: Event, measurements: LogFields = {}) {
   const safe = fields.safeParse(measurements)
   if (!safe.success || !z.uuid().safeParse(job).success) return
   console.info(JSON.stringify({ component: 'simulator.chat', event, job, at: Date.now(), ...simulatorRuntime, ...safe.data }))
@@ -69,13 +82,14 @@ const usage = z.object({
 
 /** One observer per attempt. The adapter gets no reference to the conversation or job state. */
 export function observeChat({ job, requested }: SimDraft) {
-  const stats: Partial<SimulatorDiagnostics> = { queueMs: elapsed(requested) }
+  const queueMs = elapsed(requested)
+  let stats: Partial<SimulatorDiagnostics> = { queueMs }
   let started: number | undefined
   return {
-    request(turns: number, requestBytes: number) {
+    request(stage: NonNullable<SimulatorDiagnostics['stage']>, turns: number, requestBytes: number) {
       started = Date.now()
-      stats.turns = turns
-      stats.requestBytes = requestBytes
+      // Do not attribute the first call's status, timings or token counts to a failed second call.
+      stats = { stage, queueMs, turns, requestBytes }
       logSimulation(job, 'request', stats)
     },
     sent() {
@@ -96,10 +110,11 @@ export function observeChat({ job, requested }: SimDraft) {
       stats.promptTokens = metrics.data.prompt_eval_count
       stats.generatedTokens = metrics.data.eval_count
     },
-    finish(code: Outcome, replyChars?: number, networkCode?: SimulatorDiagnostics['networkCode']): SimulatorDiagnostics {
+    finish(code: Outcome, details: ResultDetails = {}): SimulatorDiagnostics {
+      const { replyChars, networkCode, ...logOnly } = details
       const result = { ...stats, code, elapsedMs: elapsed(requested), replyChars, networkCode,
         requestMs: started === undefined ? undefined : elapsed(started) }
-      logSimulation(job, 'result', result)
+      logSimulation(job, 'result', { ...result, ...logOnly })
       return result
     },
   }

@@ -51,16 +51,16 @@ Puter rechecks approval before copying or downloading. Dragging uses the most re
 
 ## Try a synthetic reply
 
-For a two-sided test without pairing Edge, open [Messages → Messenger simulator](../README.md#messenger-simulator) in Puter. The simulator uses the same local Ollama worker with a separate free-form chat mode and synthetic transcripts. The sidebar always applies the sales policy.
+For a two-sided test without pairing Edge, open [Messages → Messenger simulator](../README.md#messenger-simulator) in Puter. Choose **Local AI**. Both paths run the [same conversation engine](../api/src/conversation.ts) with the same model, prompts and sales rules. The simulator keeps a separate synthetic transcript. Neither path treats a proposed reply as a sent message.
 
-Use a local Ollama instance with `qwen3:4b` available to Docker Desktop at `host.docker.internal:11434`. Keep the model offline. Only **Suggest reply** and **Retry** request an interpretation. A missing model, invalid response or timeout calls for manual review.
+Use a local Ollama instance with `qwen3:4b` available to Docker Desktop at `host.docker.internal:11434`. Keep the model offline. In the sidebar, **Suggest reply** and **Retry** start a request. Interpretation and wording share one 40-second deadline. A missing model, invalid response or timeout calls for manual review.
 
 Choose the item explicitly and use synthetic IDs such as `buyer-1` and `thread-1`. Keep one stable buyer ID across that buyer's threads and a distinct thread ID per conversation. Confirm the item and thread. Try “Is this still available?” and the other [synthetic cases](../docs/edge-extension-plan.md#phase-3--draft-replies-locally). Test a second buyer separately.
 
 - Puter records pasted messages in **Messages**. The panel can show two earlier messages from that thread and approval. Ollama receives the current question, its source ID, approved Agent knowledge and up to four earlier buyer messages from that thread and approval. Puter limits each earlier message to 400 characters and omits flagged messages. Copied drafts do not count as sent replies.
 - For this pilot the worker recognizes explicit approved statements such as “Tested and working.” and “Dough hook included.” Manufacturer ratings alone cannot establish either fact. Unsupported questions and suspicious requests go to seller review.
 - The only enabled counter is the public asking price. No discount sequence or automatic time offers are enabled. The seller confirms price and time separately in Puter. The existing pending-pickup transaction enforces stock and slot conflicts.
-- Ollama identifies the intent and quotes any proposed price. Puter checks that amount against the current message, applies the private price limits and drafts the reply. Check the displayed USD amount when the buyer omits the dollar sign.
+- Ollama identifies the intent and quotes any proposed price. Puter checks that amount against the current message and applies the private price limits. When a draft is allowed, Ollama phrases it using the approved guidance. Puter checks the wording and rechecks access, inventory and the current thread before saving. Check the displayed USD amount when the buyer omits the dollar sign.
 - **Copy reply** checks the proposal again. Edits stay local to the panel. Nothing is sent or recorded as sent. **Take over** permanently disables suggestions for that thread. **Pause item** and **Pause all** are reversible. Revocation leaves these controls and prior records intact.
 
 ## Verification

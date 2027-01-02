@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { offerEvidence, supportsPrice } from '../../shared/offer.ts'
-import { simulatorReply, simulatorReplyLimit, simulatorRuntime, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
+import { suggestReply } from './conversation.ts'
+import { simulatorRuntime, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
   type SimulatorCommand } from '../../shared/simulator.ts'
-import { evaluate, rulesOnly } from './sales.ts'
-import type { Turn } from './intent.ts'
-import type { SimulatorChat } from './simulator-chat.ts'
-import { ChatError, logSimulation, observeChat } from './simulator-diagnostics.ts'
+import { evaluate, review, rulesOnly } from './sales.ts'
+import type { ConversationModel } from './simulator-chat.ts'
+import { logSimulation, observeChat } from './simulator-diagnostics.ts'
 import type { SimulatorListing } from './simulator-inventory.ts'
 
 // Listing context is deliberately separate from persistable transcript state.
@@ -21,11 +20,6 @@ function unanswered(state: Session, id: string) {
 
 type Suggestion = NonNullable<SimDraft['proposal']>
 
-function chatFailure(source: string, reason: string): Suggestion {
-  return { action: 'review', intent: 'review', source, reply: null, uncertainties: [reason],
-    itemCents: null, currency: null, fulfillment: null, slot: null }
-}
-
 function counterCount(state: Session, message: SimMessage) {
   return state.messages.filter(m =>
     m.buyer === message.buyer && m.id !== message.id && state.counters.includes(m.id)).length
@@ -35,83 +29,27 @@ export function recordCounter(state: Session, source: string) {
   if (!state.counters.includes(source)) state.counters.push(source)
 }
 
-const priceCue = /\b(?:take|do|accept|pay|offer|asking|for|price is|how about|meet at)\s*$/i
-const measurement = /^\s*(?:quarts?|qt|watts?|w|volts?|v|hz|inches|cm|mm|lbs?|oz)\b/i
-
-// Free text is never a sales decision. Withhold explicit disclosures and
-// unverified prices even in the local preview. Product specs may contain numbers.
-function safePreview(reply: string, listing: SimulatorListing, offer?: number) {
-  const { price, minimum } = listing
-  if (/\b(?:minimum|floor|lowest|bottom line|private|reserve price)\b/i.test(reply)) return false
-  const amounts = reply.normalize('NFKC').replace(/(\d),(?=\d{3}\b)/g, '$1')
-  let quoted = 0
-  for (const match of amounts.matchAll(/(\$\s*)?(\d+)(?:\.(\d+))?(\s*(?:USD|dollars?|bucks)\b)?/gi)) {
-    const [, symbol, whole, fraction = '', currency] = match
-    const marked = symbol || currency
-    if (!marked && measurement.test(amounts.slice(match.index + match[0].length))) continue
-    const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
-    if (minimum !== price && (cents === minimum || Number(whole) === minimum)) return false
-    if (!marked && !priceCue.test(amounts.slice(Math.max(0, match.index - 18), match.index))) continue
-    quoted++
-    if (fraction.length > 2 || quoted > 1 || cents < Math.max(minimum, offer ?? 0) || cents > price) return false
-  }
-  // A vague "yes" must never count as a counter to an offer below the floor.
-  return offer === undefined || (offer <= price && (offer >= minimum || quoted === 1))
+function contextFor(state: Session, message: SimMessage, listing: SimulatorListing) {
+  const { knowledge, area, price, minimum, fulfillment } = listing
+  // The simulated seller bubbles are visible to the tester. Edge cannot verify sent seller history.
+  const history = state.messages.filter(m => m.buyer === message.buyer && m.sender === 'buyer' && m.id !== message.id)
+    .slice(-4).map(({ sender, body }) => ({ sender, body }))
+  return { source: message.id, message: message.body, history, knowledge, area, fulfillment,
+    ask: price, minimum, counters: counterCount(state, message) }
 }
 
-/** Keep complete turns in delivery order. Only seller replies actually added to this test are history. */
-export async function conversationFor(state: Session, draft: SimDraft, chat: SimulatorChat, listing: SimulatorListing): Promise<Suggestion> {
-  const { source } = draft
+export async function conversationFor(state: Session, draft: SimDraft, model: ConversationModel,
+  listing: SimulatorListing, current: () => Promise<boolean>): Promise<Suggestion> {
   const trace = observeChat(draft)
-  const current = unanswered(state, source)!
-  const turns: Turn[] = []
-  let remaining = 12_000
-  for (let i = state.messages.length - 1; i >= 0; i--) {
-    const { buyer, sender, body } = state.messages[i]
-    if (buyer !== current.buyer) continue
-    if (body.length > remaining) break
-    turns.unshift({ sender, body })
-    remaining -= body.length
-  }
-  const quote = offerEvidence(current.body)
-  const offer = quote && supportsPrice(quote, turns.slice(0, -1)) ? quote.cents : undefined
-  const counter = offer !== undefined && offer < listing.minimum
-  if (counter && counterCount(state, current) >= (listing.minimum === listing.price ? 1 : 2)) {
-    draft.diagnostics = trace.finish('counter_limit')
-    return chatFailure(source, 'Review repeated offers')
-  }
-  try {
-    const reply = await chat(listing, turns, trace)
-    if (!simulatorReply.safeParse(reply).success) {
-      if (!reply.trim()) throw new ChatError('empty_reply')
-      throw new ChatError(reply.length > simulatorReplyLimit ? 'oversized_reply' : 'invalid_reply')
-    }
-    if (!safePreview(reply, listing, offer)) {
-      draft.diagnostics = trace.finish('price_review', reply.length)
-      return chatFailure(source, 'Check the price or private terms. Retry or write a reply.')
-    }
-    if (counter) recordCounter(state, source)
-    draft.diagnostics = trace.finish('ok', reply.length)
-    return { intent: 'conversation', source, reply }
-  } catch (error) {
-    draft.diagnostics = error instanceof ChatError
-      ? trace.finish(error.code, undefined, error.networkCode) : trace.finish('unexpected_error')
-    return chatFailure(source, 'Local AI returned no usable response. Retry or write a reply.')
-  }
+  const message = unanswered(state, draft.source)!
+  const { outcome, proposal, code, ...details } = await suggestReply(contextFor(state, message, listing), model, current, trace)
+  draft.diagnostics = trace.finish(code, details)
+  if (outcome === 'counter') recordCounter(state, draft.source)
+  return proposal
 }
 
 async function rulesFor(state: Session, message: SimMessage, draft: SimDraft, listing: SimulatorListing) {
-  const { knowledge, area, price, minimum } = listing
-  const counters = counterCount(state, message)
-  // Delivery order is authoritative, including delayed messages and seller-edited replies.
-  const history = state.messages.filter(m => m.buyer === message.buyer && m.id !== message.id)
-    .slice(-4).map(({ sender, body }) => ({ sender, body }))
-  const { outcome, proposal } = await evaluate({ source: message.id, message: message.body, history, knowledge, area,
-    ask: price, minimum, counters }, rulesOnly)
-  if (listing.fulfillment === 'shipping' && proposal.reply && ['availability', 'offer', 'pickup'].includes(proposal.intent)) {
-    draft.proposal = chatFailure(draft.source, 'Shipping only. Review the fulfillment terms.')
-    return
-  }
+  const { outcome, proposal } = await evaluate(contextFor(state, message, listing), rulesOnly)
   draft.proposal = proposal
   if (outcome === 'counter') recordCounter(state, draft.source)
 }
@@ -138,7 +76,7 @@ export const expired = (draft: SimDraft, now: number) => now - draft.requested >
 export function expireDraft(draft: SimDraft, now: number) {
   draft.diagnostics = { code: draft.started ? 'worker_timeout' : 'queue_timeout', elapsedMs: now - draft.requested }
   logSimulation(draft.job, 'expired', draft.diagnostics)
-  draft.proposal = chatFailure(draft.source, 'Local assistant timed out. Retry or use rules only.')
+  draft.proposal = review(draft.source, 'Local assistant timed out. Retry or use rules only.')
 }
 
 /** Release delayed events in arrival order on the next poll. A stalled worker cannot publish a late answer. */

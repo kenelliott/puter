@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg'
 import { simulatorCommand, type Product } from '../../shared/simulator.ts'
 import { advanceSimulation, applyCommand, conversationFor, emptySession, expireDraft, expired, recordCounter, type Session } from './simulation.ts'
 import { logSimulation } from './simulator-diagnostics.ts'
-import type { SimulatorChat } from './simulator-chat.ts'
+import type { ConversationModel } from './simulator-chat.ts'
 import { simulatorItems, simulatorListing } from './simulator-inventory.ts'
 
 type Row = { sku: Product; version: string; state: Partial<Omit<Session, 'sku' | 'version'>> }
@@ -72,7 +72,7 @@ export function registerSimulator(app: FastifyInstance, pool: Pool) {
 }
 
 /** Only the isolated assistant worker can process Ollama requests. Stale work is discarded. */
-export async function processSimulation(pool: Pool, chat: SimulatorChat) {
+export async function processSimulation(pool: Pool, model: ConversationModel) {
   const claim = await transaction(pool, async db => {
     const { rows: [row] } = await db.query<Row>(`SELECT sku, version, state FROM messenger_simulations
       WHERE state @> '{"drafts":[{"started":false,"proposal":null,"engine":"ollama"}]}'
@@ -101,7 +101,11 @@ export async function processSimulation(pool: Pool, chat: SimulatorChat) {
     logSimulation(draft.job, listing ? 'expired' : 'unavailable')
     return true
   }
-  const result = await conversationFor(session, draft, chat, listing)
+  const result = await conversationFor(session, draft, model, listing, () => transaction(pool, async db => {
+    const latest = await load(db, session.sku)
+    const pending = latest?.drafts.find(d => d.job === draft.job && !d.proposal)
+    return !!pending && !expired(pending, Date.now()) && !!await simulatorListing(db, session.sku)
+  }))
   const outcome = await transaction(pool, async db => {
     const latest = await load(db, session.sku)
     const current = latest?.drafts.find(d => d.job === draft.job)

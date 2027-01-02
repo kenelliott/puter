@@ -18,12 +18,16 @@ Rebuild the designated development stack with `pnpm stack:up` to apply migration
 
 Use fictional messages only. Each approval has a separate PostgreSQL transcript in `messenger_simulations`, shared between local tabs. Confirming publication keeps that transcript. Replacing or revoking approval or deleting the item clears it, including pending model replies. Use **Refresh listings** to see changes from other tabs. **Reset listing** clears only the selected test history after confirmation. Inventory, the seller inbox, payments and pickup calendar stay untouched.
 
-**Local AI** is the default for approved listings. Local Ollama (`qwen3:4b`) gets the title, approved **Agent knowledge**, fulfillment, pickup area when provided, asking price, private minimum and recent simulated messages from the selected buyer. Empty Agent knowledge stays empty. The simulator keeps the minimum out of the picker, transcript metadata and browser requests. The real sales assistant still receives no minimum.
+**Local AI** is the default for approved listings. It runs the [same conversation engine](api/src/conversation.ts) as the Edge sidebar. Local Ollama (`qwen3:4b`) interprets the current message using approved **Agent knowledge** and up to four prior buyer messages from the same thread and approval. Puter checks the evidence and applies the private price limits. When a draft is allowed, Qwen phrases it using the approved terms and Puter checks the wording before showing it. The private minimum stays in Puter.
+
+The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so both paths leave seller messages out of Qwen’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **Local AI** and **Retry** to replace an older suggestion.
+
+For offers, only the interpretation call sees the buyer’s messages. The wording call receives Puter’s approved guidance, so its diagnostics show `turns: 0`. For a qualifying offer, check the amount shown beside the draft. The reply should ask about pickup without quoting a price or committing to a sale. A permitted counter uses the public asking price.
 
 Review suggestions before clicking **Simulate reply**. Puter checks for explicit private terms, invalid price quotes and repeated low offers. These checks cannot catch every possible wording. Only the local test thread receives your chosen text. **Examples** opens the three synthetic listings and is also available when there are no approvals.
 
 1. Choose the $400 mixer under **Examples**, select Maya and switch to **Local AI**. Pick **Offer** and click **Send as buyer**. Try **Edit reply** and **Restore original**. Follow up as Maya with “Best I can do is 300” or “How about 310?” and see how the model responds.
-2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes to compare the model’s answer with the manual review in **Rules only**.
+2. Switch to Leo and try **Accessories** and **Condition**. The synthetic facts confirm a dough hook but give no proof of operation. Try **Payment claim** in both modes. Puter should flag it for manual review before calling Qwen.
 3. Select **Delay 5s** before sending a question, then send another immediately. The delayed message arrives on the first refresh after five seconds. The page polls while the listing is open. **Replay** repeats the last delivered buyer message ID to test duplicate suppression.
 4. Toggle **Available** to simulate an unavailable item for all buyers. This removes suggestions. Restore availability and use **Suggest** for an unanswered message.
 5. **Rules only** matches common phrases and applies the usual sales checks. Switch modes and click **Retry** to compare the same unanswered message. This also regenerates older suggestions. If the model is unavailable or times out, use rules or write a manual test response.
@@ -34,7 +38,7 @@ The sandbox accepts new buyer messages while the transcript and delayed queue co
 
 With **Local AI** selected, click **Retry**. When the attempt finishes, open **AI diagnostics** in the reply panel and choose **Copy diagnostics** before starting another attempt. Earlier replies have no report. The simulator uses Ollama at `http://host.docker.internal:11434/api/chat` from the assistant container. A chat in LM Studio exercises a separate path.
 
-The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. Reports include timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
+The report shares a random job ID with the `simulator.chat` JSON lines in the local `puter-dev` API and assistant logs. In Docker Desktop, filter those services by the job ID. Queue and expiry events can appear in the API logs. The assistant logs request progress and whether the result was saved or discarded. The two calls share a 40-second deadline. When a call was made, the report shows its last stage (`interpretation` or `wording`), timings, counts, status codes and fixed settings. They omit chat text, listing data, prices, raw errors, headers and response bodies.
 
 | Observation | Meaning |
 | --- | --- |
@@ -43,9 +47,22 @@ The report shares a random job ID with the `simulator.chat` JSON lines in the lo
 | `headers_timeout` | The 40-second request deadline passed without response headers. If present, `sentMs` records when the client finished sending the request. Its absence is inconclusive. |
 | `body_timeout` | Headers arrived, but the response body did not finish in time. |
 | `http_error` | Check the HTTP status, endpoint and model name. |
-| `price_review` | The assistant received text and held it for pricing review. |
+| `invalid_json` or `invalid_response` | Check the Ollama response body or chat format. Older reports also used `invalid_response` for model output errors. |
+| `reasoning_tags` | Puter withheld a response containing reasoning tags, even if Ollama reported HTTP 200 and completed generation. |
+| `invalid_model_json` or `invalid_wording` | Qwen returned malformed JSON or a draft that failed the single-reply check. |
+| `invalid_interpretation` or `source_mismatch` | The interpretation had invalid fields or referred to a different buyer message. Puter stopped before drafting. |
+| `policy_review` | Check the seller review message. Puter stopped before asking for wording. |
+| `price_review` | The buyer offered more than the asking price or a proposed reply failed a price check. See `reason` in the assistant’s `result` log. |
+| `wording_review` | The reply changed or omitted required details (`missing_detail`) or included unsupported terms (`unsafe_wording`). |
+| `counter_limit` | The simulator stopped before calling Qwen. Compare `priorCounters` with `counterLimit` in the assistant's `result` log. |
+
+These extra fields appear only in the assistant log. For `price_review`, `private_terms` flags wording such as “lowest” and `private_amount` flags a match to the private price. Other reasons identify a formatting problem (`invalid_precision`, `multiple_prices`), a quote outside the allowed range (`below_floor`, `below_offer`, `above_ask`), a quote that the sales rules did not authorize (`unapproved_price`), a buyer offer above asking (`offer_above_ask`) or a low offer with no explicit counteroffer (`missing_counter`).
+
+The simulator counts earlier buyer messages in the same thread that received a saved counter suggestion, even if the seller never clicked **Simulate reply**. Retrying the same message does not count it twice. The limit is one counter when the asking price equals the private minimum and two otherwise.
 
 Times ending in `Ms` are milliseconds. `sentMs` and `headersMs` are measured from request start. When available, [Ollama usage metrics](https://docs.ollama.com/api/usage) break out model loading, prompt processing and generation. A timed-out request may have no model timings.
+
+The simulator waits for a complete response, so a slow generation can cause `headers_timeout` even when the connection works. Check `generatedTokens` and `generationMs` on a successful retry. Some Qwen templates still generate reasoning with `think: false`. Both calls request [structured responses](https://docs.ollama.com/capabilities/structured-outputs). The first identifies intent and any offer. The second returns only a `reply` of up to 500 characters. Puter withholds malformed or incomplete responses and replies containing reasoning tags.
 
 ## Live updates
 

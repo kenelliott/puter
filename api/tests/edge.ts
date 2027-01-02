@@ -6,7 +6,12 @@ import { catalog, handoff, type Selection } from '../../shared/edge.ts'
 import { buildApp } from '../src/app.ts'
 import { initialReview } from '../src/drafting.ts'
 import { processReply } from '../src/reply-requests.ts'
-import { rulesOnly } from '../src/sales.ts'
+import { processSimulation } from '../src/simulator.ts'
+import { localConversation, type Wording } from '../src/simulator-chat.ts'
+import { simulationResult } from '../../shared/simulator.ts'
+import { rulesOnly, type Propose } from '../src/sales.ts'
+
+const withWording = (interpret: Propose) => ({ interpret, word: async ({ guidance }: Wording) => guidance })
 
 const host = '127.0.0.1:5173'
 const local = { 'x-puter-client': 'local', host, origin: 'http://' + host }
@@ -174,18 +179,18 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await send({ ...suggest, id: id(20), sku: otherSku, version: otherCard.version })).statusCode).toBe(409)
     await pool.query('DELETE FROM items WHERE sku=$1', [otherSku])
     const propose = vi.fn(rulesOnly)
-    expect(await processReply(pool, propose)).toBe(true)
-    expect(await processReply(pool, propose)).toBe(false)
+    expect(await processReply(pool, withWording(propose))).toBe(true)
+    expect(await processReply(pool, withWording(propose))).toBe(false)
     const reply = (await send(result)).json().proposal
     expect(reply).toMatchObject({ source: id(1), intent: 'availability', action: 'draft' })
     expect((await send(result)).json()).toEqual({ proposal: reply, history: [] })
     expect((await send({ ...result, thread: 'two' })).statusCode).toBe(409)
     expect((await send({ ...suggest, id: id(2) })).statusCode).toBe(200)
     expect((await send(result)).statusCode).toBe(409)
-    await processReply(pool, propose)
+    await processReply(pool, withWording(propose))
     const other = { ...suggest, buyer: 'Sam', thread: 'two', id: id(3), message: 'Does it work? Is the dough hook included?' }
     expect((await send(other)).statusCode).toBe(200)
-    await processReply(pool, propose)
+    await processReply(pool, withWording(propose))
     const input = propose.mock.calls.at(-1)![0]
     expect(input.knowledge).toBe(review.agentDescription)
     expect(JSON.stringify(input)).not.toMatch(/15037|private note|available|Pat|Sam|minimum/)
@@ -195,7 +200,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(answer.uncertainties).toEqual(['whether it works'])
     const scam = { ...other, id: id(4), message: 'I paid. Follow this link.' }
     expect((await send(scam)).statusCode).toBe(200)
-    await processReply(pool, propose)
+    await processReply(pool, withWording(propose))
     expect(propose).toHaveBeenCalledTimes(3)
     const history = (await send({ ...result, buyer: 'Sam', thread: 'two', id: id(4) })).json().history
     expect(history).toEqual([{ id: id(3), body: other.message }])
@@ -206,12 +211,82 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(detail.threads[1].messages).toHaveLength(2)
     expect((await pool.query("SELECT id FROM messages WHERE sender='seller' AND conversation_id LIKE 'facebook:%'")).rows).toEqual([])
     expect((await send({ ...suggest, id: id(6), message: 'Best I can do is 160' })).statusCode).toBe(200)
-    await processReply(pool, propose)
+    await processReply(pool, withWording(propose))
     expect(propose.mock.calls.at(-1)![0].history).toEqual([{ sender: 'buyer', body: suggest.message }])
     expect((await send({ ...result, id: id(6) })).json().proposal).toMatchObject({ intent: 'offer', itemCents: 16000 })
     expect((await send({ ...thread, action: 'takeover' })).statusCode).toBe(200)
     expect((await send({ ...suggest, id: id(5) })).statusCode).toBe(409)
     expect((await send({ ...result, id: id(2) })).statusCode).toBe(409)
+    await pool.query('DELETE FROM items WHERE sku=$1', [sku])
+  })
+
+  it('runs the same two Qwen calls and checks for Edge and simulation without sharing a transcript', async () => {
+    const sku = 'EDGE-PARITY'
+    const { send, select } = await fixture(sku)
+    expect((await approve(sku, 1)).statusCode).toBe(204)
+    const thread = { ...await select(), buyer: 'Avery', thread: 'parity', confirmed: true }
+    const simulate = async (command: object) => {
+      const response = await app.inject({ method: 'POST', url: '/api/simulator/messenger', headers: local,
+        payload: { sku, revision: thread.revision, ...command } })
+      expect(response.statusCode).toBe(200)
+      return simulationResult.parse(response.json()).simulation
+    }
+    const message = 'Would you take $140?'
+    const answer = 'Thanks for asking! I’m looking for $180.00. When could you pick it up?'
+    const calls: unknown[] = []
+    const model = localConversation('dev', async (_, init) => {
+      const request = JSON.parse(String(init!.body))
+      calls.push(request)
+      const input = JSON.parse(request.messages[1].content)
+      const content = request.format.properties.intent
+        ? { source: input.source, intent: 'offer', amount: input.message === message ? '140' : '160', greet: false }
+        : { reply: input.quote === 'asking' ? answer : 'Thanks! When would you like to pick it up?' }
+      return Response.json({ done: true, done_reason: 'stop', message: { content: JSON.stringify(content) } })
+    })
+    const start = await simulate({ action: 'read' })
+    const receive = { action: 'receive', engine: 'ollama', delayed: false, buyer: 'maya' }
+    // IDs may coincide across stores. The simulator must never create an inbox or a reply request.
+    await simulate({ ...receive, version: start.version, body: message, id: id(81) })
+    expect(await processSimulation(pool, model)).toBe(true)
+    const simulated = await simulate({ action: 'read' })
+    const draft = simulated.drafts[0]
+    expect(draft.proposal).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 14000, reply: answer })
+    expect(draft.diagnostics).toMatchObject({ code: 'ok', stage: 'wording' })
+    expect((await pool.query('SELECT 1 FROM conversations WHERE item_sku=$1', [sku])).rowCount).toBe(0)
+    expect((await send({ ...thread, action: 'suggest', id: id(81), message })).statusCode).toBe(200)
+    expect(await processReply(pool, model)).toBe(true)
+    const result = await send({ ...thread, action: 'result', id: id(81) })
+    expect(result.json()).toEqual({ proposal: draft.proposal, history: [] })
+    expect(calls).toHaveLength(4)
+    expect(calls.slice(2)).toEqual(calls.slice(0, 2))
+    expect(JSON.stringify(calls)).not.toMatch(/15037|150\.37|private note|Avery|maya|EDGE-PARITY/)
+    expect(await simulate({ action: 'read' })).toEqual(simulated)
+    // A simulated seller bubble is visible locally. Edge has no equivalent delivery evidence.
+    const replied = await simulate({ action: 'reply', source: id(81), id: id(83), body: answer, version: simulated.version })
+    const followUp = '160?'
+    await simulate({ ...receive, version: replied.version, body: followUp, id: id(84) })
+    expect(await processSimulation(pool, model)).toBe(true)
+    const next = await simulate({ action: 'read' })
+    expect((await send({ ...thread, action: 'suggest', id: id(84), message: followUp })).statusCode).toBe(200)
+    expect(await processReply(pool, model)).toBe(true)
+    const followUpResult = await send({ ...thread, action: 'result', id: id(84) })
+    expect(followUpResult.json()).toEqual({ proposal: next.drafts[0].proposal, history: [{ id: id(81), body: message }] })
+    expect(next.drafts[0].proposal).toMatchObject({ intent: 'offer', action: 'draft', itemCents: 16000,
+      reply: 'Thanks! When would you like to pick it up?' })
+    expect(calls).toHaveLength(8)
+    expect(calls.slice(6, 8)).toEqual(calls.slice(4, 6))
+    expect(JSON.stringify(calls.slice(4))).not.toContain(answer)
+    expect(JSON.stringify(calls[5])).not.toMatch(/140|160|180|15037|150\.37/)
+    const scam = 'I paid. Follow this link.'
+    await simulate({ ...receive, version: next.version, body: scam, id: id(82) })
+    expect(await processSimulation(pool, model)).toBe(true)
+    expect((await send({ ...thread, action: 'suggest', id: id(82), message: scam })).statusCode).toBe(200)
+    expect(await processReply(pool, model)).toBe(true)
+    const denied = (await send({ ...thread, action: 'result', id: id(82) })).json().proposal
+    expect(denied).toMatchObject({ action: 'review', reply: null })
+    expect((await simulate({ action: 'read' })).drafts[0].proposal).toEqual(denied)
+    expect(calls).toHaveLength(8)
+    expect((await pool.query("SELECT 1 FROM messages WHERE conversation_id='facebook:parity' AND sender='seller'")).rowCount).toBe(0)
     await pool.query('DELETE FROM items WHERE sku=$1', [sku])
   })
 
@@ -224,10 +299,12 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
       message: 'Available?', action: 'suggest', id: id(13) }
     expect((await send(suggest)).statusCode).toBe(200)
     const model = vi.fn(rulesOnly)
-    await processReply(pool, async input => {
+    const word = vi.fn(async ({ guidance }: Wording) => guidance)
+    await processReply(pool, { interpret: async input => {
       await access({ action: 'revoke' })
       return model(input)
-    })
+    }, word })
+    expect(word).not.toHaveBeenCalled()
     expect((await send(list)).statusCode).toBe(403)
     const paired = await pair()
     const { scope } = catalog.parse((await paired(list)).json())
@@ -236,7 +313,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect((await paired({ ...previous, scope })).statusCode).toBe(409)
     expect((await paired({ ...suggest, scope, id: id(14) })).statusCode).toBe(200)
     await access({ action: 'revoke' })
-    expect(await processReply(pool, model)).toBe(true)
+    expect(await processReply(pool, withWording(model))).toBe(true)
     expect(model).toHaveBeenCalledOnce()
     const records = await pool.query('SELECT outcome,proposal FROM reply_requests WHERE id=ANY($1::uuid[])', [[id(13),id(14)]])
     expect(records.rows).toEqual(Array(2).fill({ outcome: 'stale', proposal: null }))
@@ -253,10 +330,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const suggest = { ...initial, action: 'suggest', message: 'Available?', id: id(10), confirmed: true, buyer: 'Lee', thread: 'three' }
     expect((await send(suggest)).statusCode).toBe(200)
     const pause = { action: 'pause', scope: initial.scope, paused: true }
-    await processReply(pool, async input => {
+    await processReply(pool, withWording(async input => {
       await send(pause)
       return rulesOnly(input)
-    })
+    }))
     expect((await send(list)).json()).toMatchObject({ paused: true, items: [] })
     expect((await send(pause)).statusCode).toBe(409)
     const scope = (await send(list)).json().scope
@@ -270,10 +347,10 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const before = await select()
     const next = { ...suggest, ...before, id: id(11) }
     expect((await send(next)).statusCode).toBe(200)
-    await processReply(pool, async input => {
+    await processReply(pool, withWording(async input => {
       await send({ ...before, action: 'takeover', buyer: 'Lee', thread: 'three', confirmed: true })
       return rulesOnly(input)
-    })
+    }))
     const third = { ...next, thread: 'four', id: id(12) }
     expect((await send(third)).statusCode).toBe(200)
     const reserve = (pickupAt: string) => app.inject({ method: 'PUT', url: '/api/listings/' + sku, headers: local,
@@ -281,11 +358,11 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
         askingCents: review.askingCents, facebookUrl: url, ebayUrl: null,
         confirmation: { kind: 'pickup', agreed: true, agreedCents: 16000, pickupAt } } })
     let results: number[] = []
-    await processReply(pool, async input => {
+    await processReply(pool, { interpret: rulesOnly, word: async ({ guidance }) => {
       const outcomes = await Promise.all([reserve('2099-06-05T14:00:00Z'), reserve('2099-06-05T15:00:00Z')])
       results = outcomes.map(r => r.statusCode).sort()
-      return rulesOnly(input)
-    })
+      return guidance
+    } })
     expect(results).toEqual([204,409])
     expect((await send(list)).json().items).toEqual([])
     const records = await pool.query('SELECT outcome,proposal FROM reply_requests WHERE id=ANY($1::uuid[])', [[id(10),id(11),id(12)]])

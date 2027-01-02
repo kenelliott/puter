@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { buyerMessage, decision } from './conversation.ts'
+export { decision, type Decision } from './conversation.ts'
 
 export const extensionId = z.string().regex(/^[a-p]{32}$/)
 export const pairingCode = z.string().regex(/^[a-f0-9]{32}$/)
@@ -33,7 +35,7 @@ export const edgeCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('post'), ...item }),
   z.strictObject({ action: z.literal('photo'), ...item, index: z.int().min(0).max(9) }),
   z.strictObject({ action: z.literal('trial'), ...item, trial }),
-  z.strictObject({ action: z.literal('suggest'), ...conversation, id: version, message: z.string().trim().min(1).max(1500) }),
+  z.strictObject({ action: z.literal('suggest'), ...conversation, id: version, message: buyerMessage }),
   z.strictObject({ action: z.literal('result'), ...conversation, id: version }),
   z.strictObject({ action: z.literal('takeover'), ...conversation }),
 ])
@@ -52,14 +54,6 @@ export const handoff = z.strictObject({
   askingCents: price, fulfillment: z.literal('pickup'), area: z.string(), count: z.int().min(1).max(10),
   trial: trial.nullable(),
 })
-export const decision = z.strictObject({
-  intent: z.enum(['availability', 'product', 'pickup', 'offer', 'review']),
-  source: version, itemCents: price.nullable(), currency: z.literal('USD').nullable(),
-  fulfillment: z.literal('pickup').nullable(), slot: z.null(),
-  uncertainties: z.array(z.string().max(120)).max(4),
-  action: z.enum(['draft', 'review']), reply: z.string().max(500).nullable(),
-})
-export type Decision = z.infer<typeof decision>
 export const result = z.strictObject({
   proposal: decision.nullable(),
   history: z.array(z.strictObject({ id: version, body: z.string().max(1500) })).max(2),

@@ -50,13 +50,13 @@ it('shows a shareable timeout report for only the current Local AI attempt', asy
   const failed = { ...draft, engine: 'ollama' as const, started: true,
     proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
       uncertainties: ['Local AI returned no usable response. Retry or write a reply.'] },
-    diagnostics: { code: 'headers_timeout' as const, queueMs: 322, requestMs: 40002, elapsedMs: 40324 } }
+    diagnostics: { code: 'headers_timeout' as const, stage: 'wording' as const, queueMs: 322, requestMs: 40002, elapsedMs: 40324 } }
   api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
   render(<App />)
   await screen.findByText(/timed out before response headers/i)
   fireEvent.click(screen.getByText('AI diagnostics'))
   const output = screen.getByLabelText('AI diagnostic report').textContent!
-  expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', contextTokens: 8192,
+  expect(JSON.parse(output)).toMatchObject({ job: id(3), code: 'headers_timeout', stage: 'wording', contextTokens: 8192,
     endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b', queueMs: 322, requestMs: 40002 })
   expect(output).not.toMatch(/maya|dough hook|available|mixer|40000 cents|minimum/i)
   expect(output).not.toContain(message.id)
@@ -76,6 +76,22 @@ it('shows a shareable timeout report for only the current Local AI attempt', asy
   await screen.findByText('Waiting for local AI…')
   expect(screen.queryByText('AI diagnostics')).toBeNull()
   expect(command()).not.toHaveProperty('diagnostics')
+})
+
+it('explains a reasoning tag in a completed wording response and leaves the seller draft empty', async () => {
+  const failed = { ...draft, engine: 'ollama' as const, started: true,
+    proposal: { ...draft.proposal, action: 'review' as const, intent: 'review' as const, reply: null,
+      uncertainties: ['Local AI returned no usable response. Retry or write a reply.'] },
+    diagnostics: { stage: 'wording' as const, code: 'reasoning_tags' as const, status: 200,
+      turns: 0, generatedTokens: 61, elapsedMs: 12845 } }
+  api.mockResolvedValueOnce(response({ messages: [message], drafts: [failed] }))
+  render(<App />)
+  await screen.findByText(/reasoning tags/i)
+  expect(screen.queryByText(/Ollama chat format/)).toBeNull()
+  expect(screen.queryByLabelText('Local AI response')).toBeNull()
+  expect(field('Your reply').value).toBe('')
+  expect(JSON.parse(screen.getByLabelText('AI diagnostic report').textContent!))
+    .toMatchObject({ code: 'reasoning_tags', stage: 'wording', status: 200 })
 })
 
 it('reports HTTP errors and allows manual selection if copying the report fails', async () => {
@@ -105,6 +121,8 @@ it('distinguishes queue, response and validation failures while preserving origi
     body_timeout: /started responding/, body_error: /reading the Ollama reply/,
     network_error: /Could not reach/, http_error: /no HTTP status/, invalid_json: /invalid JSON/,
     invalid_response: /chat format/, incomplete: /incomplete/, empty_reply: /empty reply/,
+    invalid_model_json: /Qwen returned invalid JSON/, invalid_wording: /single reply field/,
+    invalid_interpretation: /required fields/, source_mismatch: /different buyer message/, reasoning_tags: /reasoning tags/,
     invalid_reply: /unsupported characters/, oversized_reply: /length limit/, unexpected_error: /unexpected error/,
   }
   for (const code of Object.keys(examples) as (keyof typeof examples)[]) {
@@ -172,6 +190,7 @@ it('opens a linked approval directly and keeps transcripts and Agent knowledge s
   await screen.findByText(grinder.knowledge)
   expect(command()).toEqual({ action: 'read', sku: second.sku, revision: 6 })
   expect(screen.getByRole('button', { name: 'Local AI' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText(/same Qwen assistant as Edge/).textContent).toContain('keeps your minimum private')
   expect(screen.getByText(/Pickup area unspecified or shipping/)).toBeTruthy()
   expect(screen.getByRole('log').textContent).toContain(question)
   click('Offer')
@@ -276,6 +295,7 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [chat] }))
   render(<App />)
   const original = await screen.findByLabelText('Local AI response')
+  expect(screen.getByText(/earlier simulator/)).toBeTruthy()
   expect(original.textContent).toBe(text)
   expect(original.querySelector('b')).toBeNull()
   expect(screen.queryByText(/verify a single USD/)).toBeNull()
@@ -296,16 +316,43 @@ it('shows the full plain-text Ollama response, keeps edits separate and only sim
   expect(command()).toEqual({ action: 'reply', id: id(5), sku: 'mixer', version: id(1), body: text, source: message.id })
 })
 
-it('shows the original amount on a previously saved structured Local AI suggestion', async () => {
+it('shows a structured Local AI suggestion and the original offer amount before editing', async () => {
   const incoming = { ...message, body: 'Best I can do is 300' }
   const offer: SimDraft = { ...draft, engine: 'ollama', proposal: { ...draft.proposal!, intent: 'offer',
     itemCents: 30000, currency: 'USD', reply: 'When would you like to pick it up?' } }
   api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [offer] }))
   render(<App />)
   await screen.findByText('Local AI · offer · $300')
+  expect(screen.queryByText(/earlier simulator/)).toBeNull()
   expect(screen.getByText('Interpreted “300” as USD. Check the amount before replying.')).toBeTruthy()
+  expect(screen.getByLabelText('Local AI response').textContent).toBe(offer.proposal!.reply)
+  click('Edit reply')
   expect(field('Your reply').value).toBe(offer.proposal!.reply)
   expect(api).toHaveBeenCalledOnce()
+})
+
+it('explains a blocked quote and shows the unmarked buyer amount separately after retry', async () => {
+  const incoming = { ...message, body: 'Will you accept 170 for this' }
+  const blocked: SimDraft = { ...draft, engine: 'ollama', started: true,
+    proposal: { ...draft.proposal, action: 'review', intent: 'review', reply: null,
+      uncertainties: ['Qwen quoted a price the sales rules didn’t allow. Retry or write a reply.'] },
+    diagnostics: { code: 'price_review', stage: 'wording', elapsedMs: 3274 } }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [blocked] }))
+  render(<App />)
+  await screen.findByText(/Qwen quoted a price/)
+  expect(field('Your reply').value).toBe('')
+  expect(screen.queryByLabelText('Local AI response')).toBeNull()
+  const pickup = 'Thanks for the offer! When could you pick it up?'
+  const offer: SimDraft = { ...draft, engine: 'ollama', job: id(7), proposal: { ...draft.proposal, intent: 'offer',
+    itemCents: 17000, currency: 'USD', reply: pickup } }
+  api.mockResolvedValueOnce(response({ messages: [incoming], drafts: [offer] }))
+  click('Local AI')
+  click('Retry')
+  await screen.findByText('Local AI · offer · $170')
+  expect(command()).toMatchObject({ action: 'retry', engine: 'ollama', source: incoming.id })
+  expect(screen.getByText('Interpreted “170” as USD. Check the amount before replying.')).toBeTruthy()
+  expect(screen.getByLabelText('Local AI response').textContent).toBe(pickup)
+  expect(screen.queryByText(/Qwen quoted a price/)).toBeNull()
 })
 
 it('keeps the full output visible while simulating an edited reply', async () => {

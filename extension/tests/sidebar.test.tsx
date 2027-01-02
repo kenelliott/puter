@@ -390,6 +390,24 @@ it.each([409, 200])('clears an open suggestion on a later thread change (%i)', a
   expect(screen.getByText('Selection changed')).toBeTruthy()
 })
 
+it('waits for a shared draft that spent part of its deadline in the queue', async () => {
+  const fake = browser()
+  render(<Sidebar />)
+  await choose()
+  confirm()
+  vi.useFakeTimers()
+  const original = fake.send.getMockImplementation()!
+  let ready = false
+  fake.send.mockImplementation(async command => command.action === 'result' && !ready
+    ? success({ proposal: null, history: [] }) : original(command))
+  click('Suggest reply')
+  await act(async () => { await vi.advanceTimersByTimeAsync(41000) })
+  expect(screen.queryByText(/Local model timed out/)).toBeNull()
+  ready = true
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
+  expect(screen.getByText('Copy reply')).toBeTruthy()
+})
+
 it('recovers after a timeout and never offers to copy a review-only result', async () => {
   const fake = browser()
   render(<Sidebar />)
@@ -399,7 +417,7 @@ it('recovers after a timeout and never offers to copy a review-only result', asy
   const original = fake.send.getMockImplementation()!
   fake.send.mockImplementation(async command => command.action === 'result' ? success({ proposal: null, history: [] }) : original(command))
   click('Suggest reply')
-  await act(async () => { await vi.advanceTimersByTimeAsync(41000) })
+  await act(async () => { await vi.advanceTimersByTimeAsync(45000) })
   expect(screen.getByText(/Local model timed out/)).toBeTruthy()
   fake.send.mockImplementation(async command => command.action === 'result' ? success({
     history: [], proposal: { ...proposal, intent: 'review', itemCents: null, currency: null, fulfillment: null,

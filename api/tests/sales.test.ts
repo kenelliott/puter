@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
-import { evaluate, localAssistant, rulesOnly, type Propose } from '../src/sales.ts'
+import { localConversation } from '../src/simulator-chat.ts'
+import { evaluate, rulesOnly, type Propose } from '../src/sales.ts'
 
 const context = {
   message: 'Is this still available?', source: '30000000-0000-4000-8000-000000000001',
@@ -15,7 +16,7 @@ it('interprets a natural follow-up using the same negotiation before checking th
   const message = 'Best I can do is 300'
   const interpret = vi.fn(async () => ({ source: context.source, intent: 'offer', amount: '300', greet: false }))
   const result = await evaluate({ ...context, message, history, ask: 40000, minimum: 30000, counters: 1 }, interpret)
-  expect(interpret).toHaveBeenCalledWith({ source: context.source, message, history, knowledge: context.knowledge })
+  expect(interpret).toHaveBeenCalledWith({ source: context.source, message, history: [history[0]], knowledge: context.knowledge })
   expect(result).toMatchObject({ outcome: 'draft', proposal: {
     source: context.source, intent: 'offer', itemCents: 30000, currency: 'USD', slot: null, action: 'draft',
   } })
@@ -50,6 +51,10 @@ it('compares cents, counters only at ask and never commits to a pickup', async (
   expect((await decide('$150.36')).reply).toContain('$180.00')
   expect((await decide('$150.37')).reply).not.toContain('$')
   expect((await decide('$160')).reply).toContain('specific date and time')
+  expect(await decide('Will you accept 170 for this')).toMatchObject({
+    action: 'draft', intent: 'offer', itemCents: 17000, currency: 'USD', reply: expect.stringContaining('pick it up'),
+  })
+  expect(await decide('Will you accept 170 for this delivered?')).toMatchObject({ action: 'review', reply: null })
   expect((await decide('What’s your lowest?')).reply).toBe('I’m asking $180.00.')
   for (const message of ['$190', '$0', '$90 delivered', '$150 plus $20 shipping', '$10.999', '$90 Saturday at 2']) {
     expect(await decide(message)).toMatchObject({ action: 'review', reply: null })
@@ -114,7 +119,7 @@ it('limits inference to the latest four turns, omitting suspect content and unre
 })
 
 it('pins offline inference, sends bounded conversation data and fails closed on outages', async () => {
-  expect(() => localAssistant('test', vi.fn())).toThrow()
+  expect(() => localConversation('test', vi.fn())).toThrow()
   const send = vi.fn<typeof fetch>(async (_, init) => {
     const { messages, model, tools, format } = JSON.parse(String(init!.body))
     expect(messages[0].content).toContain('Local sales assistant')
@@ -128,7 +133,8 @@ it('pins offline inference, sends bounded conversation data and fails closed on 
     expect(messages[1].content).not.toMatch(/15037|minimum|Lakeview/)
     return Response.json({ done: true, message: { content: JSON.stringify({ ...await rulesOnly(input), greet: true }) } })
   })
-  const adapter = localAssistant('dev', send)
+  const model = localConversation('dev', send)
+  const adapter: Propose = input => model.interpret(input, { signal: new AbortController().signal })
   expect((await evaluate(context, adapter)).proposal.reply).toMatch(/^Hi! Yes/)
   expect(send).toHaveBeenCalledWith('http://host.docker.internal:11434/api/chat', expect.objectContaining({
     method: 'POST', credentials: 'omit', redirect: 'error', headers: { 'Content-Type': 'application/json' },

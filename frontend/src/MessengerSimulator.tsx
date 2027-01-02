@@ -118,7 +118,7 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   message: SimMessage; draft?: SimDraft
 }) {
   const proposal = draft?.proposal
-  const answer = proposal?.intent === 'conversation' ? proposal.reply : undefined
+  const answer = draft?.engine === 'ollama' ? proposal?.reply : undefined
   const quote = proposal?.intent === 'offer' ? offerEvidence(message.body) : undefined
   const [edit, setEdit] = useState<string>()
   const body = edit ?? proposal?.reply ?? ''
@@ -126,6 +126,9 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   const failure = failureSummary(draft?.diagnostics)
   return <div className="sim-reply">
     {waiting && <p role="status">Waiting for local AI…</p>}
+    {proposal?.intent === 'conversation' && <p className="sim-review">
+      This draft came from the earlier simulator. Choose Local AI and Retry to use the Edge assistant.
+    </p>}
     {answer && <>
       <div className="sim-answer-heading">
         <span className="sim-outcome">Local AI response</span>
@@ -175,7 +178,7 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'Local AI'}</button>)}
     </div>
     <p>{engine === 'rules' ? 'Matches common questions and offers without a model.' :
-      'Local Ollama uses Agent knowledge, the asking price and your private minimum. Review each suggestion.'}</p>
+      'Uses the same Qwen assistant as Edge. It sees up to four earlier buyer messages. Puter keeps your minimum private.'}</p>
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :
       <div className="sim-placeholder">
         {last ? <><Check size={18} /> Reply added to this test.</> :

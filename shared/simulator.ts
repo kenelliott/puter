@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { decision } from './edge.ts'
+import { buyerMessage, decision } from './conversation.ts'
+export { conversationRuntime as simulatorRuntime } from './conversation.ts'
 
 // Lowercase example keys cannot collide with uppercase inventory SKUs.
 export const products = {
@@ -28,14 +29,12 @@ export type SimulatorFacts = z.infer<typeof simulatorFacts>
 export const buyer = z.enum(['maya', 'leo', 'nina'])
 const engine = z.enum(['rules', 'ollama'])
 const uuid = z.uuid()
-const text = z.string().trim().min(1).max(1500)
-// Preserve the model's exact wording and whitespace through editing and simulated delivery.
-// Bound storage independently of real marketplace drafts. PostgreSQL JSONB cannot store NUL.
+// Keep older free-form previews and seller edits readable. New model drafts use the Edge decision contract.
 export const simulatorReplyLimit = 65_536
 export const simulatorReply = z.string().max(simulatorReplyLimit).regex(/\S/).refine(value => !value.includes('\0'))
 const selection = { sku: product, revision: revision.optional() }
 const target = { ...selection, version: uuid }
-const inbound = { buyer, id: uuid, body: text }
+const inbound = { buyer, id: uuid, body: buyerMessage }
 export const sessionCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('read'), ...selection }),
   z.strictObject({ action: z.literal('receive'), ...target, ...inbound, engine, delayed: z.boolean() }),
@@ -47,21 +46,18 @@ export const sessionCommand = z.discriminatedUnion('action', [
 export const simulatorCommand = z.union([z.strictObject({ action: z.literal('catalog') }), sessionCommand])
 
 const time = z.int().nonnegative()
-// Fixed development destination. No request may supply settings or diagnostic fields.
-export const simulatorRuntime = {
-  endpoint: 'http://host.docker.internal:11434/api/chat', model: 'qwen3:4b',
-  contextTokens: 8192, requestTimeoutMs: 40_000, jobTimeoutMs: 45_000,
-} as const
 export const networkCode = z.enum([
   'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT',
   'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT',
 ])
-// The same allowlist covers worker output and the seller's copyable report.
+// Only the final stage's metrics appear in the report. Older attempts had no stage.
 export const simulatorDiagnostics = z.strictObject({
+  stage: z.enum(['interpretation', 'wording']).optional(),
   code: z.enum([
     'ok', 'headers_timeout', 'body_timeout', 'network_error', 'http_error', 'body_error',
     'invalid_json', 'invalid_response', 'incomplete', 'empty_reply', 'invalid_reply', 'oversized_reply',
-    'price_review', 'counter_limit', 'queue_timeout', 'worker_timeout', 'unexpected_error',
+    'invalid_model_json', 'invalid_interpretation', 'source_mismatch', 'invalid_wording', 'reasoning_tags',
+    'price_review', 'counter_limit', 'policy_review', 'wording_review', 'queue_timeout', 'worker_timeout', 'unexpected_error',
   ]),
   elapsedMs: time, queueMs: time.optional(), requestMs: time.optional(), sentMs: time.optional(), headersMs: time.optional(),
   status: z.int().min(100).max(599).optional(), networkCode: networkCode.optional(),

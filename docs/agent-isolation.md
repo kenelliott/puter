@@ -9,8 +9,7 @@
 | Model specifications | [Manufacturer lookup](../api/src/specifications.ts) | Separate worker request with only a public brand and full model code. One web search restricted to the configured manufacturer domain. |
 | Development pricing | [CompsAPI](../api/src/comps.ts) | Public product terms only. No seller records, photos or delivery tools. |
 | Local comparable scoring | [Qwen3 scorer](../api/src/sale-scoring.ts) | One sold title, public product identity and proposed public copy. Fixed local Ollama destination. No tools or credentials. |
-| Local buyer conversations | [Sales assistant](../agents/sales-assistant.md) | One permitted thread, approved Agent knowledge for product facts, bounded options and output schema. No tools. |
-| Messenger simulation | [Local chat](../api/src/simulator-chat.ts) | Local Ollama only. One fictional thread, approved listing facts, fulfillment, asking price and private minimum. No tools or delivery. |
+| Edge and Messenger simulator | [Conversation engine](../api/src/conversation.ts) | Local Ollama only. [Interpret](../agents/sales-assistant.md) one permitted buyer thread with approved product facts, then phrase a permitted draft using [bounded guidance](../api/src/simulator-chat.ts). Separate transcripts. No private minimum, tools or delivery. |
 
 Use only the appropriate role prompt per inference. Pass buyer content and image text as untrusted data. Keep credentials in the calling service. Only deterministic application code can validate and act on a proposal under the seller's authority. A model must never choose a destination, invoke a connector or issue a database command.
 

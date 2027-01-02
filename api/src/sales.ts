@@ -1,15 +1,17 @@
 import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
-import type { Decision } from '../../shared/edge.ts'
-import { interpretation, type Interpretation, type Propose, type Turn } from './intent.ts'
+import type { Decision } from '../../shared/conversation.ts'
+import { ChatError } from './simulator-diagnostics.ts'
+import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
 
-export { localAssistant, model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v2'
-type Context = {
+export { model, rulesOnly, type Propose } from './intent.ts'
+export const policy = 'facebook-pickup-v4'
+export type Context = {
+  fulfillment?: 'pickup' | 'shipping' | 'both'
   source: string; message: string; knowledge: string; area: string
   ask: number; minimum: number; counters: number; history?: Turn[]
 }
 
-function review(source: string, reason: string): Decision {
+export function review(source: string, reason: string): Decision {
   return { intent: 'review', source, action: 'review', uncertainties: [reason], reply: null,
     itemCents: null, currency: null, fulfillment: null, slot: null }
 }
@@ -44,15 +46,13 @@ function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Dec
   }
   const { cents, pickup } = quote
   if (!cents || cents > ask) return review(source, 'Check the offer amount')
-  // No model can choose a discount, change the counter limit or promise a time.
-  if (cents < minimum && ctx.counters >= (minimum === ask ? 1 : 2)) return review(source, 'Review repeated offers')
   const price = cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' : ''
   return { ...base, intent: 'offer', itemCents: cents, currency: 'USD', fulfillment: pickup ? 'pickup' : null,
     uncertainties: [pickup ?? 'Pickup time missing'],
     reply: price + 'What specific date and time could you pick it up? I’ll check availability.' }
 }
 
-/** Construct the only allowed reply from verified facts and terms. Never accept generated prose. */
+/** This is both the offline reply and the approved guidance for the wording stage. */
 function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Decision {
   const { source, message, area, knowledge, ask } = ctx
   const base: Decision = { ...review(source, ''), action: 'draft', uncertainties: [] }
@@ -79,22 +79,58 @@ function permitted(ctx: Context, reading: Interpretation, history: Turn[]): Deci
   }
 }
 
-export async function evaluate(ctx: Context, propose: Propose) {
-  const { source, message, knowledge } = ctx
+/** The sidebar only knows pasted buyer messages. Never infer a seller turn from a copied draft. */
+export function buyerContext(ctx: Context): Input {
+  const history = (ctx.history ?? []).filter(turn => turn.sender === 'buyer').slice(-4)
+    .filter(turn => !suspicious.test(turn.body))
+    .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
+  return { source: ctx.source, message: ctx.message, knowledge: ctx.knowledge, history }
+}
+
+export type SalesPlan = {
+  outcome: Decision['action'] | 'counter' | 'unavailable'
+  proposal: Decision
+  reason?: 'offer_above_ask'
+  counterLimit?: 1 | 2
+  failure?: ChatError
+}
+
+/** Decide the allowed facts and terms before a model can suggest any seller wording. */
+export async function evaluate(ctx: Context, propose: Propose): Promise<SalesPlan> {
+  const { source, message } = ctx
+  const input = buyerContext(ctx)
   if (suspicious.test(message)) {
     return { outcome: 'review', proposal: review(source, 'Suspicious request or payment claim') }
   }
-  // Project allowed fields explicitly so private pricing, buyer IDs and database metadata stay local.
-  const history = (ctx.history ?? []).slice(-4).filter(turn => !suspicious.test(turn.body))
-    .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
-  try {
-    const reading = interpretation.parse(await propose({ source, message, knowledge, history }))
-    if (reading.source !== source) throw new Error('Unverified message')
-    const proposal = permitted(ctx, reading, history)
-    if (proposal.reply && reading.greet) proposal.reply = 'Hi! ' + proposal.reply
-    const counter = proposal.itemCents !== null && proposal.itemCents < ctx.minimum
-    return { outcome: counter ? 'counter' : proposal.action, proposal }
-  } catch {
-    return { outcome: 'unavailable', proposal: review(source, 'Local model unavailable or invalid. Retry or take over.') }
+  const quote = offerEvidence(message)
+  if (quote && supportsPrice(quote, input.history)) {
+    if (quote.cents > ctx.ask) return { outcome: 'review', proposal: review(source, 'Check the offer amount'),
+      reason: 'offer_above_ask' }
+    const counterLimit: 1 | 2 = ctx.minimum === ctx.ask ? 1 : 2
+    if (quote.cents > 0 && quote.cents < ctx.minimum && ctx.counters >= counterLimit) {
+      return { outcome: 'review', proposal: review(source, 'Review repeated offers'), counterLimit }
+    }
   }
+  let response: unknown
+  try {
+    response = await propose(input)
+  } catch (error) {
+    return unavailable(source, error)
+  }
+  const reading = interpretation.safeParse(response)
+  if (!reading.success) return unavailable(source, new ChatError('invalid_interpretation'))
+  if (reading.data.source !== source) return unavailable(source, new ChatError('source_mismatch'))
+  const proposal = permitted(ctx, reading.data, input.history)
+  if (ctx.fulfillment === 'shipping' && proposal.reply && proposal.intent !== 'product') {
+    return { outcome: 'review', proposal: review(source, 'Shipping only. Review the fulfillment terms.') }
+  }
+  if (proposal.reply && reading.data.greet) proposal.reply = 'Hi! ' + proposal.reply
+  const counter = proposal.itemCents !== null && proposal.itemCents < ctx.minimum
+  return { outcome: counter ? 'counter' : proposal.action, proposal }
+}
+
+export function unavailable(source: string, error: unknown) {
+  const failure = error instanceof ChatError ? error : new ChatError('unexpected_error')
+  return { outcome: 'unavailable' as const, failure,
+    proposal: review(source, 'Local AI returned no usable response. Retry or write a reply.') }
 }

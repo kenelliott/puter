@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { replyLimit } from '../../shared/conversation'
 import {
   simulationResult, simulatorCatalog, simulatorRuntime, type Simulation, type SimulatorCommand,
   type SimulatorDiagnostics, type SimulatorFacts, type SimulatorItem,
@@ -23,11 +24,16 @@ export function failureSummary(report?: SimulatorDiagnostics) {
         (report.status === 404 ? '. Check the endpoint and model name.' : '. Check AI diagnostics.')
     case 'body_error': return 'The connection failed while reading the Ollama reply.'
     case 'invalid_json': return 'The Ollama endpoint returned invalid JSON.'
-    case 'invalid_response': return 'The response did not match the Ollama chat format.'
+    case 'invalid_response': return 'Puter could not verify the Ollama chat format. Retry or write a reply.'
+    case 'invalid_model_json': return 'Ollama responded, but Qwen returned invalid JSON. Retry or write a reply.'
+    case 'invalid_interpretation': return 'Qwen’s interpretation was missing required fields or included unexpected data.'
+    case 'source_mismatch': return 'Qwen’s interpretation referred to a different buyer message. Retry the latest message.'
+    case 'invalid_wording': return 'Qwen did not return a single reply field. Retry or write a reply.'
+    case 'reasoning_tags': return 'Puter withheld a Qwen response containing reasoning tags. Retry or write a reply.'
     case 'incomplete': return 'Ollama marked the reply as incomplete.'
     case 'empty_reply': return 'Ollama returned an empty reply.'
     case 'invalid_reply': return 'The reply contains unsupported characters.'
-    case 'oversized_reply': return 'The Ollama reply exceeded the simulator length limit.'
+    case 'oversized_reply': return `The Ollama reply exceeded the ${replyLimit}-character length limit.`
     case 'unexpected_error': return 'The assistant encountered an unexpected error while preparing the reply.'
   }
 }

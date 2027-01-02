@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Copy, Pencil, RefreshCw } from 'lucide-react'
 import type { z } from 'zod'
+import { conversationRuntime } from '../../shared/conversation'
 import { result, type Decision, type Selection } from '../../shared/edge'
 import { price } from '../adapters/facebook/manual'
 import { call, ok } from './client'
@@ -38,14 +39,18 @@ export function Reply({ item, fail, preparing }: Props) {
     const id = crypto.randomUUID()
     void run(async active => {
       await call({ ...context, action: 'suggest', message, id }, ok)
-      for (let attempt = 0; attempt < 40 && active(); attempt++) {
+      // Allow queue time as well as both inference calls. Check once more at the deadline.
+      const deadline = Date.now() + conversationRuntime.jobTimeoutMs
+      while (active()) {
         const { proposal, history } = await call({ ...context, action: 'result', id }, result)
         if (!active()) return
         if (proposal) {
           show({ id, proposal, history })
           return
         }
-        await new Promise(resolve => setTimeout(resolve, 1000))
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        await new Promise(resolve => setTimeout(resolve, Math.min(1000, remaining)))
       }
       if (active()) expired(true)
     })

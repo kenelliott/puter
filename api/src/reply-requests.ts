@@ -2,7 +2,9 @@ import type { Pool, PoolClient } from 'pg'
 import type { z } from 'zod'
 import type { EdgeCommand, result } from '../../shared/edge.ts'
 import { eligible } from './edge-inventory.ts'
-import { evaluate, model, policy, type Propose } from './sales.ts'
+import { model, policy, type Context } from './sales.ts'
+import { suggestReply } from './conversation.ts'
+import type { ConversationModel } from './simulator-chat.ts'
 
 type ConversationCommand = Extract<EdgeCommand, { thread: string }>
 const conflict = { error: 'Reconfirm the current buyer and thread in Puter' }
@@ -70,17 +72,17 @@ const context = `FROM reply_requests r
     AND r.expires_at>clock_timestamp() AND r.revision=(i.workflow #>> '{approval,revision}')::integer
     AND ${eligible}`
 
-type Job = Parameters<typeof evaluate>[0] & { thread: string }
+type Job = Context & { thread: string }
 
 /** Claim once. An interrupted or expired job stays visible for manual review. */
-export async function processReply(pool: Pool, propose: Propose) {
+export async function processReply(pool: Pool, conversation: ConversationModel) {
   const { rows: [claim] } = await pool.query<{ id: string }>(`UPDATE reply_requests SET outcome='running'
     WHERE id=(SELECT id FROM reply_requests WHERE outcome='queued' AND expires_at>clock_timestamp()
       ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`)
   if (!claim) return false
   const { id } = claim
   const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,
-    i.workflow #>> '{approval,agentDescription}' AS knowledge,
+    i.workflow #>> '{approval,agentDescription}' AS knowledge, i.workflow #>> '{review,fulfillment}' AS fulfillment,
     ARRAY(SELECT jsonb_build_object('sender', 'buyer', 'body', earlier.body)
       FROM (SELECT prior.body, prior.sent_at ${priorMessages} LIMIT 4) earlier
       ORDER BY earlier.sent_at) AS history,
@@ -93,7 +95,8 @@ export async function processReply(pool: Pool, propose: Propose) {
     await pool.query("UPDATE reply_requests SET outcome='stale' WHERE id=$1", [id])
     return true
   }
-  const { outcome, proposal } = await evaluate(job, propose)
+  const { outcome, proposal } = await suggestReply(job, conversation, async () =>
+    (await pool.query(`SELECT 1 ${context}`, [id])).rowCount === 1)
   const reason = proposal.action === 'review' ? proposal.uncertainties[0] :
     proposal.uncertainties.length ? 'Confirm ' + proposal.uncertainties.join(', ') : null
   // Lock in the same order as the API, after inference. Never mark a proposal as sent.
