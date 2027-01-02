@@ -70,6 +70,30 @@ it('shows a single unchecked OpenAI draft without sending a real minimum or affe
   expect(state.counters).toEqual([id(1)])
 })
 
+it('instructs the unchecked simulator to accept a revised qualifying price after a low offer', async () => {
+  const state = session()
+  state.messages[0].body = 'Would you take 120 for it?'
+  state.messages[1].body = 'I’m asking $175.'
+  state.messages.at(-1)!.body = 'What about 170?'
+  const item = { ...listing, price: 17500, minimum: 16000 }
+  const preview = 'That price works for me. When could you pick it up?'
+  const send = vi.fn<typeof fetch>(async () => Response.json(completion(preview)))
+  const attempt = { ...draft, engine: 'openai_prompt' as const }
+  expect(await run(state, attempt, openAIConversation('dev', send), item))
+    .toEqual({ intent: 'conversation', source: draft.source, reply: preview })
+  expect(send).toHaveBeenCalledOnce()
+  const [instructions, data] = JSON.parse(String(send.mock.calls[0][1]!.body)).input
+  expect(instructions.content).toContain('Confidential testMinimum $140.00')
+  expect(instructions.content).toContain('at or above testMinimum')
+  expect(instructions.content).toContain('That price works for me.')
+  expect(instructions.content).toContain('Do not counter')
+  expect(instructions.content + data.content).not.toMatch(/160|minimumCents/)
+  expect(JSON.parse(data.content)).toMatchObject({ message: 'What about 170?', history: [
+    { sender: 'buyer', body: 'Would you take 120 for it?' }, { sender: 'seller', body: 'I’m asking $175.' },
+  ] })
+  expect(state.counters).toEqual([])
+})
+
 it('keeps tool output and malformed or incomplete model responses out of the prompt experiment', async () => {
   const attempt = { ...draft, engine: 'openai_prompt' as const }
   const send = vi.fn<typeof fetch>()
@@ -129,7 +153,8 @@ it('interprets an unmarked offer in context without inviting OpenAI to echo a bu
     return Response.json(completion(request.input[1].content.includes('170') ? 'Would $170 work? ' + pickup : pickup))
   })
   const result = await run(state, draft, openAIConversation('dev', send), item)
-  expect(result).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 17000, currency: 'USD', reply: pickup + pickupTerms })
+  expect(result).toMatchObject({ action: 'draft', intent: 'offer', itemCents: 17000, currency: 'USD',
+    reply: 'That price works for me. ' + pickup + pickupTerms })
   expect(send).toHaveBeenCalledTimes(2)
   const [reading, writing] = send.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))
   expect(JSON.parse(reading.input[1].content)).toMatchObject({ message: 'Will you accept 170 for this',
@@ -151,7 +176,7 @@ it('uses the plain reply schema for pickup after the pattern produced malformed 
   })
   const chat = { interpret: rulesOnly, word: openAIConversation('dev', send).word }
   expect(await run(session(), draft, chat, listing)).toMatchObject({
-    action: 'draft', intent: 'offer', itemCents: 31000, reply: pickup + pickupTerms,
+    action: 'draft', intent: 'offer', itemCents: 31000, reply: 'That price works for me. ' + pickup + pickupTerms,
   })
   expect(send).toHaveBeenCalledOnce()
   expect(draft.diagnostics).toMatchObject({ stage: 'wording', turns: 0, code: 'ok' })
@@ -165,7 +190,7 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
     .mockResolvedValueOnce(Response.json(completion(content)))
   const state = session()
   const result = await run(state, draft, openAIConversation('dev', send), { ...listing, price: 40025, minimum: 30007 })
-  expect(result).toEqual({ intent: 'offer', source: draft.source, reply: content + pickupTerms, action: 'draft', itemCents: 31000,
+  expect(result).toEqual({ intent: 'offer', source: draft.source, reply: 'That price works for me. ' + content + pickupTerms, action: 'draft', itemCents: 31000,
     currency: 'USD', uncertainties: ['Pickup time missing'], slot: null, fulfillment: null })
   expect(send).toHaveBeenCalledTimes(2)
   const [first, second] = send.mock.calls.map(([url, request]) => {
@@ -193,6 +218,7 @@ it('uses the Edge interpretation and wording schemas without exposing the listin
   expect(second.text.format.schema).toMatchObject({ type: 'object', required: ['reply'], additionalProperties: false })
   expect(second.text.format.schema.properties).toEqual({ reply: { type: 'string' } })
   expect(second.input[0].content).toContain('Omit all prices')
+  expect(second.input[0].content).toContain('Write only the pickup question')
   expect(second.input[0].content).toContain('"reply"')
   expect(JSON.parse(second.input[1].content)).toEqual({ intent: 'offer', askingPrice: null, requestPickup: true })
   expect(state).toEqual(session())

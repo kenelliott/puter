@@ -285,7 +285,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     const followUpResult = await send({ ...thread, action: 'result', id: id(84) })
     expect(followUpResult.json()).toEqual({ proposal: next.drafts[0].proposal, history: [{ id: id(81), body: message }] })
     expect(next.drafts[0].proposal).toMatchObject({ intent: 'offer', action: 'draft', itemCents: 16000,
-      reply: 'Thanks! When would you like to pick it up? Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.' })
+      reply: 'That price works for me. Thanks! When would you like to pick it up? Pickup is in Tom Bean. I’m unavailable between 3 PM and 5 PM Monday through Friday.' })
     expect(calls).toHaveLength(8)
     expect(calls.slice(6, 8)).toEqual(calls.slice(4, 6))
     expect(JSON.stringify(calls.slice(4))).not.toContain(answer)

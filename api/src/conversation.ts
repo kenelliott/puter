@@ -2,7 +2,7 @@ import { conversationRuntime, decision, replyLimit, type Decision } from '../../
 import { pickup, pickupHours, pickupLocation } from '../../shared/pickup.ts'
 import { extraTerms, offerEvidence } from '../../shared/offer.ts'
 import type { SimulatorDiagnostics } from '../../shared/simulator.ts'
-import { buyerContext, evaluate, pickupIntroduction, review, unavailable, withoutMeasurements, type Context, type SalesPlan } from './sales.ts'
+import { buyerContext, evaluate, qualifyingOfferReply, review, unavailable, withoutMeasurements, type Context, type SalesPlan } from './sales.ts'
 import { checkTimeReference, privateLocation, type PickupPlan } from './pickup.ts'
 import type { ConversationModel, Wording } from './simulator-chat.ts'
 import { ChatError, type ChatObserver, type PreviewReason } from './simulator-diagnostics.ts'
@@ -117,7 +117,9 @@ function wordingReviewReason(reply: string, ctx: Context, proposal: Decision, pl
 // Keep the approved clock ranges outside the model's free text. Introducing
 // those numbers never creates an exception to price or commitment validation.
 function composeReply(reply: string, plan: SalesPlan) {
-  if (plan.proposal.itemCents !== null && plan.outcome === 'draft') return reply + ' ' + pickupIntroduction
+  if (plan.proposal.intent === 'offer' && plan.proposal.itemCents !== null && plan.outcome === 'draft') {
+    return qualifyingOfferReply(reply)
+  }
   if (!plan.pickup) return reply
   const { location, notice } = plan.pickup
   const needsTown = location && !reply.toLowerCase().includes(pickup.area.toLowerCase())

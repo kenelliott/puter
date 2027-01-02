@@ -6,7 +6,7 @@ import { planPickup, privateLocation, type PickupPlan } from './pickup.ts'
 import { interpretation, type Input, type Interpretation, type Propose, type Turn } from './intent.ts'
 
 export { model, rulesOnly, type Propose } from './intent.ts'
-export const policy = 'facebook-pickup-v6'
+export const policy = 'facebook-pickup-v7'
 export type Context = {
   fulfillment?: 'pickup' | 'shipping' | 'both'
   source: string; message: string; knowledge: string
@@ -40,9 +40,11 @@ function product(knowledge: string, intent: Interpretation['intent']) {
 
 const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
 
-// Start scheduling only after a qualifying offer. No seller minimum or
-// previous buyer amount is needed to describe standing pickup terms.
-export const pickupIntroduction = pickupLocation + ' ' + weekdayBreak
+// Only Puter's verified price decision can add this wording to a checked
+// draft. It acknowledges the price without quoting it or reserving a slot.
+export function qualifyingOfferReply(question: string) {
+  return 'That price works for me. ' + question + ' ' + pickupLocation + ' ' + weekdayBreak
+}
 
 function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Decision): Decision {
   const { source, ask, minimum } = ctx
@@ -52,10 +54,10 @@ function offer(ctx: Context, reading: Interpretation, history: Turn[], base: Dec
   }
   const { cents, pickup } = quote
   if (!cents || cents > ask) return review(source, 'Check the offer amount')
-  const price = cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' : ''
+  const question = 'What specific date and time could you pick it up? I’ll check availability.'
   return { ...base, intent: 'offer', itemCents: cents, currency: 'USD', fulfillment: pickup ? 'pickup' : null,
     uncertainties: [pickup ?? 'Pickup time missing'],
-    reply: (price || pickupIntroduction + ' ') + 'What specific date and time could you pick it up? I’ll check availability.' }
+    reply: cents < minimum ? 'I’m asking $' + (ask / 100).toFixed(2) + '. ' + question : qualifyingOfferReply(question) }
 }
 
 function pickupDraft(ctx: Context, pickup: PickupPlan, base: Decision): Decision {

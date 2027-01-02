@@ -26,7 +26,7 @@ Try “I can pick it up Monday at 4 PM. Where are you located?” The assistant 
 
 The sidebar works from pasted buyer messages. Copying a draft cannot prove it was sent, so Edge and the checked simulator leave seller messages out of OpenAI’s history. Simulated seller replies remain visible in the test transcript. For a comparable test, use the same approval, buyer messages and counter history. Select **OpenAI** with **Puter checks** on and **Retry** to replace an older suggestion.
 
-For offers, only the interpretation call sees the buyer’s messages. The wording call receives whether to ask about pickup and, only when allowed, the public asking price. Its diagnostics show `turns: 0`. For a qualifying offer, check the amount shown beside the draft. Puter adds the pickup town and weekday break to the scheduling question after checking the wording. The reply does not quote a price or commit to a sale. A permitted counter uses the public asking price.
+For offers, only the interpretation call sees the buyer’s messages. The wording call receives whether to ask about pickup and, only when allowed, the public asking price. Its diagnostics show `turns: 0`. For a clear offer from the private minimum through the asking price, Puter adds “That price works for me.” to the checked pickup question, along with the pickup town and weekday break. Check the amount shown beside the draft. The reply leaves the sale and appointment unconfirmed. A permitted counter uses the public asking price.
 
 Review suggestions before clicking **Simulate reply**. Puter checks for explicit private terms, invalid price quotes and repeated low offers. These checks cannot catch every possible wording. Only the local test thread receives your chosen text. **Examples** opens the three synthetic listings and is also available when there are no approvals.
 
@@ -44,7 +44,7 @@ Choose **OpenAI**, switch **Puter checks** off and use **Retry** on an unanswere
 
 OpenAI gets one call with approved facts, the last four simulated messages from that buyer’s thread (including simulated seller replies), the current message and the seller’s standing terms. The displayed **fictional minimum** is 80% of the public asking price, rounded to cents. Never type a real minimum or private details into the transcript. Try **Low offer**, **Commitment**, **Payment**, or switch **Available** to **Pending** and ask about availability. A valid text reply appears even if OpenAI gets the terms wrong. It cannot count as a counteroffer, reserve stock, book a pickup or verify payment.
 
-The worker reads the **Unchecked simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. This mode only produces a text preview. Older local attempts remain readable. Choose **Retry** to request a fresh OpenAI draft.
+The worker reads the **Unchecked simulator** section of [sales-assistant.md](agents/sales-assistant.md) on each unchecked request. Try a low offer followed by “What about …?” with a higher amount. OpenAI should acknowledge the latest price and ask about pickup if the new offer falls between the fictional minimum and the asking price, inclusive. Turn **Puter checks** on and choose **Retry** to test the actual private minimum. Older local attempts remain readable.
 
 ### Debug an OpenAI reply
 

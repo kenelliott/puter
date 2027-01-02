@@ -26,6 +26,19 @@ it('interprets a natural follow-up using the same negotiation before checking th
   expect(await decide(message, { history, ask: 40000, minimum: 30000 })).toEqual(result.proposal)
 })
 
+it('acknowledges the new price only in the approved range, without granting a hold or a pickup time', async () => {
+  const item = { ask: 17500, minimum: 16000, counters: 1,
+    history: [{ sender: 'buyer' as const, body: 'Would you take 120 for it?' }] }
+  for (const amount of ['160', '170', '175']) {
+    const result = await decide('What about ' + amount + '?', item)
+    expect(result).toMatchObject({ action: 'draft', itemCents: Number(amount) * 100, slot: null })
+    expect(result.reply).toMatch(/^That price works for me\. .*pick it up\?/)
+    expect(result.reply).not.toMatch(/\$|reserved|sold|confirmed/i)
+  }
+  expect((await decide('What about 159.99?', item)).reply).toMatch(/^I’m asking \$175\.00\./)
+  expect((await decide('What about 175.01?', item)).action).toBe('review')
+})
+
 it('uses only approved testing and inclusion evidence and leaves the pickup location general', async () => {
   expect(await decide('Is this still available?')).toMatchObject({
     intent: 'availability', slot: null, itemCents: null, action: 'draft', source: context.source,
