@@ -3,7 +3,10 @@ import { suggestReply } from '../src/conversation.ts'
 import { rulesOnly, type Context } from '../src/sales.ts'
 import type { ConversationModel } from '../src/simulator-chat.ts'
 
-const context: Context = {
+const interest = { otherInterestedBuyers: 2, otherBuyersWhoMadeOffers: 1, otherBuyersDiscussingPickup: 1,
+  lastOtherInquiry: '15 minutes ago' }
+const context: Context & { interest: typeof interest } = {
+  interest,
   history: [], fulfillment: 'pickup', messageAt: 1800000000000,
   message: 'Is this still available?', source: '30000000-0000-4000-8000-000000000001',
   knowledge: 'Rated 325 W.', ask: 18000, minimum: 15037, counters: 0,
@@ -19,7 +22,7 @@ it('interprets a natural follow-up using the same negotiation before checking th
   const message = 'Best I can do is 300'
   const model = vi.fn<ConversationModel>(async () => 'Exactly what the assistant wrote.')
   const result = await suggestReply({ ...context, message, history, ask: 40000, minimum: 30000, counters: 1 }, model)
-  expect(model).toHaveBeenCalledWith({ message, history: [history[0]], knowledge: context.knowledge,
+  expect(model).toHaveBeenCalledWith({ message, interest, history: [history[0]], knowledge: context.knowledge,
     messageAt: context.messageAt, fulfillment: 'pickup', askingCents: 40000, minimumCents: 30000, status: 'available' })
   expect(result).toMatchObject({ outcome: 'draft', proposal: {
     source: context.source, intent: 'offer', itemCents: 30000, currency: 'USD', slot: null, action: 'draft',

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { conversationRuntime, replyLimit } from '../../shared/conversation.ts'
+import type { Interest } from '../../shared/interest.ts'
 import { pickupHours, pickupLocation } from '../../shared/pickup.ts'
 import type { Transport } from './openai.ts'
 import { pickupTiming } from './pickup.ts'
@@ -10,7 +11,7 @@ export type Turn = { sender: 'buyer' | 'seller'; body: string }
 type DraftInput = {
   message: string; messageAt: number; history: Turn[]; knowledge: string
   fulfillment: 'pickup' | 'shipping' | 'both'; status: 'available' | 'pending'
-  askingCents: number; minimumCents: number
+  askingCents: number; minimumCents: number; interest: Interest
 }
 export type ConversationModel = (input: DraftInput, observer?: ChatObserver) => Promise<string>
 
@@ -27,7 +28,8 @@ function instructions(input: DraftInput) {
   const fulfillment = input.fulfillment === 'shipping'
     ? 'Shipping only. No local pickup. Ask the seller to check payment and shipping terms.'
     : pickupLocation + ' ' + pickupHours + ' ' + pickupTiming(input.message, input.messageAt, Date.now())
-  return [readFileSync('sales-assistant.md', 'utf8').trim(), terms, fulfillment].join('\n')
+  const activity = 'Other buyers for this item in the last 7 days\n' + JSON.stringify(input.interest)
+  return [readFileSync('sales-assistant.md', 'utf8').trim(), terms, fulfillment, activity].join('\n')
 }
 
 /** One tool-free draft. Decode the transport and storage format without judging or editing the text. */

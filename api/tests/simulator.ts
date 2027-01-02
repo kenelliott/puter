@@ -79,6 +79,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     expect(await processSimulation(pool, model)).toBe(true)
     expect(model).toHaveBeenCalledWith({
       knowledge: review.agentDescription, message: question, messageAt: expect.any(Number),
+      interest: { otherInterestedBuyers: 0, otherBuyersWhoMadeOffers: 0, otherBuyersDiscussingPickup: 0, lastOtherInquiry: null },
       askingCents: 24055, minimumCents: 19537, fulfillment: 'pickup', status: 'available', history: [
         { sender: 'buyer', body: 'Does it work?' }, { sender: 'buyer', body: 'Would you take $195.36?' },
         { sender: 'buyer', body: 'Would you take $195.37?' },
@@ -155,6 +156,7 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
     const state = await read()
     for (const command of [{ ...request, sku: 'DEMO-1' }, { ...request, action: 'publish' },
       { ...incoming(1), sku: 'mixer', version: state.version, minimum: 1 },
+      { ...incoming(1), sku: 'mixer', version: state.version, otherInterestedBuyers: 12 },
       { ...incoming(1), sku: 'mixer', version: state.version, body: ' ' },
       { ...incoming(1), sku: 'mixer', version: state.version, buyer: 'unknown' }]) {
       expect((await send(command)).statusCode).toBe(400)
@@ -340,11 +342,13 @@ export function simulatorTests(app: FastifyInstance, pool: Pool) {
       message: 'Best I can do is 300', history: [{ sender: 'buyer', body: 'Would you take $250?' }, { sender: 'seller', body }],
       knowledge: 'Dough hook included. Motor has not been tested.', messageAt: expect.any(Number), status: 'available',
       fulfillment: 'pickup', askingCents: 40000, minimumCents: 30000,
+      interest: { otherInterestedBuyers: 1, otherBuyersWhoMadeOffers: 0, otherBuyersDiscussingPickup: 0, lastOtherInquiry: 'just now' },
     }, expect.objectContaining({ headers: expect.any(Function) }))
     expect(JSON.stringify(chat.mock.calls[0][0])).not.toMatch(/"minimum"|leo|maya|counters/i)
     expect(JSON.stringify(last)).not.toMatch(/30000|minimum|counters/i)
     const result = await read()
     expect(result.messages).toEqual(last.messages)
+    expect(result.drafts.find(d => d.source === id(33))?.otherInterestedBuyers).toBe(1)
     expect(result.drafts.find(d => d.source === id(33))?.proposal)
       .toEqual({ intent: 'conversation', source: id(33), reply: text })
     const rules = await action(result, { action: 'retry', source: id(33), engine: 'rules' })

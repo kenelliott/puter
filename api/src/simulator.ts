@@ -111,6 +111,7 @@ export async function processSimulation(pool: Pool, model: ConversationModel) {
     if (!await simulatorListing(db, session.sku)) return 'unavailable' as const
     current.proposal = result
     current.diagnostics = draft.diagnostics
+    current.otherInterestedBuyers = draft.otherInterestedBuyers
     await save(db, latest)
     return 'saved' as const
   })

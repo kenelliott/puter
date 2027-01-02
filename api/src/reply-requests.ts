@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import type { z } from 'zod'
 import type { EdgeCommand, result } from '../../shared/edge.ts'
+import { interestWindowMs, summarizeInterest, type Inquiry } from '../../shared/interest.ts'
 import { eligible } from './edge-inventory.ts'
 import { conversationRuntime } from '../../shared/conversation.ts'
 import type { Context } from './sales.ts'
@@ -77,7 +78,7 @@ const context = `FROM reply_requests r
     AND r.expires_at>clock_timestamp() AND r.revision=(i.workflow #>> '{approval,revision}')::integer
     AND ${eligible}`
 
-type Job = Context & { thread: string }
+type Job = Context & { thread: string; buyer: string; activity: Inquiry[]; asOf: number }
 
 /** Claim once. An interrupted or expired job stays visible for manual review. */
 export async function processReply(pool: Pool, conversation: ConversationModel) {
@@ -86,8 +87,16 @@ export async function processReply(pool: Pool, conversation: ConversationModel) 
       ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`, [model, policy])
   if (!claim) return false
   const { id } = claim
-  // A retry may run after midnight. Resolve relative dates from the first paste of this message.
-  const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,
+  // Pickup dates use the original message time. Interest uses the time of this attempt, even on retry.
+  // Read the item's buyer messages directly so multiple requests for one paste cannot inflate interest.
+  const { rows: [job] } = await pool.query<Job>(`SELECT m.id AS source,m.body AS message,c.id AS thread,c.buyer,
+    floor(extract(epoch FROM statement_timestamp())*1000)::double precision AS "asOf",
+    ARRAY(SELECT jsonb_build_object('buyer',other.buyer,'sender',inquiry.sender,'body',inquiry.body,
+        'at',floor(extract(epoch FROM inquiry.sent_at)*1000),'offerCents',inquiry.offer_cents)
+      FROM conversations other JOIN messages inquiry ON inquiry.conversation_id=other.id
+      WHERE other.item_sku=i.sku AND other.buyer<>c.buyer AND inquiry.sender='buyer'
+        AND inquiry.sent_at >= statement_timestamp() - $2::double precision * interval '1 millisecond'
+      ORDER BY inquiry.sent_at,inquiry.id) AS activity,
     floor(extract(epoch FROM m.sent_at)*1000)::double precision AS "messageAt",
     i.workflow #>> '{approval,agentDescription}' AS knowledge, i.workflow #>> '{review,fulfillment}' AS fulfillment,
     ARRAY(SELECT jsonb_build_object('sender', 'buyer', 'body', earlier.body)
@@ -97,12 +106,14 @@ export async function processReply(pool: Pool, conversation: ConversationModel) 
     (SELECT count(DISTINCT old.message_id)::integer FROM reply_requests old
       JOIN messages prior ON prior.id=old.message_id JOIN conversations other ON other.id=prior.conversation_id
       WHERE other.item_sku=i.sku AND other.buyer=c.buyer AND other.channel='Facebook'
-        AND old.outcome='counter' AND old.message_id<>m.id) AS counters ${context}`, [id])
+        AND old.outcome='counter' AND old.message_id<>m.id) AS counters ${context}`, [id, interestWindowMs])
   if (!job) {
     await pool.query("UPDATE reply_requests SET outcome='stale' WHERE id=$1", [id])
     return true
   }
-  const { outcome, proposal } = await suggestReply(job, conversation)
+  const { buyer, activity, asOf, ...request } = job
+  const interest = summarizeInterest(activity, buyer, asOf)
+  const { outcome, proposal } = await suggestReply({ ...request, interest }, conversation)
   const reason = proposal.action === 'review' ? proposal.uncertainties[0] :
     proposal.uncertainties.length ? 'Confirm ' + proposal.uncertainties.join(', ') : null
   // Lock in the same order as the API, after inference. Never mark a proposal as sent.

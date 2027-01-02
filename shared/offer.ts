@@ -28,3 +28,11 @@ export function supportsPrice(quote: NonNullable<ReturnType<typeof offerEvidence
   return /^(?:ok(?:ay)?[,]?|then|and)?$/.test(quote.prefix) &&
     history.some(m => /\$\s*\d/.test(m.body))
 }
+
+const offerPrefix = /^(?:(?:will|would|can) you (?:take|accept)|can you do|i offer|best i can do is|i can do|how about|what about|i can pay|i could stretch to)?$/
+
+/** Only count clear bids. A question about lowering a reference price is not an offer. */
+export function directOffer(message: string, history: readonly { body: string }[]) {
+  const quote = offerEvidence(message)
+  if (quote && offerPrefix.test(quote.prefix) && supportsPrice(quote, history)) return quote
+}

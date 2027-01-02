@@ -79,6 +79,8 @@ const conversation = z.strictObject({ intent: z.literal('conversation'), source:
 const draft = z.strictObject({
   source: uuid, engine: savedEngine, job: uuid, requested: time, started: z.boolean(),
   diagnostics: simulatorDiagnostics.optional(),
+  // Snapshot used for this draft. Older responses have no recorded count.
+  otherInterestedBuyers: z.int().min(0).max(buyer.options.length - 1).optional(),
   proposal: z.union([decision, conversation]).nullable(),
 })
 export const simulation = z.strictObject({

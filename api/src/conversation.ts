@@ -1,3 +1,4 @@
+import type { Interest } from '../../shared/interest.ts'
 import { assessMessage, draft, review, type Context } from './sales.ts'
 import type { ConversationModel } from './simulator-chat.ts'
 import { ChatError } from './simulator-diagnostics.ts'
@@ -11,12 +12,12 @@ export function unavailable(source: string, error: unknown) {
 }
 
 /** Edge binds evidence to a pasted message. A draft cannot supply or change any sale terms. */
-export async function suggestReply(ctx: Context, model: ConversationModel) {
+export async function suggestReply(ctx: Context & { interest: Interest }, model: ConversationModel) {
   const { blocked, history, offer, counter } = assessMessage(ctx)
   if (blocked) return { outcome: 'review', proposal: blocked }
   const { source, message, messageAt, knowledge, fulfillment, ask, minimum } = ctx
   try {
-    const reply = await model({ message, messageAt, history, knowledge, fulfillment,
+    const reply = await model({ interest: ctx.interest, message, messageAt, history, knowledge, fulfillment,
       status: 'available', askingCents: ask, minimumCents: minimum })
     const proposal = { ...(offer ?? draft(source, 'conversation')), reply }
     return { outcome: counter ? 'counter' : 'draft', proposal }

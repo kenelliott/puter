@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { summarizeInterest } from '../../shared/interest.ts'
 import { unavailable } from './conversation.ts'
 import { simulatorRuntime, type Engine, type Product, type SimDraft, type SimMessage, type Simulation,
   type SimulatorCommand } from '../../shared/simulator.ts'
@@ -20,8 +21,7 @@ function unanswered(state: Session, id: string) {
 
 type Suggestion = NonNullable<SimDraft['proposal']>
 
-/** Include only this buyer's simulated turns and the server-selected listing terms.
- * Unsent drafts, buyer identities and the rest of the inventory record stay local. */
+/** Only this buyer's simulated turns leave the worker. Other buyers contribute anonymous counts. */
 export async function conversationFor(state: Session, draft: SimDraft, model: ConversationModel,
   listing: SimulatorListing): Promise<Suggestion> {
   const trace = observeChat(draft)
@@ -29,10 +29,13 @@ export async function conversationFor(state: Session, draft: SimDraft, model: Co
   const history = state.messages.filter(m => m.buyer === message.buyer && m.id !== message.id)
     .slice(-4).map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
   try {
+    const interest = summarizeInterest(state.messages, message.buyer, Date.now())
     const reply = await model({
+      interest,
       history, message: message.body, messageAt: message.at, knowledge: listing.knowledge, fulfillment: listing.fulfillment,
       status: state.available ? 'available' : 'pending', askingCents: listing.price, minimumCents: listing.minimum,
     }, trace)
+    draft.otherInterestedBuyers = interest.otherInterestedBuyers
     draft.diagnostics = trace.finish('ok', { replyChars: reply.length })
     return { intent: 'conversation', source: message.id, reply }
   } catch (error) {

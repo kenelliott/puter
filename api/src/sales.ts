@@ -1,5 +1,5 @@
-import { extraTerms, offerEvidence, supportsPrice } from '../../shared/offer.ts'
-import type { Decision } from '../../shared/conversation.ts'
+import { directOffer, extraTerms } from '../../shared/offer.ts'
+import { suspicious, type Decision } from '../../shared/conversation.ts'
 import { pickupLocation, weekdayBreak } from '../../shared/pickup.ts'
 import { asksArea, asksHours, pickupPreference, planPickup, privateLocation, type PickupPlan } from './pickup.ts'
 import type { Turn } from './simulator-chat.ts'
@@ -20,9 +20,6 @@ export function review(source: string, reason: string): Decision {
   return { ...draft(source, 'review'), action: 'review', uncertainties: [reason] }
 }
 
-const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
-const offerPrefix = /^(?:(?:will|would|can) you (?:take|accept)|can you do|i offer|best i can do is|i can do|how about|what about|i can pay|i could stretch to)?$/
-
 /** Derive local offer records and counter limits from buyer evidence, independently of the draft. */
 export function assessMessage(ctx: Context) {
   const { message, source, ask, minimum } = ctx
@@ -32,8 +29,8 @@ export function assessMessage(ctx: Context) {
   const history = ctx.history.filter(turn => turn.sender === 'buyer').slice(-4)
     .filter(turn => !suspicious.test(turn.body) && !privateLocation.test(turn.body))
     .map(({ sender, body }) => ({ sender, body: body.slice(0, 400) }))
-  const quote = offerEvidence(message)
-  if (!quote || !offerPrefix.test(quote.prefix) || !supportsPrice(quote, history)) return { history }
+  const quote = directOffer(message, history)
+  if (!quote) return { history }
   const { cents, pickup } = quote
   if (!cents || cents > ask) return { blocked: review(source, 'Check the offer amount') }
   const counter = cents < minimum

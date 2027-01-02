@@ -340,6 +340,7 @@ it('requires reconciliation and rechecks the reply before copying edits without 
   click('Suggest reply')
   await screen.findByText('What time works?')
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ action: 'suggest', provider: 'openai' }))
+  expect(screen.getByText(/seven-day interest summary/).textContent).toContain('without other buyers’ messages or IDs')
   expect(screen.getByText(/OpenAI receives the asking price, private minimum, approved item facts/).textContent)
     .toContain('Check the draft for pricing mistakes and private details')
   expect(screen.getByText('Previous message')).toBeTruthy()

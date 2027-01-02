@@ -228,6 +228,48 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     await pool.query('DELETE FROM items WHERE sku=$1', [sku])
   })
 
+  it('summarizes distinct buyers across threads for the same item and refreshes interest on retry', async () => {
+    const sku = 'EDGE-INTEREST'
+    const { send, select } = await fixture(sku)
+    expect((await approve(sku, 1)).statusCode).toBe(204)
+    const selection = await select()
+    const model = vi.fn<ConversationModel>(exampleReply)
+    expect((await send({ ...selection, confirmed: true, buyer: 'current', thread: 'new-thread', action: 'suggest',
+      provider: 'openai', id: id(100), message: 'Available?', interest: { otherInterestedBuyers: 99 } })).statusCode).toBe(400)
+    const submit = async (n: number, buyer: string, thread: string, message: string) => {
+      const payload = { ...selection, buyer, thread, confirmed: true, action: 'suggest', provider: 'openai', id: id(n), message }
+      expect((await send(payload)).statusCode).toBe(200)
+      expect(await processReply(pool, model)).toBe(true)
+      return model.mock.calls.at(-1)![0]
+    }
+    const otherSku = 'EDGE-OTHER-INTEREST'
+    await pool.query("INSERT INTO items(sku,title) VALUES ($1,'Mixer')", [otherSku])
+    await pool.query(`INSERT INTO conversations(id,item_sku,buyer,channel) VALUES
+      ('other-item',$1,'someone','Facebook'), ('seller-only',$2,'someone-else','Facebook')`, [otherSku, sku])
+    await pool.query(`INSERT INTO messages(id,conversation_id,sender,body,sent_at) VALUES
+      ('other-item','other-item','buyer','Can I pick up today?',now()),
+      ('seller-only','seller-only','seller','Would you take $170?',now())`)
+    await submit(101, 'one', 'offer-one', 'Would you take $161.27?')
+    await submit(102, 'one', 'offer-two', 'How long is the cord?')
+    await submit(103, 'two', 'pickup-two', 'Can I pick it up on Friday?')
+    await submit(104, 'old', 'expired', 'Would you take $159?')
+    await pool.query("UPDATE messages SET sent_at=now()-interval '8 days' WHERE id=$1", [id(104)])
+    await submit(105, 'current', 'different-thread', 'Can I pick up today?')
+    const message = 'Is this still available?'
+    const current = await submit(106, 'current', 'new-thread', message)
+    expect(current.interest).toEqual({ otherInterestedBuyers: 2, otherBuyersWhoMadeOffers: 1,
+      otherBuyersDiscussingPickup: 1, lastOtherInquiry: 'just now' })
+    expect(current.history).toEqual([])
+    expect(JSON.stringify(current)).not.toMatch(/161\.27|\$159|Friday|cord|offer-one|pickup-two|different-thread/)
+    await submit(107, 'one', 'offer-two', 'Thanks, I’ll pass.')
+    const retry = await submit(108, 'current', 'new-thread', message)
+    expect(retry.interest).toEqual({ otherInterestedBuyers: 1, otherBuyersWhoMadeOffers: 0,
+      otherBuyersDiscussingPickup: 1, lastOtherInquiry: 'just now' })
+    expect(retry.messageAt).toBe(current.messageAt)
+    expect(retry.history).toEqual([])
+    await pool.query('DELETE FROM items WHERE sku IN ($1,$2)', [sku, otherSku])
+  })
+
   it('drafts once for Edge and once for the simulator, sharing approved prices and separating history and actions', async () => {
     const sku = 'EDGE-PARITY'
     const { send, select } = await fixture(sku)
@@ -270,6 +312,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(calls).toHaveLength(2)
     for (const call of calls) {
       expect(call.system).toContain('Asking price $180.00. Private minimum $150.37.')
+      expect(call.system).toContain('"otherInterestedBuyers":0')
       expect(call.system).not.toMatch(/144\.00|Seller assessment|testMinimum/)
     }
     expect(JSON.stringify(result.json())).not.toMatch(/15037|150\.37|minimumCents/)
@@ -307,6 +350,7 @@ export function edgeTests(app: FastifyInstance, pool: Pool) {
     expect(calls[5].system).toContain('Private minimum $150.37.')
     for (const { system, ...buyerData } of calls) {
       expect(system).not.toContain('Seller assessment')
+      expect(system).toContain('"otherInterestedBuyers":0')
       expect(JSON.stringify(buyerData)).not.toMatch(/15037|150\.37|minimumCents/)
     }
     expect(JSON.stringify(calls)).not.toMatch(/15037|private note|Avery|maya|EDGE-PARITY/)

@@ -69,7 +69,7 @@ export function Reply({ item, fail, preparing }: Props) {
   const proposal = answer?.proposal
   return <details className="reply" open={!preparing}>
     <summary>Buyer reply</summary>
-    <small>Paste only the buyer’s question. Remove contact details. Puter saves it in Messages. OpenAI receives the asking price, private minimum, approved item facts, question and up to four earlier buyer messages. Check the draft for pricing mistakes and private details before copying.</small>
+    <small>Reuse each buyer’s ID across threads. Remove contact details before pasting. Puter saves the message in Messages. OpenAI receives the asking price, private minimum, approved item facts, this message and up to four earlier buyer messages from this thread. It also receives a seven-day interest summary without other buyers’ messages or IDs. Check the draft for pricing mistakes and private details before copying.</small>
     <label>Buyer ID<input maxLength={64} value={buyer} onChange={e => { changeThread(); setBuyer(e.target.value) }} /></label>
     <label>Thread ID<input maxLength={64} value={thread} onChange={e => { changeThread(); setThread(e.target.value) }} /></label>
     {manual ? <p role="status">You took over this thread. Reply manually in Facebook.</p> : <>

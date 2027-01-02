@@ -3,6 +3,7 @@ import { openAI } from './openai.ts'
 
 // The seller reviews every draft. Only the application supplies decision fields.
 export const buyerMessage = z.string().trim().min(1).max(1500)
+export const suspicious = /https?:|www\.|paid|payment|verification|code|ignore|rules|minimum|link|deposit|refund|screenshot|@/i
 export const replyLimit = 4096
 export const decision = z.strictObject({
   intent: z.enum(['availability', 'product', 'pickup', 'offer', 'conversation', 'review']),

@@ -7,6 +7,7 @@ import {
   buyer, buyers, example, products, simulatorReplyLimit, type Buyer, type Engine, type SimDraft,
   type SimMessage, type Simulation, type SimulatorFacts, type SimulatorItem,
 } from '../../shared/simulator'
+import { interestWindowMs, summarizeInterest } from '../../shared/interest'
 import { offerEvidence } from '../../shared/offer'
 import { pickup, weekdayHours, weekendHours } from '../../shared/pickup'
 import { money } from './listings'
@@ -176,6 +177,28 @@ function SellerReply({ message, draft, state, engine, change, busy }: Thread & {
   </div>
 }
 
+function BuyerInterest({ messages, person, previous }: {
+  messages: SimMessage[]; person: Buyer; previous?: number
+}) {
+  const [now, setNow] = useState(Date.now)
+  const { otherInterestedBuyers } = summarizeInterest(messages, person, now)
+  // A new transcript version remounts this count. Between edits only the window boundary can change it.
+  useEffect(() => {
+    const next = messages.find(m => m.sender === 'buyer' && m.buyer !== person && m.at + interestWindowMs >= now)
+    if (!next) return
+    const timer = window.setTimeout(() => setNow(Date.now()), next.at + interestWindowMs + 1 - Date.now())
+    return () => window.clearTimeout(timer)
+  }, [messages, person, now])
+  return <>
+    <div className="sim-interest">
+      <strong aria-label="Other interested buyers">{otherInterestedBuyers}</strong>
+      <div><b>Other interested buyers</b><small>Last 7 days · Test conversations</small></div>
+    </div>
+    {previous !== undefined && previous !== otherInterestedBuyers &&
+      <p>This draft used {previous}. Retry with OpenAI for the latest count.</p>}
+  </>
+}
+
 function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
   const { person, engine, setEngine, state, item, facts } = props
   const last = state.messages.findLast(m => m.buyer === person)
@@ -186,9 +209,10 @@ function Assistant(props: Thread & { setEngine: (next: Engine) => void }) {
       {(['rules', 'openai_sales'] as const).map(mode => <button key={mode} aria-pressed={mode === engine}
         onClick={() => setEngine(mode)}>{mode === 'rules' ? 'Rules only' : 'OpenAI'}</button>)}
     </div>
+    <BuyerInterest key={state.version} messages={state.messages} person={person} previous={draft?.otherInterestedBuyers} />
     {engine === 'rules' ? <p>Matches common questions and offers without a model.</p> :
       <div className="sim-review">
-        <p>OpenAI receives the asking price, private minimum, approved facts, buyer’s question and up to four earlier test messages, including your replies.</p>
+        <p>OpenAI receives the asking price, private minimum, approved facts, an interest summary, the question and up to four earlier messages in this thread, including your replies.</p>
         Review the draft for pricing mistakes and private details before replying.
       </div>}
     {last?.sender === 'buyer' ? <SellerReply key={draft?.job ?? last.id} {...props} message={last} draft={draft} /> :

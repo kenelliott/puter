@@ -53,6 +53,33 @@ it.each([
   expect(JSON.stringify(logs())).not.toContain(reply)
 })
 
+it('sends aggregate interest on each attempt while keeping other test conversations private', async () => {
+  const state = session()
+  state.messages[2].body = 'Would you take $287.42?'
+  state.messages[2].at = at - 30 * 60000
+  state.messages.push({ sender: 'buyer', buyer: 'nina', id: id(7), at: at - 15 * 60000,
+    body: 'Where can I pick it up? Unique note.' })
+  const send = vi.fn<typeof fetch>(async () => Response.json(completion('I’ll check.')))
+  const model = openAIConversation('dev', send)
+  await run(state, draft, model, listing)
+  const [system, user] = JSON.parse(String(send.mock.calls[0][1]!.body)).input
+  expect(system.content).toContain(JSON.stringify({ otherInterestedBuyers: 2, otherBuyersWhoMadeOffers: 1,
+    otherBuyersDiscussingPickup: 1, lastOtherInquiry: '15 minutes ago' }))
+  expect(system.content).toContain('Never invent competing buyers, offers or deadlines')
+  expect(system.content).toContain('When otherInterestedBuyers is zero')
+  expect(user.content).not.toContain('otherInterestedBuyers')
+  expect(draft.otherInterestedBuyers).toBe(2)
+  state.messages.push({ sender: 'buyer', buyer: 'leo', id: id(8), at, body: 'I’ll pass, thanks.' })
+  const retry = { ...draft, job: id(9) }
+  await run(state, retry, model, listing)
+  expect(retry.otherInterestedBuyers).toBe(1)
+  expect(JSON.parse(String(send.mock.calls[1][1]!.body)).input[0].content).toContain(JSON.stringify({
+    otherInterestedBuyers: 1, otherBuyersWhoMadeOffers: 0, otherBuyersDiscussingPickup: 1, lastOtherInquiry: '15 minutes ago',
+  }))
+  expect(JSON.stringify([send.mock.calls, logs(), draft.diagnostics])).not.toMatch(/287\.42|Unique note|maya|leo|nina|I’ll pass/i)
+  expect(JSON.stringify([logs(), draft.diagnostics])).not.toContain('otherInterestedBuyers')
+})
+
 it('uses the listing minimum only in seller instructions and leaves decision state unchanged', async () => {
   const state = session()
   state.counters.push(id(1))

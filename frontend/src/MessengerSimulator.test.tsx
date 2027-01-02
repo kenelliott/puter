@@ -167,6 +167,39 @@ it('distinguishes queue, response and validation failures while preserving origi
   }
 })
 
+it('updates the count when a test inquiry ages out without requesting a new draft', async () => {
+  vi.useFakeTimers({ now: timestamp })
+  const at = timestamp - 7 * 24 * 60 * 60000
+  api.mockResolvedValueOnce(response({ messages: [{ ...message, buyer: 'leo', at }] }))
+  await act(async () => { render(<App />) })
+  expect(screen.getByLabelText('Other interested buyers').textContent).toBe('1')
+  await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+  expect(screen.getByLabelText('Other interested buyers').textContent).toBe('0')
+  expect(api).toHaveBeenCalledOnce()
+})
+
+it('shows last-week interest for the selected buyer and distinguishes the count used for an earlier draft', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(timestamp)
+  const saved: SimDraft = { ...draft, engine: 'openai_sales', started: true, otherInterestedBuyers: 0,
+    proposal: { source: message.id, intent: 'conversation', reply: 'It’s available.' } }
+  api.mockResolvedValueOnce(response({ drafts: [saved], messages: [
+    message,
+    { ...message, buyer: 'leo', id: id(8), body: 'Would you take $155?' },
+    { ...message, buyer: 'leo', id: id(9), body: 'When can I pick it up?' },
+  ], pending: [{ buyer: 'nina', id: id(10), body: question, due: timestamp + 5000, engine: 'rules' }] }))
+  render(<App />)
+  await screen.findByText('Other interested buyers')
+  click('OpenAI')
+  expect(screen.getByLabelText('Other interested buyers').textContent).toBe('1')
+  expect(screen.getByText(/This draft used 0/)).toBeTruthy()
+  expect(screen.getByText(/OpenAI receives/).textContent).toContain('interest summary')
+  click('Nina Patel')
+  expect(screen.getByLabelText('Other interested buyers').textContent).toBe('2')
+  expect(screen.queryByText(/This draft used/)).toBeNull()
+  click('Leo Brooks')
+  expect(screen.getByLabelText('Other interested buyers').textContent).toBe('1')
+})
+
 it('explains that OpenAI uses the saved private minimum without inventing one from the asking price', async () => {
   const item = { ...listing, price: 17500 }
   catalog.mockReturnValueOnce(Response.json({ items: [item] }))
